@@ -830,7 +830,7 @@ async function checkDomainMonitors(env: FeatureEnv) {
   }
 }
 async function runMonitoringRules(env: FeatureEnv) {
-  const rules = await env.DB.prepare("SELECT * FROM monitoring_rules WHERE enabled=1").all<any>();
+  const rules = await env.DB.prepare("SELECT * FROM monitoring_rules WHERE enabled=1 AND (last_triggered_at IS NULL OR last_triggered_at<?)").bind(nowSec()-300).all<any>();
   for (const rule of rules.results || []) {
     try {
       const c = await readAccount(env, rule.account_id);
@@ -872,15 +872,20 @@ async function runMonitoringRules(env: FeatureEnv) {
           }
         }
         const gb = total / 1e9;
-        if (gb >= Number(rule.threshold) && rule.action === "shutdown") {
-          const instances = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID));
-          for (const inst of instances.filter((x: any) => x.lifecycleState === "RUNNING")) {
-            await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(inst.id) + "?action=STOP", "{}");
+        if (gb >= Number(rule.threshold)) {
+          if (rule.action === "shutdown") {
+            const instances = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+            for (const inst of instances.filter((x: any) => x.lifecycleState === "RUNNING")) {
+              await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(inst.id) + "?action=STOP", "{}");
+            }
+            await notifyTelegram(env, "Ounerk 流量守护：账号 " + c.name + " 本月流量约 " + gb.toFixed(1) + " GB，已提交停止运行实例请求。").catch(() => false);
+            await env.DB.prepare("UPDATE monitoring_rules SET enabled=0,last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
+          } else {
+            await notifyTelegram(env, "Ounerk 流量提醒：账号 " + c.name + " 本月流量约 " + gb.toFixed(1) + " GB，已达到阈值 " + rule.threshold + " GB。").catch(() => false);
           }
-          await notifyTelegram(env, "Ounerk 流量守护：账号 " + c.name + " 本月流量约 " + gb.toFixed(1) + " GB，已提交停止运行实例请求。").catch(() => false);
-          await env.DB.prepare("UPDATE monitoring_rules SET enabled=0,last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
         }
       }
+      await env.DB.prepare("UPDATE monitoring_rules SET last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
     } catch (e) {
       await writeTaskLog(env, null, rule.account_id, "error", "监控任务失败：" + errText(e));
     }
