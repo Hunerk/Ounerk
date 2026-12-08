@@ -755,6 +755,28 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
       return fjson({ items: JSON.parse(x.text) });
     }
+    if (u.pathname === "/api/object-storage/buckets" && req.method === "POST") {
+      const b = await req.json() as any, c = await readAccount(env, String(b.accountId || ""));
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      if (!b.namespace || !b.name) return fjson({ error: "namespace 和 Bucket 名称必填" }, 400);
+      const x = await signedRequest(c, "POST", "/n/" + encodeURIComponent(b.namespace) + "/b", JSON.stringify({
+        compartmentId: c.compartmentOCID, name: b.name, publicAccessType: b.publicAccessType || "NoPublicAccess",
+        storageTier: b.storageTier || "Standard", versioning: b.versioning || "Disabled"
+      }), "objectstorage");
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+      await audit(env, "BUCKET_CREATE", b.name, { namespace: b.namespace });
+      return fjson({ ok: true, item: x.text ? JSON.parse(x.text) : null }, 201);
+    }
+    if (u.pathname === "/api/object-storage/buckets" && req.method === "DELETE") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      const ns = u.searchParams.get("namespace") || "", bucket = u.searchParams.get("bucket") || "";
+      if (!ns || !bucket) return fjson({ error: "缺少 namespace 或 bucket" }, 400);
+      const x = await signedRequest(c, "DELETE", "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket), undefined, "objectstorage");
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+      await audit(env, "BUCKET_DELETE", bucket, { namespace: ns });
+      return fjson({ ok: true });
+    }
     if (u.pathname === "/api/object-storage/objects" && req.method === "GET") {
       const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
       if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
