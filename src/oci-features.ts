@@ -160,6 +160,45 @@ async function secretPut(env: FeatureEnv, key: string, value: string) {
   await env.DB.prepare("INSERT INTO system_secrets(key,ciphertext,iv,updated_at) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at=excluded.updated_at")
     .bind(key, x.ciphertext, x.iv, nowSec()).run();
 }
+const b32chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function base32Encode(data: Uint8Array) {
+  let bits = 0, value = 0, out = "";
+  for (const byte of data) {
+    value = (value << 8) | byte; bits += 8;
+    while (bits >= 5) { out += b32chars[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) out += b32chars[(value << (5 - bits)) & 31];
+  return out;
+}
+function base32Decode(text: string) {
+  let bits = 0, value = 0; const out: number[] = [];
+  for (const ch of text.toUpperCase().replace(/=|\\s/g, "")) {
+    const n = b32chars.indexOf(ch); if (n < 0) continue;
+    value = (value << 5) | n; bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Uint8Array.from(out);
+}
+async function totpCode(secret: string, at = Date.now()) {
+  const key = await crypto.subtle.importKey("raw", base32Decode(secret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const counter = Math.floor(at / 30000);
+  const msg = new Uint8Array(8);
+  let n = counter;
+  for (let i = 7; i >= 0; i--) { msg[i] = n & 255; n = Math.floor(n / 256); }
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
+  const offset = mac[mac.length - 1] & 15;
+  const bin = ((mac[offset] & 127) << 24) | ((mac[offset + 1] & 255) << 16) | ((mac[offset + 2] & 255) << 8) | (mac[offset + 3] & 255);
+  return String(bin % 1000000).padStart(6, "0");
+}
+export async function verifyTotp(env: FeatureEnv, code: string, pending = false) {
+  const secret = await secretGet(env, pending ? "totp.pending" : "totp.active");
+  if (!secret || !/^\\d{6}$/.test(code)) return false;
+  for (const offset of [-30000, 0, 30000]) if (await totpCode(secret, Date.now() + offset) === code) return true;
+  return false;
+}
+export async function isTotpEnabled(env: FeatureEnv) {
+  return !!(await secretGet(env, "totp.active"));
+}
 async function notifyTelegram(env: FeatureEnv, text: string) {
   const token = await secretGet(env, "telegram.bot_token");
   const chat = await secretGet(env, "telegram.chat_id");
@@ -845,6 +884,30 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td.decode(x.bytes).slice(0, 500) }, 502);
       await audit(env, "OBJECT_DELETE", name, { bucket });
       return fjson({ ok: true });
+    }
+    if (u.pathname === "/api/system/totp" && req.method === "GET") {
+      return fjson({ enabled: await isTotpEnabled(env), pending: !!(await secretGet(env, "totp.pending")) });
+    }
+    if (u.pathname === "/api/system/totp/generate" && req.method === "POST") {
+      const secret = base32Encode(crypto.getRandomValues(new Uint8Array(20)));
+      await secretPut(env, "totp.pending", secret);
+      const uri = "otpauth://totp/Ounerk?secret=" + secret + "&issuer=Ounerk&algorithm=SHA1&digits=6&period=30";
+      return fjson({ secret, otpauthUrl: uri });
+    }
+    if (u.pathname === "/api/system/totp/enable" && req.method === "POST") {
+      const b = await req.json() as any;
+      if (!await verifyTotp(env, String(b.code || ""), true)) return fjson({ error: "验证码不正确" }, 400);
+      const secret = await secretGet(env, "totp.pending");
+      if (!secret) return fjson({ error: "请先生成 TOTP 密钥" }, 400);
+      await secretPut(env, "totp.active", secret);
+      await env.DB.prepare("DELETE FROM system_secrets WHERE key='totp.pending'").run();
+      return fjson({ ok: true, enabled: true });
+    }
+    if (u.pathname === "/api/system/totp/disable" && req.method === "POST") {
+      const b = await req.json() as any;
+      if (!await verifyTotp(env, String(b.code || ""))) return fjson({ error: "验证码不正确" }, 400);
+      await env.DB.prepare("DELETE FROM system_secrets WHERE key IN ('totp.active','totp.pending')").run();
+      return fjson({ ok: true, enabled: false });
     }
     if (u.pathname === "/api/system/secrets" && req.method === "GET") {
       const keys = ["telegram.bot_token", "telegram.chat_id", "cloudflare.api_token"];
