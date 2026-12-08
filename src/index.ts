@@ -25,7 +25,7 @@ async function oci(c:OciConfig,method:string,path:string,body?:string){
  const host="iaas."+c.region+".oraclecloud.com",date=new Date().toUTCString();
  const lines=["(request-target): "+method.toLowerCase()+" "+path,"host: "+host,"date: "+date];
  const headers:Record<string,string>={date};
- if(body!==undefined){const bytes=enc.encode(body);const sum=b64(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)));headers["content-type"]="application/json";headers["content-length"]=String(bytes.length);headers["x-content-sha256"]=sum;lines.push("content-type: application/json","content-length: "+bytes.length,"x-content-sha256: "+sum);}
+ if(body!==undefined){const bytes=enc.encode(body);const sum=b64(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)));headers["content-type"]="application/json";headers["x-content-sha256"]=sum;lines.push("content-type: application/json","content-length: "+bytes.length,"x-content-sha256: "+sum);}
  const k=await crypto.subtle.importKey("pkcs8",pem(c.privateKey),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
  const sig=b64(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",k,enc.encode(lines.join("\n")))));
  const signed=body!==undefined?"(request-target) host date content-type content-length x-content-sha256":"(request-target) host date";
