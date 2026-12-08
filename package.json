@@ -1,0 +1,17 @@
+{
+  "name": "ounerk",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Ounerk OCI Manager",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20261208.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.50.0"
+  }
+}
