@@ -1,6 +1,670 @@
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
+// src/oci-features.ts
+var te = new TextEncoder();
+var td = new TextDecoder();
+var fjson = /* @__PURE__ */ __name((v, status = 200) => new Response(JSON.stringify(v), {
+  status,
+  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+}), "fjson");
+var b64e = /* @__PURE__ */ __name((v) => {
+  let s = "";
+  for (const n of v) s += String.fromCharCode(n);
+  return btoa(s);
+}, "b64e");
+var b64d = /* @__PURE__ */ __name((v) => Uint8Array.from(atob(v), (c) => c.charCodeAt(0)), "b64d");
+var hexid = /* @__PURE__ */ __name((n = 16) => {
+  const a = crypto.getRandomValues(new Uint8Array(n));
+  return Array.from(a, (x) => x.toString(16).padStart(2, "0")).join("");
+}, "hexid");
+var nowSec = /* @__PURE__ */ __name(() => Math.floor(Date.now() / 1e3), "nowSec");
+async function fkey(env) {
+  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({
+    name: "HKDF",
+    hash: "SHA-256",
+    salt: te.encode("Ounerk-v1"),
+    info: te.encode("OCI-feature-store")
+  }, master, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+__name(fkey, "fkey");
+async function seal(env, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await fkey(env), te.encode(value));
+  return { ciphertext: b64e(new Uint8Array(data)), iv: b64e(iv) };
+}
+__name(seal, "seal");
+async function unseal(env, ciphertext, iv) {
+  const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env), b64d(ciphertext));
+  return td.decode(data);
+}
+__name(unseal, "unseal");
+function derLen(n) {
+  if (n < 128) return [n];
+  const a = [];
+  while (n > 0) {
+    a.unshift(n & 255);
+    n >>= 8;
+  }
+  return [128 | a.length, ...a];
+}
+__name(derLen, "derLen");
+function der(tag, body) {
+  const h = Uint8Array.from([tag, ...derLen(body.length)]);
+  const o = new Uint8Array(h.length + body.length);
+  o.set(h);
+  o.set(body, h.length);
+  return o;
+}
+__name(der, "der");
+function cat(parts) {
+  const o = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let i = 0;
+  for (const p of parts) {
+    o.set(p, i);
+    i += p.length;
+  }
+  return o;
+}
+__name(cat, "cat");
+function pkcs8(pem2) {
+  const label = (pem2.match(/-----BEGIN ([^-]+)-----/) || [])[1] || "";
+  const raw = b64d(pem2.replace(/-----BEGIN [^-]+-----|-----END [^-]+-----|\s/g, ""));
+  if (label === "RSA PRIVATE KEY") {
+    const oid = Uint8Array.from([6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 1, 5, 0]);
+    return der(48, cat([Uint8Array.from([2, 1, 0]), der(48, oid), der(4, raw)]));
+  }
+  return raw;
+}
+__name(pkcs8, "pkcs8");
+async function signedRequest(c, method, path, body, service = "iaas") {
+  const host = service + "." + c.region + ".oraclecloud.com";
+  const date = (/* @__PURE__ */ new Date()).toUTCString();
+  const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
+  const headers = { date };
+  if (body !== void 0) {
+    const bytes = te.encode(body);
+    const digest = b64e(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    headers["content-type"] = "application/json";
+    headers["x-content-sha256"] = digest;
+    lines.push("content-type: application/json", "content-length: " + bytes.length, "x-content-sha256: " + digest);
+  }
+  const key2 = await crypto.subtle.importKey(
+    "pkcs8",
+    pkcs8(c.privateKey),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, te.encode(lines.join("\n")))));
+  const signed = body !== void 0 ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
+  headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint + '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  const response = await fetch("https://" + host + path, { method, headers, body });
+  const text = await response.text();
+  return { response, text };
+}
+__name(signedRequest, "signedRequest");
+async function readAccount(env, id) {
+  const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first();
+  if (!r) return null;
+  return {
+    id: r.id,
+    name: r.name,
+    tenancyOCID: r.tenancy_ocid,
+    userOCID: r.user_ocid,
+    fingerprint: r.fingerprint,
+    region: r.region,
+    compartmentOCID: r.compartment_ocid,
+    privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv)
+  };
+}
+__name(readAccount, "readAccount");
+async function accountRows(env) {
+  const r = await env.DB.prepare("SELECT id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,status,last_error,last_checked_at,created_at,updated_at FROM oci_accounts ORDER BY updated_at DESC").all();
+  return r.results || [];
+}
+__name(accountRows, "accountRows");
+async function listAll(c, path, service = "iaas") {
+  let next = "";
+  const out = [];
+  for (let i = 0; i < 20; i++) {
+    const sep = path.includes("?") ? "&" : "?";
+    const x = await signedRequest(c, "GET", path + (next ? sep + "page=" + encodeURIComponent(next) : ""), void 0, service);
+    if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 700));
+    const page2 = JSON.parse(x.text);
+    out.push(...Array.isArray(page2) ? page2 : []);
+    const h = x.response.headers.get("opc-next-page");
+    if (!h) break;
+    next = h;
+  }
+  return out;
+}
+__name(listAll, "listAll");
+async function writeTaskLog(env, taskId, accountId, level, message, detail) {
+  await env.DB.prepare("INSERT INTO task_logs(task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?)").bind(taskId, accountId, level, message, detail || null, nowSec()).run();
+}
+__name(writeTaskLog, "writeTaskLog");
+async function secretGet(env, key2) {
+  const r = await env.DB.prepare("SELECT ciphertext,iv FROM system_secrets WHERE key=?").bind(key2).first();
+  return r ? unseal(env, r.ciphertext, r.iv) : null;
+}
+__name(secretGet, "secretGet");
+async function secretPut(env, key2, value) {
+  const x = await seal(env, value);
+  await env.DB.prepare("INSERT INTO system_secrets(key,ciphertext,iv,updated_at) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at=excluded.updated_at").bind(key2, x.ciphertext, x.iv, nowSec()).run();
+}
+__name(secretPut, "secretPut");
+async function notifyTelegram(env, text) {
+  const token2 = await secretGet(env, "telegram.bot_token");
+  const chat = await secretGet(env, "telegram.chat_id");
+  if (!token2 || !chat) return false;
+  const r = await fetch("https://api.telegram.org/bot" + token2 + "/sendMessage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error(d.description || "Telegram API " + r.status);
+  return true;
+}
+__name(notifyTelegram, "notifyTelegram");
+function errText(x) {
+  return x instanceof Error ? x.message : String(x);
+}
+__name(errText, "errText");
+async function audit(env, action, id, detail) {
+  await env.DB.prepare("INSERT INTO audit_logs(action,resource_id,detail,created_at) VALUES(?,?,?,?)").bind(action, id, JSON.stringify(detail ?? {}), nowSec()).run();
+}
+__name(audit, "audit");
+async function getInstanceVnic(c, iid) {
+  const p = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&instanceId=" + encodeURIComponent(iid));
+  const a = p.find((x) => x.lifecycleState === "ATTACHED" && x.vnicId);
+  if (!a) throw new Error("\u5B9E\u4F8B\u6CA1\u6709\u5DF2\u9644\u52A0\u7684 VNIC");
+  const v = await signedRequest(c, "GET", "/20160918/vnics/" + encodeURIComponent(a.vnicId));
+  if (!v.response.ok) throw new Error("\u8BFB\u53D6 VNIC \u5931\u8D25\uFF1A" + v.response.status);
+  return JSON.parse(v.text);
+}
+__name(getInstanceVnic, "getInstanceVnic");
+async function changeIPv4(env, c, iid, reservedId) {
+  const v = await getInstanceVnic(c, iid);
+  const vnic = v.vnic || v;
+  const privs = await listAll(c, "/20160918/privateIps?vnicId=" + encodeURIComponent(vnic.id));
+  const priv = privs.find((x) => x.isPrimary) || privs[0];
+  if (!priv?.id) throw new Error("\u627E\u4E0D\u5230 VNIC \u79C1\u7F51 IP");
+  if (reservedId) {
+    const put = await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(reservedId), JSON.stringify({ privateIpId: priv.id }));
+    if (!put.response.ok) throw new Error("\u7ED1\u5B9A\u9884\u7559 IP \u5931\u8D25\uFF1A" + put.text.slice(0, 500));
+    return { ip: JSON.parse(put.text).ipAddress || "", privateIpId: priv.id };
+  }
+  const old = await listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID));
+  for (const ip of old) {
+    if (ip.privateIpId === priv.id && String(ip.lifetime).toUpperCase() === "EPHEMERAL" && ip.id) {
+      await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(ip.id));
+    }
+  }
+  const made = await signedRequest(c, "POST", "/20160918/publicIps", JSON.stringify({
+    compartmentId: c.compartmentOCID,
+    lifetime: "EPHEMERAL",
+    privateIpId: priv.id
+  }));
+  if (!made.response.ok) throw new Error("\u521B\u5EFA IPv4 \u5931\u8D25\uFF1A" + made.text.slice(0, 500));
+  const item = JSON.parse(made.text);
+  return { ip: item.ipAddress || "", publicIpId: item.id, privateIpId: priv.id };
+}
+__name(changeIPv4, "changeIPv4");
+async function changeIPv6(c, iid, enable) {
+  const v = await getInstanceVnic(c, iid);
+  const vnic = v.vnic || v;
+  const old = await listAll(c, "/20160918/ipv6s?vnicId=" + encodeURIComponent(vnic.id));
+  if (!enable) {
+    for (const x of old) if (x.id) await signedRequest(c, "DELETE", "/20160918/ipv6s/" + encodeURIComponent(x.id));
+    return { ipv6: [] };
+  }
+  if (old.length) return { ipv6: old };
+  const made = await signedRequest(c, "POST", "/20160918/ipv6s", JSON.stringify({ vnicId: vnic.id }));
+  if (!made.response.ok) throw new Error("\u5206\u914D IPv6 \u5931\u8D25\uFF1A" + made.text.slice(0, 500));
+  return { ipv6: [JSON.parse(made.text)] };
+}
+__name(changeIPv6, "changeIPv6");
+async function handleDns(env, req, u) {
+  const token2 = await secretGet(env, "cloudflare.api_token");
+  if (u.pathname === "/api/dns/status" && req.method === "GET") return fjson({ configured: !!token2 });
+  if (!u.pathname.startsWith("/api/dns/")) return null;
+  if (!token2) return fjson({ error: "\u8BF7\u5148\u5728\u7CFB\u7EDF\u8BBE\u7F6E\u4E2D\u914D\u7F6E Cloudflare API Token" }, 400);
+  const cf = /* @__PURE__ */ __name(async (path, method = "GET", body) => {
+    const r = await fetch("https://api.cloudflare.com/client/v4" + path, {
+      method,
+      headers: { authorization: "Bearer " + token2, "content-type": "application/json" },
+      body: body === void 0 ? void 0 : JSON.stringify(body)
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.success === false) throw new Error(d.errors?.map((x) => x.message).join("; ") || "Cloudflare API " + r.status);
+    return d;
+  }, "cf");
+  try {
+    if (u.pathname === "/api/dns/zones" && req.method === "GET") {
+      const d = await cf("/zones?per_page=100&order=name");
+      return fjson({ items: (d.result || []).map((x) => ({ id: x.id, name: x.name, status: x.status })) });
+    }
+    const m = u.pathname.match(/^\/api\/dns\/zones\/([^/]+)\/records(?:\/([^/]+))?$/);
+    if (m) {
+      const zid = encodeURIComponent(m[1]), rid = m[2] ? encodeURIComponent(m[2]) : "";
+      if (!rid && req.method === "GET") {
+        const d = await cf("/zones/" + zid + "/dns_records?per_page=100");
+        return fjson({ items: d.result || [] });
+      }
+      if (!rid && req.method === "POST") {
+        const b = await req.json();
+        const d = await cf("/zones/" + zid + "/dns_records", "POST", b);
+        return fjson({ item: d.result }, 201);
+      }
+      if (rid && req.method === "PUT") {
+        const b = await req.json();
+        const d = await cf("/zones/" + zid + "/dns_records/" + rid, "PUT", b);
+        return fjson({ item: d.result });
+      }
+      if (rid && req.method === "DELETE") {
+        await cf("/zones/" + zid + "/dns_records/" + rid, "DELETE");
+        return fjson({ ok: true });
+      }
+    }
+  } catch (e) {
+    return fjson({ error: errText(e) }, 400);
+  }
+  return fjson({ error: "DNS API \u4E0D\u5B58\u5728" }, 404);
+}
+__name(handleDns, "handleDns");
+async function handleOciFeatures(req, env) {
+  const u = new URL(req.url);
+  try {
+    if (u.pathname === "/api/accounts" && req.method === "GET") return fjson({ items: await accountRows(env) });
+    if (u.pathname === "/api/accounts" && req.method === "POST") {
+      const b = await req.json();
+      const name = String(b.name || "").trim();
+      const region = String(b.region || "").trim();
+      const privateKey = String(b.privateKey || "").trim();
+      if (!name || !b.tenancyOCID || !b.userOCID || !b.fingerprint || !b.compartmentOCID || !/^[a-z0-9-]+$/.test(region) || !privateKey.includes("-----BEGIN"))
+        return fjson({ error: "\u8D26\u53F7\u540D\u79F0\u3001OCI OCID\u3001Fingerprint\u3001Region\u3001Compartment \u548C PEM \u79C1\u94A5\u5FC5\u987B\u5B8C\u6574\u586B\u5199" }, 400);
+      try {
+        await crypto.subtle.importKey("pkcs8", pkcs8(privateKey), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+      } catch {
+        return fjson({ error: "OCI \u79C1\u94A5\u65E0\u6CD5\u89E3\u6790\uFF0C\u8BF7\u4F7F\u7528\u672A\u52A0\u5BC6 PKCS#8 \u6216 RSA PEM" }, 400);
+      }
+      const id = hexid();
+      const encrypted = await seal(env, privateKey);
+      const now = nowSec();
+      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID, encrypted.ciphertext, encrypted.iv, now, now).run();
+      await audit(env, "OCI_ACCOUNT_CREATE", id, { name, region });
+      return fjson({ ok: true, id }, 201);
+    }
+    const am = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)(?:\/(.*))?$/);
+    if (am) {
+      const id = am[1], action = am[2] || "";
+      const c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI \u914D\u7F6E\u4E0D\u5B58\u5728" }, 404);
+      if (!action && req.method === "GET") {
+        const rows = await accountRows(env);
+        return fjson({ item: rows.find((x) => x.id === id) });
+      }
+      if (!action && req.method === "DELETE") {
+        await env.DB.prepare("DELETE FROM oci_accounts WHERE id=?").bind(id).run();
+        await audit(env, "OCI_ACCOUNT_DELETE", id, {});
+        return fjson({ ok: true });
+      }
+      if (!action && req.method === "PATCH") {
+        const b = await req.json();
+        await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),updated_at=? WHERE id=?").bind(b.name || null, b.region || null, b.compartmentOCID || null, nowSec(), id).run();
+        if (b.privateKey) {
+          const x = await seal(env, String(b.privateKey));
+          await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?").bind(x.ciphertext, x.iv, nowSec(), id).run();
+        }
+        await audit(env, "OCI_ACCOUNT_UPDATE", id, { name: b.name, region: b.region });
+        return fjson({ ok: true });
+      }
+      if (action === "test" && req.method === "POST") {
+        const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), id).run();
+        return fjson({ ok: true, message: "OCI API \u7B7E\u540D\u8BA4\u8BC1\u6210\u529F" });
+      }
+      if (action === "instances" && req.method === "GET") {
+        const items = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100");
+        return fjson({ items });
+      }
+      if (action === "launch-options" && req.method === "GET") {
+        const [ads, shapes, images, subnets] = await Promise.all([
+          listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          listAll(c, "/20160918/shapes?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          listAll(c, "/20160918/images?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100"),
+          listAll(c, "/20160918/subnets?compartmentId=" + encodeURIComponent(c.compartmentOCID))
+        ]);
+        return fjson({ availabilityDomains: ads, shapes, images, subnets });
+      }
+      if (action === "network" && req.method === "GET") {
+        const [vcns, subnets, securityLists, vnicAttachments, reservedIps] = await Promise.all([
+          listAll(c, "/20160918/vcns?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          listAll(c, "/20160918/subnets?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          listAll(c, "/20160918/securityLists?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID))
+        ]);
+        return fjson({ vcns, subnets, securityLists, vnicAttachments, publicIps: reservedIps });
+      }
+      if (action === "volumes" && req.method === "GET") {
+        const [volumes, boots, attachments] = await Promise.all([
+          listAll(c, "/20160918/volumes?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          listAll(c, "/20160918/bootVolumes?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          listAll(c, "/20160918/volumeAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID))
+        ]);
+        return fjson({ volumes, bootVolumes: boots, attachments });
+      }
+      if (action === "reserved-ips" && req.method === "GET") {
+        return fjson({ items: await listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID)) });
+      }
+      if (action === "reserved-ips" && req.method === "POST") {
+        const b = await req.json();
+        const x = await signedRequest(c, "POST", "/20160918/publicIps", JSON.stringify({
+          compartmentId: c.compartmentOCID,
+          lifetime: "RESERVED",
+          displayName: String(b.displayName || "Ounerk-reserved")
+        }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        const item = JSON.parse(x.text);
+        await audit(env, "RESERVED_IP_CREATE", item.id, { ip: item.ipAddress });
+        return fjson({ item }, 201);
+      }
+      const iid = action.match(/^instances\/(ocid1\.instance\.[^/]+)(?:\/(.*))?$/);
+      if (iid) {
+        const instanceId = decodeURIComponent(iid[1]), sub = iid[2] || "";
+        if (!sub && req.method === "GET") {
+          const x = await signedRequest(c, "GET", "/20160918/instances/" + encodeURIComponent(instanceId));
+          if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+          return fjson({ item: JSON.parse(x.text) });
+        }
+        if (sub === "action" && req.method === "POST") {
+          const b = await req.json();
+          if (!["START", "STOP", "SOFTRESET", "RESET"].includes(b.action)) return fjson({ error: "\u4E0D\u652F\u6301\u7684\u5B9E\u4F8B\u64CD\u4F5C" }, 400);
+          const x = await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(instanceId) + "?action=" + b.action, "{}");
+          if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+          await audit(env, "INSTANCE_" + b.action, instanceId, {});
+          return fjson({ ok: true }, 202);
+        }
+        if (sub === "spec" && req.method === "PATCH") {
+          const b = await req.json();
+          const body = {};
+          if (b.shape) body.shape = b.shape;
+          if (b.ocpus || b.memoryInGBs) body.shapeConfig = { ocpus: Number(b.ocpus), memoryInGBs: Number(b.memoryInGBs) };
+          if (!Object.keys(body).length) return fjson({ error: "\u8BF7\u586B\u5199\u76EE\u6807 Shape \u6216 CPU/\u5185\u5B58" }, 400);
+          const x = await signedRequest(c, "PUT", "/20160918/instances/" + encodeURIComponent(instanceId), JSON.stringify(body));
+          if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+          await audit(env, "INSTANCE_RESIZE", instanceId, body);
+          return fjson({ ok: true, item: JSON.parse(x.text) }, 202);
+        }
+        if (sub === "terminate" && req.method === "POST") {
+          const b = await req.json();
+          const preserve = b.preserveBootVolume !== false;
+          const x = await signedRequest(c, "DELETE", "/20160918/instances/" + encodeURIComponent(instanceId) + "?preserveBootVolume=" + String(preserve));
+          if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+          await audit(env, "INSTANCE_TERMINATE", instanceId, { preserveBootVolume: preserve });
+          return fjson({ ok: true }, 202);
+        }
+        if (sub === "change-ip" && req.method === "POST") {
+          const b = await req.json();
+          const r = await changeIPv4(env, c, instanceId, b.reservedIpId);
+          await audit(env, "INSTANCE_CHANGE_IPV4", instanceId, r);
+          if (b.dnsRecord) {
+            const token2 = await secretGet(env, "cloudflare.api_token");
+            if (token2) await syncDnsFromWorker(token2, String(b.dnsRecord), r.ip, b.zoneId, !!b.proxied);
+          }
+          return fjson(r);
+        }
+        if (sub === "ipv6" && req.method === "POST") {
+          const b = await req.json();
+          const r = await changeIPv6(c, instanceId, b.enabled !== false);
+          await audit(env, "INSTANCE_IPV6", instanceId, { enabled: b.enabled !== false, count: r.ipv6.length });
+          return fjson(r);
+        }
+      }
+      if (action === "quotas" && req.method === "GET") {
+        const services = await listAll(c, "/20181025/services?compartmentId=" + encodeURIComponent(c.tenancyOCID), "limits").catch(() => []);
+        const result = [];
+        for (const s of services.slice(0, 12)) {
+          const service = encodeURIComponent(s.name || "");
+          const [defs, vals] = await Promise.all([
+            listAll(c, "/20181025/limitDefinitions?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch(() => []),
+            listAll(c, "/20181025/limitValues?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch(() => [])
+          ]);
+          const map = new Map(defs.map((d) => [d.name, d]));
+          for (const v of vals) result.push({ service: s.name, name: v.name, description: map.get(v.name)?.description || "", value: v.value, availabilityDomain: v.availabilityDomain || "" });
+        }
+        return fjson({ items: result, services });
+      }
+      if (action === "tenant" && req.method === "GET") {
+        const [tenant, regions, users] = await Promise.all([
+          signedRequest(c, "GET", "/20160918/tenancies/" + encodeURIComponent(c.tenancyOCID), void 0, "identity"),
+          signedRequest(c, "GET", "/20160918/regionSubscriptions?tenancyId=" + encodeURIComponent(c.tenancyOCID), void 0, "identity"),
+          signedRequest(c, "GET", "/20160918/users?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&limit=100", void 0, "identity")
+        ]);
+        return fjson({
+          tenancy: tenant.response.ok ? JSON.parse(tenant.text) : null,
+          regions: regions.response.ok ? JSON.parse(regions.text) : [],
+          users: users.response.ok ? JSON.parse(users.text) : []
+        });
+      }
+      if (action === "iam/users" && req.method === "GET") {
+        const x = await signedRequest(c, "GET", "/20160918/users?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&limit=100", void 0, "identity");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        return fjson({ items: JSON.parse(x.text) });
+      }
+      if (action === "iam/users" && req.method === "POST") {
+        const b = await req.json();
+        if (!b.name || !b.email) return fjson({ error: "\u7528\u6237\u540D\u548C\u90AE\u7BB1\u5FC5\u586B" }, 400);
+        const x = await signedRequest(c, "POST", "/20160918/users", JSON.stringify({
+          compartmentId: c.tenancyOCID,
+          name: b.name,
+          description: b.description || b.name,
+          email: b.email
+        }), "identity");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "IAM_USER_CREATE", null, { name: b.name, email: b.email });
+        return fjson({ item: JSON.parse(x.text) }, 201);
+      }
+      if (action === "serial-console" && req.method === "GET") {
+        const x = await signedRequest(c, "GET", "/20160918/instanceConsoleConnections?compartmentId=" + encodeURIComponent(c.compartmentOCID), void 0);
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        return fjson({ items: JSON.parse(x.text) });
+      }
+      if (action === "serial-console" && req.method === "POST") {
+        const b = await req.json();
+        if (!b.publicKey) return fjson({ error: "\u521B\u5EFA\u4E32\u884C\u63A7\u5236\u53F0\u8FDE\u63A5\u9700\u8981 SSH \u516C\u94A5" }, 400);
+        const x = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({
+          compartmentId: c.compartmentOCID,
+          instanceId: b.instanceId,
+          publicKey: b.publicKey
+        }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        return fjson({ item: JSON.parse(x.text) }, 201);
+      }
+      if (action === "serial-console" && req.method === "DELETE") {
+        const connectionId = u.searchParams.get("connectionId") || "";
+        if (!connectionId) return fjson({ error: "\u7F3A\u5C11 connectionId" }, 400);
+        const x = await signedRequest(c, "DELETE", "/20160918/instanceConsoleConnections/" + encodeURIComponent(connectionId));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        return fjson({ ok: true });
+      }
+      return fjson({ error: "\u8D26\u53F7\u8D44\u6E90\u63A5\u53E3\u4E0D\u5B58\u5728" }, 404);
+    }
+    if (u.pathname === "/api/system/secrets" && req.method === "GET") {
+      const keys = ["telegram.bot_token", "telegram.chat_id", "cloudflare.api_token"];
+      const items = {};
+      for (const k of keys) items[k] = !!await secretGet(env, k);
+      return fjson({ items });
+    }
+    if (u.pathname === "/api/system/secrets" && req.method === "PUT") {
+      const b = await req.json();
+      const allowed = ["telegram.bot_token", "telegram.chat_id", "cloudflare.api_token"];
+      for (const k of allowed) if (typeof b[k] === "string" && b[k].trim()) await secretPut(env, k, b[k].trim());
+      await audit(env, "SYSTEM_SECRET_UPDATE", null, { keys: allowed.filter((k) => !!b[k]) });
+      return fjson({ ok: true });
+    }
+    if (u.pathname === "/api/notifications/test" && req.method === "POST") {
+      await notifyTelegram(env, "Ounerk \u901A\u77E5\u6D4B\u8BD5\u6210\u529F");
+      return fjson({ ok: true });
+    }
+    if (u.pathname.startsWith("/api/dns/")) return await handleDns(env, req, u);
+    if (u.pathname === "/api/tasks" && req.method === "GET") {
+      const r = await env.DB.prepare("SELECT id,account_id,task_type,status,name,target_count,success_count,attempt_count,interval_sec,next_run_at,last_message,last_error,created_at,updated_at FROM tasks ORDER BY created_at DESC LIMIT 200").all();
+      return fjson({ items: r.results || [] });
+    }
+    if (u.pathname === "/api/tasks" && req.method === "POST") {
+      const b = await req.json();
+      const id = hexid(), accountId = String(b.accountId || "");
+      if (!await readAccount(env, accountId)) return fjson({ error: "OCI \u914D\u7F6E\u4E0D\u5B58\u5728" }, 404);
+      if (!["launch", "change-ip", "resize", "change-ipv6"].includes(b.taskType)) return fjson({ error: "\u4E0D\u652F\u6301\u7684\u4EFB\u52A1\u7C7B\u578B" }, 400);
+      const payload = JSON.stringify(b.payload || {});
+      const interval = Math.max(30, Math.min(3600, Number(b.intervalSec) || 60));
+      await env.DB.prepare("INSERT INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,interval_sec,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(id, accountId, b.taskType, "running", String(b.name || b.taskType), payload, Math.max(1, Number(b.targetCount) || 1), interval, nowSec(), nowSec(), nowSec()).run();
+      await writeTaskLog(env, id, accountId, "info", "\u4EFB\u52A1\u5DF2\u521B\u5EFA");
+      return fjson({ ok: true, id }, 201);
+    }
+    const tm = u.pathname.match(/^\/api\/tasks\/([a-f0-9]+)(?:\/(run))?$/);
+    if (tm) {
+      const id = tm[1];
+      if (tm[2] === "run" && req.method === "POST") {
+        await env.DB.prepare("UPDATE tasks SET next_run_at=?,status='running',updated_at=? WHERE id=?").bind(nowSec(), nowSec(), id).run();
+        return fjson({ ok: true });
+      }
+      if (!tm[2] && req.method === "PATCH") {
+        const b = await req.json();
+        await env.DB.prepare("UPDATE tasks SET status=COALESCE(?,status),interval_sec=COALESCE(?,interval_sec),updated_at=? WHERE id=?").bind(b.status || null, b.intervalSec ? Math.max(30, Number(b.intervalSec)) : null, nowSec(), id).run();
+        return fjson({ ok: true });
+      }
+      if (!tm[2] && req.method === "DELETE") {
+        await env.DB.prepare("DELETE FROM tasks WHERE id=?").bind(id).run();
+        return fjson({ ok: true });
+      }
+    }
+    if (u.pathname === "/api/task-logs" && req.method === "GET") {
+      const id = u.searchParams.get("taskId");
+      const r = id ? await env.DB.prepare("SELECT * FROM task_logs WHERE task_id=? ORDER BY id DESC LIMIT 200").bind(id).all() : await env.DB.prepare("SELECT * FROM task_logs ORDER BY id DESC LIMIT 200").all();
+      return fjson({ items: r.results || [] });
+    }
+    if (u.pathname === "/api/backup/export" && req.method === "GET") {
+      const [accounts, system, rules, monitors] = await Promise.all([
+        env.DB.prepare("SELECT * FROM oci_accounts").all(),
+        env.DB.prepare("SELECT * FROM system_secrets").all(),
+        env.DB.prepare("SELECT * FROM monitoring_rules").all(),
+        env.DB.prepare("SELECT * FROM domain_monitors").all()
+      ]);
+      return fjson({ format: "ounerk-backup-v1", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [] });
+    }
+    if (u.pathname === "/api/backup/import" && req.method === "POST") {
+      const b = await req.json();
+      if (b.format !== "ounerk-backup-v1" || !Array.isArray(b.accounts) || !Array.isArray(b.systemSecrets)) return fjson({ error: "\u5907\u4EFD\u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E" }, 400);
+      for (const x of b.accounts) {
+        if (!x.id || !x.private_key_ciphertext || !x.private_key_iv) continue;
+        await env.DB.prepare("INSERT OR REPLACE INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(x.id, x.name, x.tenancy_ocid, x.user_ocid, x.fingerprint, x.region, x.compartment_ocid, x.private_key_ciphertext, x.private_key_iv, x.status || "unknown", x.created_at || nowSec(), nowSec()).run();
+      }
+      for (const x of b.systemSecrets) if (x.key && x.ciphertext && x.iv)
+        await env.DB.prepare("INSERT OR REPLACE INTO system_secrets(key,ciphertext,iv,updated_at) VALUES(?,?,?,?)").bind(x.key, x.ciphertext, x.iv, nowSec()).run();
+      await audit(env, "BACKUP_IMPORT", null, { accounts: b.accounts.length, secrets: b.systemSecrets.length });
+      return fjson({ ok: true, importedAccounts: b.accounts.length });
+    }
+  } catch (e) {
+    return fjson({ error: errText(e) }, 400);
+  }
+  return null;
+}
+__name(handleOciFeatures, "handleOciFeatures");
+async function syncDnsFromWorker(token2, record, ip, zoneId, proxied = false) {
+  const base = "https://api.cloudflare.com/client/v4";
+  let zid = zoneId;
+  if (!zid) {
+    const zones = await fetch(base + "/zones?per_page=100", { headers: { authorization: "Bearer " + token2 } });
+    const zd = await zones.json();
+    const z = (zd.result || []).filter((x) => record === x.name || record.endsWith("." + x.name)).sort((a, b) => b.name.length - a.name.length)[0];
+    if (!z) throw new Error("\u627E\u4E0D\u5230\u57DF\u540D\u6240\u5C5E Cloudflare Zone");
+    zid = z.id;
+  }
+  const type = ip.includes(":") ? "AAAA" : "A";
+  const headers = { authorization: "Bearer " + token2, "content-type": "application/json" };
+  const query = await fetch(base + "/zones/" + zid + "/dns_records?type=" + type + "&name=" + encodeURIComponent(record), { headers });
+  const qd = await query.json();
+  const old = qd.result?.[0];
+  const body = { type, name: record, content: ip, ttl: 1, proxied };
+  const r = await fetch(base + "/zones/" + zid + "/dns_records" + (old ? "/" + old.id : ""), {
+    method: old ? "PUT" : "POST",
+    headers,
+    body: JSON.stringify(body)
+  });
+  const d = await r.json();
+  if (!r.ok || d.success === false) throw new Error(d.errors?.[0]?.message || "Cloudflare DNS \u66F4\u65B0\u5931\u8D25");
+  return d.result;
+}
+__name(syncDnsFromWorker, "syncDnsFromWorker");
+async function scheduledOciTasks(env) {
+  const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5").bind(nowSec(), nowSec()).all();
+  for (const task of due.results || []) {
+    const lock = await env.DB.prepare("UPDATE tasks SET locked_until=?,updated_at=? WHERE id=? AND (locked_until IS NULL OR locked_until<?)").bind(nowSec() + 110, nowSec(), task.id, nowSec()).run();
+    if (!lock.meta.changes) continue;
+    try {
+      const c = await readAccount(env, task.account_id);
+      if (!c) throw new Error("OCI \u8D26\u53F7\u914D\u7F6E\u4E0D\u5B58\u5728");
+      const p = JSON.parse(task.payload_json || "{}");
+      let result = null;
+      if (task.task_type === "launch") {
+        const body = {
+          availabilityDomain: p.availabilityDomain,
+          compartmentId: c.compartmentOCID,
+          displayName: p.displayName || "Ounerk-" + task.id.slice(0, 6),
+          shape: p.shape,
+          shapeConfig: { ocpus: Number(p.ocpus || 1), memoryInGBs: Number(p.memoryInGBs || 6) },
+          sourceDetails: { sourceType: "image", imageId: p.imageId, bootVolumeSizeInGBs: Number(p.bootVolumeSizeInGBs || 50) },
+          createVnicDetails: { subnetId: p.subnetId, assignPublicIp: p.assignPublicIp !== false },
+          ...p.sshPublicKey ? { metadata: { ssh_authorized_keys: p.sshPublicKey } } : {}
+        };
+        const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
+        if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
+        result = JSON.parse(x.text);
+      } else if (task.task_type === "change-ip") {
+        result = await changeIPv4(env, c, p.instanceId, p.reservedIpId);
+        if (p.dnsRecord) {
+          const token2 = await secretGet(env, "cloudflare.api_token");
+          if (token2) await syncDnsFromWorker(token2, p.dnsRecord, result.ip, p.zoneId, !!p.proxied);
+        }
+      } else if (task.task_type === "change-ipv6") {
+        result = await changeIPv6(c, p.instanceId, p.enabled !== false);
+      } else if (task.task_type === "resize") {
+        const body = {};
+        if (p.shape) body.shape = p.shape;
+        if (p.ocpus || p.memoryInGBs) body.shapeConfig = { ocpus: Number(p.ocpus), memoryInGBs: Number(p.memoryInGBs) };
+        const x = await signedRequest(c, "PUT", "/20160918/instances/" + encodeURIComponent(p.instanceId), JSON.stringify(body));
+        if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
+        result = JSON.parse(x.text);
+      }
+      const count = Number(task.success_count || 0) + 1;
+      await writeTaskLog(env, task.id, task.account_id, "success", "\u4EFB\u52A1\u6267\u884C\u6210\u529F", JSON.stringify(result));
+      if (count >= Number(task.target_count || 1)) {
+        await env.DB.prepare("UPDATE tasks SET status='completed',success_count=?,last_message=?,last_error=NULL,locked_until=NULL,updated_at=? WHERE id=?").bind(count, "\u4EFB\u52A1\u5B8C\u6210", nowSec(), task.id).run();
+        await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5B8C\u6210\uFF1A" + task.task_type + "\uFF08" + task.id + "\uFF09").catch(() => false);
+      } else {
+        await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,updated_at=? WHERE id=?").bind(count, nowSec() + Number(task.interval_sec || 60), "\u672C\u8F6E\u6210\u529F", nowSec(), task.id).run();
+      }
+    } catch (e) {
+      const message = errText(e);
+      const attempts = Number(task.attempt_count || 0) + 1;
+      const backoff = Math.min(3600, Math.max(30, Number(task.interval_sec || 60)) * Math.pow(2, Math.min(attempts - 1, 5)));
+      const capacity = /capacity|outofhost|insufficientcapacity|out of host/i.test(message);
+      const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|InvalidKey/i.test(message);
+      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", message);
+      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C\u7A0D\u540E\u91CD\u8BD5", nowSec(), task.id).run();
+      if (permanent) await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5931\u8D25\uFF1A" + message).catch(() => false);
+    }
+  }
+}
+__name(scheduledOciTasks, "scheduledOciTasks");
+
 // src/index.ts
 var enc = new TextEncoder();
 var ttl = 28800;
@@ -70,14 +734,14 @@ function derLength(n) {
   return [128 | a.length, ...a];
 }
 __name(derLength, "derLength");
-function der(tag, body) {
+function der2(tag, body) {
   const head = Uint8Array.from([tag, ...derLength(body.length)]);
   const out = new Uint8Array(head.length + body.length);
   out.set(head);
   out.set(body, head.length);
   return out;
 }
-__name(der, "der");
+__name(der2, "der");
 function join(parts) {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
@@ -93,7 +757,7 @@ function pem(s) {
   const raw = unb64(s.replace(/-----BEGIN [^-]+-----|-----END [^-]+-----|\s/g, ""));
   if (label === "RSA PRIVATE KEY") {
     const oid = Uint8Array.from([6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 1, 5, 0]);
-    return der(48, join([Uint8Array.from([2, 1, 0]), der(48, oid), der(4, raw)]));
+    return der2(48, join([Uint8Array.from([2, 1, 0]), der2(48, oid), der2(4, raw)]));
   }
   return raw;
 }
@@ -188,6 +852,8 @@ async function handler(req, e) {
   }
   if (!s) return json({ error: "\u8BF7\u5148\u767B\u5F55\u3002" }, 401);
   if (req.method !== "GET" && !await csrf(req, s)) return json({ error: "CSRF \u6821\u9A8C\u5931\u8D25\u3002" }, 403);
+  const featureResponse = await handleOciFeatures(req, e);
+  if (featureResponse) return featureResponse;
   if (req.method === "GET" && u.pathname === "/api/config") {
     const c = await loadConfig(e);
     return json(c ? { tenancyOCID: c.tenancyOCID, userOCID: c.userOCID, fingerprint: c.fingerprint, region: c.region, compartmentOCID: c.compartmentOCID, hasPrivateKey: true, configured: true } : { configured: false, hasPrivateKey: false });
@@ -333,7 +999,12 @@ async function handler(req, e) {
 }
 __name(handler, "handler");
 var index_default = { fetch(req, env) {
-  return handler(req, env).catch(() => json({ error: "\u670D\u52A1\u5668\u5185\u90E8\u9519\u8BEF\uFF0C\u8BF7\u68C0\u67E5 Worker \u65E5\u5FD7\u3002" }, 500));
+  return handler(req, env).catch((err) => {
+    console.error("Ounerk request failure", err);
+    return json({ error: err instanceof Error ? err.message : "\u670D\u52A1\u5668\u5185\u90E8\u9519\u8BEF\uFF0C\u8BF7\u68C0\u67E5 Worker \u65E5\u5FD7\u3002" }, 500);
+  });
+}, scheduled(_controller, env, ctx) {
+  ctx.waitUntil(scheduledOciTasks(env));
 } };
 export {
   index_default as default
