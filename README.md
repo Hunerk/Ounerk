@@ -2,7 +2,7 @@
 
 **Ounerk**（Oracle Cloud 云管理面板）部署在你自己的 Cloudflare Workers + D1 中，用于管理 Oracle Cloud Infrastructure（OCI）实例。
 
-> 当前可部署版本：面板登录、OCI API Key 加密保存、OCI 签名认证、实例列表、启动、停止、软重启。暂未实现创建实例、终止实例、卷/VNIC 管理、抢机和通知；后续按安全优先逐项增加。
+> 当前实现：面板登录、加密保存 OCI API Key、OCI 官方签名认证、实例列表与电源操作、实例创建、实例规格调整、实例终止（默认保留启动卷）、镜像/Shape/可用域/VCN/子网/卷/VNIC 资源查询、操作审计。自动抢机、Cloud Shell、SSH 终端、多云管理和 Cloudflare DNS/TG 集成不属于当前版本。
 
 ## 安全设计
 
@@ -37,7 +37,7 @@ npx wrangler d1 create ounerk
 命令会返回一个 database_id。打开项目根目录的 wrangler.toml，把下面这一行：
 
 ~~~toml
-database_id = "REPLACE_WITH_YOUR_OWN_D1_DATABASE_ID"
+database_id = "a8401e63-9c0f-41f9-8015-17ee260f7738"
 ~~~
 
 替换成刚刚创建的真实 ID。不要使用其他项目的数据库 ID。
@@ -96,11 +96,13 @@ https://ounerk.<你的 Cloudflare 子域>.workers.dev
 
 ## OCI 最小权限策略
 
-当前版本的实例列表、启动、停止、软重启可以使用 Oracle 的 use instances 权限。建议策略只限定到放置目标实例的 Compartment：
+实例列表和电源操作可以使用较窄的实例权限；创建、规格调整和终止需要额外的实例管理权限。仅在确实需要创建/调整/终止时，才按 OCI 官方策略文档授予对应的 manage instance-family 权限。建议策略只限定到放置目标实例的 Compartment：
 
 ~~~text
 Allow group OunerkGroup to use instances in compartment <你的Compartment名称>
 ~~~
+
+创建、调整或终止实例时，需要另行评估并授予对应管理权限；不要为了方便直接授予 manage all-resources。
 
 把 OunerkGroup 换成你创建的组名，把 Compartment 名称换成实际名称。此策略允许对已有实例执行实例电源操作，但不授予创建或删除实例的权限。不要为了省事改成 manage all-resources。
 
@@ -128,3 +130,12 @@ npm run deploy
 ## 说明
 
 OCI API 要求请求签名并通过 HTTPS 发送。Oracle 账号是否符合免费层规则、实例是否因容量或政策被回收，不受本项目控制。
+
+
+## 当前功能边界
+
+- 实例：列表、启动、停止、软重启、创建、规格调整、终止（默认保留启动卷）。
+- 资源查询：镜像、Shape、可用域、VCN、子网、启动卷、数据卷、VNIC 挂载。
+- 安全：创建实例只接受 SSH 公钥，不提供 root 密码注入；重要实例变更写入 D1 审计记录。
+- 当前不包含自动抢机/无限重试、Cloud Shell、网页 SSH、Oracle 网页登录/MFA 代填、多云管理和自动 DNS 修改。不会通过模拟登录、抓取 Cookie 或读取浏览器会话访问 OCI。
+- 实例创建可能产生费用；是否成功取决于 OCI 返回结果、IAM 权限、区域容量以及镜像与 Shape 兼容性。
