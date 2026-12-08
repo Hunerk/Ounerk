@@ -23,7 +23,7 @@ async function loadConfig(e:Env):Promise<OciConfig|null>{const r=await e.DB.prep
 function derLength(n:number):number[]{if(n<128)return [n];const a:number[]=[];while(n>0){a.unshift(n&255);n>>=8;}return [0x80|a.length,...a];}
 function der(tag:number,body:Uint8Array):Uint8Array{const head=Uint8Array.from([tag,...derLength(body.length)]);const out=new Uint8Array(head.length+body.length);out.set(head);out.set(body,head.length);return out;}
 function join(parts:Uint8Array[]):Uint8Array{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
-function pem(s:string):Uint8Array{const label=(s.match(/-----BEGIN ([^-]+)-----/)||[])[1]||"";const raw=unb64(s.replace(/-----BEGIN [^-]+-----|-----END [^-]+-----|\\s/g,""));if(label==="RSA PRIVATE KEY"){const oid=Uint8Array.from([0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00]);return der(0x30,join([Uint8Array.from([0x02,0x01,0x00]),der(0x30,oid),der(0x04,raw)]));}return raw;}
+function pem(s:string):Uint8Array{const label=(s.match(/-----BEGIN ([^-]+)-----/)||[])[1]||"";const raw=unb64(s.replace(/-----BEGIN [^-]+-----|-----END [^-]+-----|\s/g,""));if(label==="RSA PRIVATE KEY"){const oid=Uint8Array.from([0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00]);return der(0x30,join([Uint8Array.from([0x02,0x01,0x00]),der(0x30,oid),der(0x04,raw)]));}return raw;}
 async function oci(c:OciConfig,method:string,path:string,body?:string){
  const host="iaas."+c.region+".oraclecloud.com",date=new Date().toUTCString();
  const lines=["(request-target): "+method.toLowerCase()+" "+path,"host: "+host,"date: "+date];
