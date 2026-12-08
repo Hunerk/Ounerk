@@ -235,6 +235,7 @@ function inCidrs(ip: string, cidrs?: string[]) {
   if (value === null) return false;
   return cidrs.some(c => {
     const [base, bitsRaw] = String(c).split("/");
+    if (!base || !bitsRaw) return false;
     const n = ipv4ToInt(base);
     const bits = Number(bitsRaw);
     if (n === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
