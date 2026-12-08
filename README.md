@@ -104,6 +104,12 @@ Allow group OunerkGroup to use instances in compartment <你的Compartment名称
 
 以上仅是实例查看/电源操作示例，不覆盖创建、终止、网络、卷或 IAM 管理。请按实际启用的 OCI 资源类型补充规则；不要授予 `manage all-resources`。
 
+## 外部集成
+
+- **Cloudflare DNS**：创建 API Token，授予目标 Zone 的 Zone Read 与 DNS Edit 权限；在面板“Cloudflare DNS / Telegram 通知”中填写，Token 会使用 `KEY_ENCRYPTION_SECRET` 加密保存。
+- **Telegram**：创建 Bot 并取得 Bot Token 和接收消息的 Chat ID；填写后可测试通知。任务完成、实例异常、流量阈值和域名/证书到期会按规则通知。
+- **TOTP**：登录后在“面板双重验证”生成密钥，添加到验证器，再输入 6 位动态码启用。启用后登录必须输入动态码。
+
 ## 数据、备份与密钥轮换
 
 - D1 保存登录会话、审计、任务、监控规则、加密后的 OCI Profile 和集成密钥。
