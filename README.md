@@ -1,136 +1,116 @@
 # Ounerk OCI 云管理面板
 
-**Ounerk**（Oracle Cloud 云管理面板）部署在你自己的 Cloudflare Workers + D1 中，用于管理 Oracle Cloud Infrastructure（OCI）实例。
+**Ounerk** 是独立的 Oracle Cloud Infrastructure（OCI）管理面板，部署在自己的 Cloudflare Workers + D1 中。OCI 请求只使用 Oracle 官方 API Key 签名，不使用 Oracle 控制台网页登录、Cookie、MFA 代填或浏览器自动化。
 
-> 当前实现：面板登录、加密保存 OCI API Key、OCI 官方签名认证、实例列表与电源操作、实例创建、实例规格调整、实例终止（默认保留启动卷）、镜像/Shape/可用域/VCN/子网/卷/VNIC 资源查询、操作审计。自动抢机、Cloud Shell、SSH 终端、多云管理和 Cloudflare DNS/TG 集成不属于当前版本。
+## 功能
+
+- **多账号**：多 OCI Profile、Region、Compartment 管理，API Key 私钥独立加密保存。
+- **实例**：实例列表与详情、创建、启动、停止、重启、规格调整、终止（默认保留启动卷）、批量创建任务。
+- **启动参数**：镜像、Shape、可用域、子网、CPU、内存、启动卷容量和 SSH 公钥。
+- **网络**：VCN、子网、安全列表、VNIC 挂载、VNIC 信息、私网 IP、公网 IPv4、IPv6。
+- **公网 IP**：临时 IPv4 更换、预留 IPv4 申请/绑定/释放、OCI 官方 CIDR 范围过滤、失败后退避重试。
+- **存储**：启动卷/数据卷查询、数据卷挂载/卸载、容量与 VPU 调整。
+- **租户与权限**：租户信息、Region 订阅、Compartment、Shape/配额查询、IAM 用户查询/创建/修改/删除。
+- **串行控制台**：OCI 串行控制台连接的创建、查询和删除。
+- **自动任务**：实例创建、批量创建、换 IPv4、换 IPv6、规格调整；Cloudflare Cron 每分钟调度，容量不足和临时错误自动退避重试，任务有状态与日志。
+- **流量与费用**：OCI Monitoring 流量统计、Usage API 费用查询、实例停机通知/保活、流量阈值提醒或自动停止。
+- **对象存储**：Namespace、Bucket、对象列表；Bucket 创建/删除；对象上传、下载和删除（单次上传上限 4 MB）。
+- **DNS 与通知**：Cloudflare DNS Zone/记录 CRUD、换 IP 后同步 A/AAAA 记录；Telegram 通知。
+- **域名监控**：RDAP 域名到期与证书到期检查，按 30/14/7/1 天提醒。
+- **安全与备份**：面板 TOTP 双重验证、CSRF、HttpOnly/Secure 会话、登录失败限流、操作审计、加密配置备份/恢复。
+
+自动任务按容量错误与临时错误进行退避重试，不会无限高频请求 OCI。自动流量停止功能必须由用户显式创建对应规则。
 
 ## 安全设计
 
-- **不使用 Oracle 控制台网页登录**：不收集 Oracle 登录密码、MFA 验证码、Cookie 或浏览器会话。
-- **只使用 OCI 官方 API 签名**：由 Worker 使用 OCI API 私钥对请求签名。
-- **私钥加密存储**：D1 中只保存 AES-256-GCM 密文；加密密钥由 Cloudflare Worker Secret KEY_ENCRYPTION_SECRET 通过 HKDF 派生。
-- **独立面板登录**：HttpOnly + Secure + SameSite 会话 Cookie、CSRF 校验、登录失败限流。
-- **最小 OCI 权限**：仅授予实际功能所需的 OCI IAM 权限：查看/电源操作与创建/调整/终止所需权限不同，创建和终止会要求更高的实例管理权限；不要授予 manage all-resources。
-- **没有后台自动抢机或自动终止**：终止实例必须由用户在面板主动触发并二次确认；默认保留启动卷。没有远程代码加载、上游自动同步或第三方遥测。
+- 不收集 Oracle 登录密码、Oracle MFA 验证码、Cookie 或浏览器会话。
+- 只使用 OCI 官方 API Key 签名。私钥在 Worker 内解密后签名，D1 只保存 AES-256-GCM 密文。
+- 面板密码、会话密钥和私钥加密密钥必须配置为 **Cloudflare Worker Secrets**，不能配置为普通 Variables。
+- `SESSION_SECRET` 与 `KEY_ENCRYPTION_SECRET` 必须是两个不同的随机值，各至少 32 字节。
+- 终止实例、释放 IP、删除卷、删除网络和 IAM 用户均有显式确认保护。
+- 不使用 `manage all-resources`；OCI IAM 权限应按实际功能、目标 Compartment 最小化授予。
 
 这些措施能降低凭据泄露和误操作风险，但不能保证 Oracle 永不暂停账号或回收资源。账号状态、免费资源政策和容量回收由 Oracle 决定。
 
-## Cloudflare 部署方法
+## 当前 Cloudflare 部署
 
-需要 Node.js 20+、npm 和一个 Cloudflare 账号。建议在自己的电脑本地部署，不需要把 OCI 私钥放进 GitHub。
+- GitHub：<https://github.com/Hunerk/Ounerk>
+- Worker：`ounerk`
+- 访问地址：<https://ounerk.njinji007.workers.dev>
+- D1：`Ounerk`
+- D1 ID：`a8401e63-9c0f-41f9-8015-17ee260f7738>
+- Cron：每分钟执行任务调度与监控检查。
 
-### 1. 下载项目
+本仓库已经绑定专用 D1。不要在当前 Cloudflare 账号重复创建数据库，也不要修改 `wrangler.toml` 中的数据库 ID。将仓库 Fork 到另一个 Cloudflare 账号时，才需要新建 D1 并替换 ID。
 
-~~~bash
+## 本地部署 / 更新
+
+需要 Node.js 20+、npm 和 Cloudflare 账号。
+
+```bash
 git clone https://github.com/Hunerk/Ounerk.git
 cd Ounerk
 npm install
 npx wrangler login
-~~~
-
-### 2. D1 数据库
-
-本仓库已绑定专用 D1 数据库 **Ounerk**，数据库 ID 已写入 wrangler.toml。正常部署时不要再创建第二个数据库，也不要改动该 ID。若你将仓库复制到自己的 Cloudflare 账号，才需要先执行 `npx wrangler d1 create Ounerk`，再把新返回的 ID 填入 wrangler.toml。
-
-### 3. 首次部署并初始化数据库
-
-~~~bash
 npm run deploy
-~~~
+```
 
-该命令会先把 migrations/ 中的表结构应用到远程 D1，再部署 Worker。首次部署时尚未设置登录 Secret，登录接口会暂时返回配置未完成，这是正常的。
+`npm run deploy` 会应用 `migrations/` 中的 D1 迁移并部署 Worker。
 
-### 4. 设置面板安全密钥
+### Worker Secrets
 
-先生成两条互不相同的随机密钥：
+分别生成两条互不相同的随机密钥：
 
-~~~bash
+```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-~~~
+```
 
-分别保存好输出。然后设置三个 Worker Secrets：
+然后设置三个 Worker Secrets：
 
-~~~bash
+```bash
 npx wrangler secret put PANEL_PASSWORD
 npx wrangler secret put SESSION_SECRET
 npx wrangler secret put KEY_ENCRYPTION_SECRET
-~~~
+```
 
-每条命令执行后，按提示输入对应值。Secret 设置成功后 Cloudflare 会创建新版本并部署：
-- PANEL_PASSWORD：你自己设置的高强度面板登录密码。
-- SESSION_SECRET：第一条随机密钥。
-- KEY_ENCRYPTION_SECRET：第二条随机密钥。**以后更换会导致原来保存的 OCI 私钥无法解密，必须重新录入 OCI 配置。**
+按提示分别输入：
+- `PANEL_PASSWORD`：面板登录密码。
+- `SESSION_SECRET`：第一条随机值。
+- `KEY_ENCRYPTION_SECRET`：第二条随机值。
 
-不要把这三个值写进 .env、.dev.vars、GitHub 文件或公开日志。
+**必须使用 Secrets，不是 Settings → Variables 里的普通变量。** `KEY_ENCRYPTION_SECRET` 一旦更换，旧的 OCI 私钥密文将无法解密；更换前先导出备份，并确保旧密钥仍可恢复。
 
-当前 Worker 已部署，访问地址为：
+不要把密钥写入 GitHub、`.env`、`.dev.vars` 或公开日志。
 
-~~~text
-https://ounerk.njinji007.workers.dev
-~~~
+## OCI API Key 配置
 
-设置好三个 Secret 后即可登录。以后从本地重新部署时，终端也会显示 Worker 地址。
-
-~~~text
-https://ounerk.<你的 Cloudflare 子域>.workers.dev
-~~~
-
-打开地址，使用刚才设置的 PANEL_PASSWORD 登录。
-
-### 5. 创建 OCI API Key 并配置面板
-
-在 Oracle Cloud 控制台：
-
-1. 创建一个专门给 Ounerk 使用的 IAM 用户，并加入单独的用户组。
+1. 在 Oracle Cloud 创建专用 IAM 用户和用户组。
 2. 在该用户的 API Keys 页面添加 API Key，下载 PEM 私钥并记下 Fingerprint。
-3. 记录 Tenancy OCID、User OCID、Fingerprint 和目标 Region。
-4. 在 Ounerk 面板填写这些信息、目标 Compartment OCID 和 PEM 私钥，点击“加密保存”。
-5. 点击“测试 OCI 连接”，认证成功后即可刷新实例列表。
+3. 记录 Tenancy OCID、User OCID、Fingerprint、Region 和目标 Compartment OCID。
+4. 登录 Ounerk，在 OCI Profile 管理中新增账号，填写这些信息和 PEM 私钥。
+5. 点击“测试所选账号”，认证成功后即可使用 OCI 管理功能。
 
-**只使用 API Key，不要向面板输入 Oracle 控制台密码或 MFA 验证码。** OCI 私钥不要发给任何人，也不要提交到 GitHub。
+不要把 OCI 私钥发给任何人，也不要提交到 GitHub。
 
-## OCI 最小权限策略
+## IAM 最小权限建议
 
-实例列表和电源操作可以使用较窄的实例权限；创建、规格调整和终止需要额外的实例管理权限。仅在确实需要创建/调整/终止时，才按 OCI 官方策略文档授予对应的 manage instance-family 权限。建议策略只限定到放置目标实例的 Compartment：
+实例查询和电源操作可使用较窄的权限。创建、规格调整、终止、网络、卷、IAM、配额等功能需要各自对应权限。建议只授权目标 Compartment，并按需添加规则，例如：
 
-~~~text
+```text
 Allow group OunerkGroup to inspect instances in compartment <你的Compartment名称>
 Allow group OunerkGroup to use instances in compartment <你的Compartment名称>
-~~~
+```
 
-上面两条仅覆盖实例查看和电源操作。创建、规格调整、终止以及网络/卷资源查询，需要根据你实际启用的功能另行添加 OCI 对应资源权限；不要为了方便直接授予 manage all-resources。
+以上仅是实例查看/电源操作示例，不覆盖创建、终止、网络、卷或 IAM 管理。请按实际启用的 OCI 资源类型补充规则；不要授予 `manage all-resources`。
 
-如果以后启用创建实例、网络或卷管理，需要根据新增功能单独评估权限，不能直接扩大为全租户管理员权限。
+## 数据、备份与密钥轮换
 
-## 数据与密钥
+- D1 保存登录会话、审计、任务、监控规则、加密后的 OCI Profile 和集成密钥。
+- “备份/恢复”导出的是加密数据。恢复时必须使用原来的 `KEY_ENCRYPTION_SECRET`。
+- 丢失 `KEY_ENCRYPTION_SECRET` 后，已存储的 OCI 私钥和集成密钥无法解密。
+- 如果怀疑 OCI API Key 泄露，应立即在 OCI 撤销该 API Key；如果怀疑 Cloudflare 账号或 Worker 泄露，应轮换面板密码和 Worker Secrets。
 
-- D1 保存登录会话、登录限流记录和加密后的 OCI 配置。
-- OCI 私钥不会通过配置读取接口返回，也不会写入应用日志。
-- 请备份并妥善保管 KEY_ENCRYPTION_SECRET。丢失后，已存储的私钥密文无法恢复。
-- 如果怀疑 Cloudflare 账号、Worker 或 API Key 泄露，应立即在 OCI 撤销该 API Key，并轮换面板密码及相关 Worker Secrets。
+## 功能边界
 
-## 更新
-
-从 GitHub 拉取更新后执行：
-
-~~~bash
-git pull
-npm install
-npm run deploy
-~~~
-
-本仓库没有配置自动同步其他上游仓库的 GitHub Actions。
-
-## 说明
-
-OCI API 要求请求签名并通过 HTTPS 发送。Oracle 账号是否符合免费层规则、实例是否因容量或政策被回收，不受本项目控制。
-
-
-## 当前功能边界
-
-- 实例：列表、启动、停止、软重启、创建、规格调整、终止（默认保留启动卷）。
-- 资源查询：镜像、Shape、可用域、VCN、子网、启动卷、数据卷、VNIC 挂载。
-- 安全：创建实例只接受 SSH 公钥，不提供 root 密码注入；重要实例变更写入 D1 审计记录。
-- 当前不包含自动抢机/无限重试、Cloud Shell、网页 SSH、Oracle 网页登录/MFA 代填、多云管理和自动 DNS 修改。不会通过模拟登录、抓取 Cookie 或读取浏览器会话访问 OCI。
-- 实例创建可能产生费用；是否成功取决于 OCI 返回结果、IAM 权限、区域容量以及镜像与 Shape 兼容性。
+Ounerk 专注 OCI 云资源管理，不包含网页 SSH、Cloud Shell、其他云厂商管理或 Oracle 控制台自动登录。OCI 串行控制台连接管理不等同于网页 SSH 终端。OCI API 的具体可用性仍取决于租户权限、区域、容量、资源状态和 Oracle 服务端限制。
