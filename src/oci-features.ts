@@ -298,6 +298,23 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), id).run();
         return fjson({ ok: true, message: "OCI API 签名认证成功" });
       }
+      if (action === "instances" && req.method === "POST") {
+        const b = await req.json() as any;
+        if (!b.availabilityDomain || !b.shape || !b.imageId || !b.subnetId || !b.displayName) return fjson({ error: "可用域、Shape、镜像、子网和名称必填" }, 400);
+        const ocpus = Number(b.ocpus || 1), memory = Number(b.memoryInGBs || 6), boot = Number(b.bootVolumeSizeInGBs || 50);
+        if (ocpus <= 0 || ocpus > 128 || memory < 1 || memory > 2048 || boot < 50 || boot > 32768) return fjson({ error: "CPU、内存或启动卷容量超出范围" }, 400);
+        const body: any = {
+          availabilityDomain: b.availabilityDomain, compartmentId: c.compartmentOCID, displayName: String(b.displayName).slice(0, 100),
+          shape: b.shape, shapeConfig: { ocpus, memoryInGBs: memory },
+          sourceDetails: { sourceType: "image", imageId: b.imageId, bootVolumeSizeInGBs: boot },
+          createVnicDetails: { subnetId: b.subnetId, assignPublicIp: b.assignPublicIp !== false }
+        };
+        if (b.sshPublicKey) body.metadata = { ssh_authorized_keys: String(b.sshPublicKey).trim() };
+        const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 700) }, 502);
+        const item = JSON.parse(x.text); await audit(env, "INSTANCE_CREATE", item.id, { shape: b.shape, displayName: b.displayName });
+        return fjson({ item }, 202);
+      }
       if (action === "instances" && req.method === "GET") {
         const items = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100");
         return fjson({ items });
@@ -320,6 +337,36 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
           listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID))
         ]);
         return fjson({ vcns, subnets, securityLists, vnicAttachments, publicIps: reservedIps });
+      }
+      if (action === "vcns" && req.method === "POST") {
+        const b = await req.json() as any;
+        if (!b.cidrBlock || !b.displayName) return fjson({ error: "VCN 名称和 CIDR 必填" }, 400);
+        const x = await signedRequest(c, "POST", "/20160918/vcns", JSON.stringify({
+          compartmentId: c.compartmentOCID, displayName: b.displayName, cidrBlock: b.cidrBlock, dnsLabel: b.dnsLabel || undefined
+        }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "VCN_CREATE", JSON.parse(x.text).id, { cidrBlock: b.cidrBlock });
+        return fjson({ item: JSON.parse(x.text) }, 201);
+      }
+      if (action === "subnets" && req.method === "POST") {
+        const b = await req.json() as any;
+        if (!b.vcnId || !b.cidrBlock || !b.displayName) return fjson({ error: "VCN、子网名称和 CIDR 必填" }, 400);
+        const x = await signedRequest(c, "POST", "/20160918/subnets", JSON.stringify({
+          compartmentId: c.compartmentOCID, vcnId: b.vcnId, displayName: b.displayName, cidrBlock: b.cidrBlock,
+          routeTableId: b.routeTableId, securityListIds: b.securityListIds || [], dhcpOptionsId: b.dhcpOptionsId,
+          prohibitPublicIpOnVnic: b.prohibitPublicIpOnVnic === true
+        }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "SUBNET_CREATE", JSON.parse(x.text).id, { cidrBlock: b.cidrBlock });
+        return fjson({ item: JSON.parse(x.text) }, 201);
+      }
+      const deleteNet = action.match(/^(vcns|subnets)\/(ocid1\.(?:vcn|subnet)\.[^/]+)$/);
+      if (deleteNet && req.method === "DELETE") {
+        const path = deleteNet[1] === "vcns" ? "/20160918/vcns/" : "/20160918/subnets/";
+        const x = await signedRequest(c, "DELETE", path + encodeURIComponent(deleteNet[2]!));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, deleteNet[1] === "vcns" ? "VCN_DELETE" : "SUBNET_DELETE", deleteNet[2]!, {});
+        return fjson({ ok: true }, 202);
       }
       if (action === "volumes" && req.method === "GET") {
         const [volumes, boots, attachments] = await Promise.all([
@@ -458,6 +505,23 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         if (!sub && req.method === "GET") {
           const x = await signedRequest(c, "GET", "/20160918/instances/" + encodeURIComponent(instanceId));
           if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+          return fjson({ item: JSON.parse(x.text) });
+        }
+        if (sub === "ips" && req.method === "GET") {
+          const vnic = await getInstanceVnic(c, instanceId), v = vnic.vnic || vnic;
+          const [privateIps, publicIps, ipv6] = await Promise.all([
+            listAll(c, "/20160918/privateIps?vnicId=" + encodeURIComponent(v.id)),
+            listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+            listAll(c, "/20160918/ipv6s?vnicId=" + encodeURIComponent(v.id))
+          ]);
+          return fjson({ vnic: v, privateIps, publicIps: publicIps.filter((x: any) => privateIps.some((p: any) => p.id === x.privateIpId)), ipv6 });
+        }
+        if (sub === "rename" && req.method === "PATCH") {
+          const b = await req.json() as any, name = String(b.displayName || "").trim();
+          if (!name) return fjson({ error: "实例名称不能为空" }, 400);
+          const x = await signedRequest(c, "PUT", "/20160918/instances/" + encodeURIComponent(instanceId), JSON.stringify({ displayName: name.slice(0, 100) }));
+          if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+          await audit(env, "INSTANCE_RENAME", instanceId, { displayName: name });
           return fjson({ item: JSON.parse(x.text) });
         }
         if (sub === "action" && req.method === "POST") {
