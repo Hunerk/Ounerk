@@ -2,164 +2,101 @@ interface Env {
   DB: D1Database;
   PANEL_PASSWORD: string;
   SESSION_SECRET: string;
-  APP_ENV?: string;
+  KEY_ENCRYPTION_SECRET: string;
 }
-
-const SESSION_TTL_SECONDS = 8 * 60 * 60;
-const LOGIN_WINDOW_SECONDS = 15 * 60;
-const LOGIN_MAX_ATTEMPTS = 8;
-const LOGIN_BLOCK_SECONDS = 15 * 60;
-
-function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
-  });
+type OciConfig = { tenancyOCID:string; userOCID:string; fingerprint:string; region:string; compartmentOCID:string; privateKey:string };
+const enc = new TextEncoder();
+const ttl = 28800;
+const json = (v:unknown,s=200,h:HeadersInit={}) => new Response(JSON.stringify(v),{status:s,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store",...h}});
+const hex = (b:Uint8Array) => Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
+const b64 = (b:Uint8Array) => { let x=""; for(const n of b)x+=String.fromCharCode(n); return btoa(x); };
+const unb64 = (s:string) => Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const hash = async(s:string) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(s))));
+const token = (n=32) => {const b=new Uint8Array(n);crypto.getRandomValues(b);return hex(b);};
+const equal = (a:string,b:string) => {let d=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)d|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return d===0;};
+function ck(req:Request,n:string):string|null {for(const p of (req.headers.get("Cookie")||"").split(";")){const i=p.indexOf("=");if(i>=0&&p.slice(0,i).trim()===n)return decodeURIComponent(p.slice(i+1).trim());}return null;}
+async function getSession(req:Request,e:Env){const t=ck(req,"__Host-ounerk_session");if(!t)return null;return e.DB.prepare("SELECT token_hash,csrf_hash FROM sessions WHERE token_hash=? AND expires_at>?").bind(await hash(t),Math.floor(Date.now()/1000)).first<{token_hash:string;csrf_hash:string}>();}
+async function csrf(req:Request,s:{csrf_hash:string}){const h=req.headers.get("X-CSRF-Token"),c=ck(req,"ounerk_csrf");return !!h&&!!c&&equal(h,c)&&equal(await hash(h),s.csrf_hash);}
+async function key(e:Env){const m=await crypto.subtle.importKey("raw",enc.encode(e.KEY_ENCRYPTION_SECRET),"HKDF",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt:enc.encode("Ounerk-v1"),info:enc.encode("OCI-private-config")},m,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
+async function saveEncrypted(c:OciConfig,e:Env){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},await key(e),enc.encode(JSON.stringify(c)));await e.DB.prepare("INSERT INTO app_config(id,ciphertext,iv,updated_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at=excluded.updated_at").bind(b64(new Uint8Array(ct)),b64(iv),Math.floor(Date.now()/1000)).run();}
+async function loadConfig(e:Env):Promise<OciConfig|null>{const r=await e.DB.prepare("SELECT ciphertext,iv FROM app_config WHERE id=1").first<{ciphertext:string;iv:string}>();if(!r)return null;const p=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(r.iv)},await key(e),unb64(r.ciphertext));return JSON.parse(new TextDecoder().decode(p)) as OciConfig;}
+function pem(s:string){return unb64(s.replace(/-----BEGIN [^-]+-----|-----END [^-]+-----|\s/g,""));}
+async function oci(c:OciConfig,method:string,path:string,body?:string){
+ const host="iaas."+c.region+".oraclecloud.com",date=new Date().toUTCString();
+ const lines=["(request-target): "+method.toLowerCase()+" "+path,"host: "+host,"date: "+date];
+ const headers:Record<string,string>={date};
+ if(body!==undefined){const bytes=enc.encode(body);const sum=b64(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)));headers["content-type"]="application/json";headers["content-length"]=String(bytes.length);headers["x-content-sha256"]=sum;lines.push("content-type: application/json","content-length: "+bytes.length,"x-content-sha256: "+sum);}
+ const k=await crypto.subtle.importKey("pkcs8",pem(c.privateKey),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
+ const sig=b64(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",k,enc.encode(lines.join("\n")))));
+ const signed=body!==undefined?"(request-target) host date content-type content-length x-content-sha256":"(request-target) host date";
+ headers.authorization='Signature version="1",keyId="'+c.tenancyOCID+"/"+c.userOCID+"/"+c.fingerprint+'",algorithm="rsa-sha256",headers="'+signed+'",signature="'+sig+'"';
+ const r=await fetch("https://"+host+path,{method,headers,body});const text=await r.text();return {r,text};
 }
-
-function cookieValue(request: Request, name: string): string | null {
-  const cookie = request.headers.get("Cookie") ?? "";
-  for (const part of cookie.split(";")) {
-    const index = part.indexOf("=");
-    if (index < 0) continue;
-    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
-  }
-  return null;
+const html = "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ounerk OCI 管理面板</title><style>body{margin:0;background:#101827;color:#e6edf7;font:14px system-ui}header{padding:18px 5%;background:#172438;font-size:20px;font-weight:bold}main{max-width:1050px;margin:28px auto;padding:0 16px}.card{background:#19283c;border:1px solid #30445d;border-radius:10px;padding:20px;margin:16px 0}h2{font-size:17px;margin:0 0 14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;color:#afc0d5;margin:8px 0 5px}input,textarea{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #405571;background:#0e1929;color:white}textarea{height:130px}button{padding:9px 14px;margin:10px 6px 0 0;border:0;border-radius:6px;background:#58a2ff;color:#081523;font-weight:bold;cursor:pointer}.muted{color:#9bacc1}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #30445d;word-break:break-all}.hide{display:none}.msg{margin-top:12px;color:#a9d5ff;white-space:pre-wrap}@media(max-width:650px){.grid{grid-template-columns:1fr}}</style><header>Ounerk <span style='color:#69aaff'>OCI 云管理</span></header><main><section id='login' class='card'><h2>面板登录</h2><label>面板密码</label><input id='pw' type='password'><button id='loginBtn'>登录</button><div id='lm' class='msg'></div></section><section id='app' class='hide'><div class='card'><button id='logout'>退出登录</button><h2>OCI 实例管理</h2><div class='muted'>使用 OCI 官方 API 签名，不使用 Oracle 控制台密码或网页登录。</div><button id='refresh'>刷新实例</button><div id='im' class='msg'></div><table><thead><tr><th>实例名称 / OCID</th><th>状态</th><th>规格</th><th>可用域</th><th>操作</th></tr></thead><tbody id='rows'></tbody></table></div><div class='card'><h2>OCI API 配置</h2><p class='muted'>私钥使用 AES-256-GCM 加密后保存在你自己的 D1 数据库。读取配置不会返回私钥。</p><div class='grid'><div><label>Tenancy OCID</label><input id='tenancyOCID'></div><div><label>User OCID</label><input id='userOCID'></div><div><label>Fingerprint</label><input id='fingerprint'></div><div><label>Region（例如 us-phoenix-1）</label><input id='region'></div><div style='grid-column:1/-1'><label>Compartment OCID</label><input id='compartmentOCID'></div><div style='grid-column:1/-1'><label>API 私钥 PEM（已保存可留空）</label><textarea id='privateKey' placeholder='-----BEGIN PRIVATE KEY-----'></textarea></div></div><button id='save'>加密保存</button><button id='test'>测试 OCI 连接</button><div id='cm' class='msg'></div></div><div class='card muted'>安全建议：为面板创建独立 OCI IAM 用户和 API Key，只授予必要权限；不要使用主账号管理员密钥。当前版本提供实例列表、启动、停止和软重启，不提供自动删除实例。</div></section></main><script>
+let csrfToken="";
+const $=id=>document.getElementById(id);
+function message(id,s){$(id).textContent=s}
+async function call(path,method="GET",data){const h={"content-type":"application/json"};if(csrfToken)h["X-CSRF-Token"]=csrfToken;const r=await fetch(path,{method,headers:h,credentials:"same-origin",body:data===undefined?undefined:JSON.stringify(data)});let d={};try{d=await r.json()}catch{}if(!r.ok)throw Error(d.error||"请求失败 "+r.status);return d}
+function readCsrf(){const x=document.cookie.split("; ").find(x=>x.startsWith("ounerk_csrf="));csrfToken=x?decodeURIComponent(x.slice(12)):""}
+function show(on){$("login").classList.toggle("hide",on);$("app").classList.toggle("hide",!on)}
+async function init(){try{await call("/api/auth/me");readCsrf();show(true);await loadConfig()}catch{show(false)}}
+$("loginBtn").onclick=async()=>{try{await call("/api/auth/login","POST",{password:$("pw").value});readCsrf();show(true);$("pw").value="";await loadConfig()}catch(e){message("lm",e.message)}};
+$("pw").onkeydown=e=>{if(e.key==="Enter")$("loginBtn").click()};
+$("logout").onclick=async()=>{try{await call("/api/auth/logout","POST",{})}catch{}csrfToken="";show(false)};
+async function loadConfig(){try{const c=await call("/api/config");["tenancyOCID","userOCID","fingerprint","region","compartmentOCID"].forEach(k=>$(k).value=c[k]||"");message("cm",c.hasPrivateKey?"私钥已加密保存（留空不更换）。":"尚未保存 OCI 配置。");if(c.configured)await loadInstances()}catch(e){message("cm",e.message)}}
+$("save").onclick=async()=>{try{const c={};["tenancyOCID","userOCID","fingerprint","region","compartmentOCID","privateKey"].forEach(k=>c[k]=$(k).value.trim());await call("/api/config","POST",c);$("privateKey").value="";message("cm","OCI 配置已加密保存。");await loadInstances()}catch(e){message("cm",e.message)}};
+$("test").onclick=async()=>{try{const r=await call("/api/oci/test","POST",{});message("cm",r.message)}catch(e){message("cm",e.message)}};
+$("refresh").onclick=loadInstances;
+function esc(v){return String(v||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+async function loadInstances(){try{const d=await call("/api/instances");$("rows").innerHTML=(d.items||[]).map(x=>{const state=x["lifecycle-state"]||"UNKNOWN",acts=state==="RUNNING"?["STOP","SOFTRESET"]:state==="STOPPED"?["START"]:[];return "<tr><td>"+esc(x["display-name"])+"<br><small>"+esc(x.id)+"</small></td><td>"+esc(state)+"</td><td>"+esc(x.shape)+"</td><td>"+esc(x["availability-domain"])+"</td><td>"+acts.map(a=>"<button data-id='"+esc(x.id)+"' data-a='"+a+"'>"+({START:"启动",STOP:"停止",SOFTRESET:"重启"}[a])+"</button>").join("")+"</td></tr>"}).join("")||"<tr><td colspan='5'>没有实例</td></tr>";$("rows").querySelectorAll("button").forEach(b=>b.onclick=()=>action(b.dataset.id,b.dataset.a));message("im","实例列表已刷新。")}catch(e){message("im",e.message)}}
+async function action(id,a){if(!confirm("确定执行"+({START:"启动",STOP:"停止",SOFTRESET:"重启"}[a])+"？"))return;try{await call("/api/instances/action","POST",{instanceId:id,action:a});message("im","操作已提交，稍后刷新状态。")}catch(e){message("im",e.message)}}
+init();
+</script></html>";
+function page(){return new Response(html,{headers:{"content-type":"text/html;charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer"}});}
+async function handler(req:Request,e:Env):Promise<Response>{
+ const u=new URL(req.url);
+ if(req.method==="GET"&&u.pathname==="/")return page();
+ if(req.method==="GET"&&u.pathname==="/api/health")return json({ok:true,name:"Ounerk OCI 管理面板"});
+ if(!e.DB||!e.PANEL_PASSWORD||!e.SESSION_SECRET||e.SESSION_SECRET.length<32||!e.KEY_ENCRYPTION_SECRET||e.KEY_ENCRYPTION_SECRET.length<32)return json({error:"请设置 PANEL_PASSWORD、SESSION_SECRET、KEY_ENCRYPTION_SECRET 三个 Worker Secrets（后两个至少 32 个字符）。"},503);
+ if(req.method==="POST"&&u.pathname==="/api/auth/login"){
+  const ip=await hash(e.SESSION_SECRET+":"+(req.headers.get("CF-Connecting-IP")||"unknown")),now=Math.floor(Date.now()/1000);
+  const row=await e.DB.prepare("SELECT window_started_at,attempts,blocked_until FROM login_limits WHERE ip_hash=?").bind(ip).first<{window_started_at:number;attempts:number;blocked_until:number}>();
+  if(row?.blocked_until>now)return json({error:"尝试次数过多，请稍后再试。"},429);
+  if(!row||now-row.window_started_at>900)await e.DB.prepare("INSERT INTO login_limits(ip_hash,window_started_at,attempts,blocked_until) VALUES(?,?,0,0) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at,attempts=0,blocked_until=0").bind(ip,now).run();
+  let b:{password?:string};try{b=await req.json() as {password?:string}}catch{return json({error:"请求格式错误。"},400);}
+  if(!equal(await hash(b.password||""),await hash(e.PANEL_PASSWORD))){await e.DB.prepare("INSERT INTO login_limits(ip_hash,window_started_at,attempts,blocked_until) VALUES(?,?,1,0) ON CONFLICT(ip_hash) DO UPDATE SET attempts=attempts+1,blocked_until=CASE WHEN attempts+1>=8 THEN ? ELSE blocked_until END").bind(ip,now,now+900).run();return json({error:"密码错误。"},401);}
+  await e.DB.prepare("DELETE FROM login_limits WHERE ip_hash=?").bind(ip).run();
+  const t=token(),c=token(24);await e.DB.prepare("INSERT INTO sessions(token_hash,csrf_hash,created_at,expires_at) VALUES(?,?,?,?)").bind(await hash(t),await hash(c),now,now+ttl).run();
+  const h=new Headers();h.append("Set-Cookie","__Host-ounerk_session="+t+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age="+ttl);h.append("Set-Cookie","ounerk_csrf="+c+"; Secure; SameSite=Strict; Path=/; Max-Age="+ttl);return json({ok:true},200,h);
+ }
+ const s=await getSession(req,e);
+ if(req.method==="GET"&&u.pathname==="/api/auth/me"){if(!s)return json({authenticated:false},401);return json({authenticated:true});}
+ if(req.method==="POST"&&u.pathname==="/api/auth/logout"){if(s&&!await csrf(req,s))return json({error:"CSRF 校验失败。"},403);if(s)await e.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(s.token_hash).run();const h=new Headers();h.append("Set-Cookie","__Host-ounerk_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0");h.append("Set-Cookie","ounerk_csrf=; Secure; SameSite=Strict; Path=/; Max-Age=0");return json({ok:true},200,h);}
+ if(!s)return json({error:"请先登录。"},401);
+ if(req.method!=="GET"&&!await csrf(req,s))return json({error:"CSRF 校验失败。"},403);
+ if(req.method==="GET"&&u.pathname==="/api/config"){const c=await loadConfig(e);return json(c?{tenancyOCID:c.tenancyOCID,userOCID:c.userOCID,fingerprint:c.fingerprint,region:c.region,compartmentOCID:c.compartmentOCID,hasPrivateKey:true,configured:true}:{configured:false,hasPrivateKey:false});}
+ if(req.method==="POST"&&u.pathname==="/api/config"){
+  let b:Partial<OciConfig>;try{b=await req.json() as Partial<OciConfig>}catch{return json({error:"配置格式错误。"},400);}
+  const old=await loadConfig(e),c={...b,privateKey:b.privateKey?.trim()||old?.privateKey||""} as OciConfig;
+  if(!c.tenancyOCID||!c.userOCID||!c.fingerprint||!c.region||!/^[a-z0-9-]+$/.test(c.region)||!c.compartmentOCID||!c.privateKey.includes("-----BEGIN"))return json({error:"请完整填写 OCID、Fingerprint、Region、Compartment 和 PEM 私钥。"},400);
+  try{await crypto.subtle.importKey("pkcs8",pem(c.privateKey),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);}catch{return json({error:"私钥无法解析。请使用与 OCI Fingerprint 对应的未加密 PKCS#8 PEM 私钥。"},400);}
+  await saveEncrypted(c,e);return json({ok:true});
+ }
+ if(req.method==="POST"&&u.pathname==="/api/oci/test"||req.method==="GET"&&u.pathname==="/api/instances"||req.method==="POST"&&u.pathname==="/api/instances/action"){
+  try{
+   const c=await loadConfig(e);if(!c)return json({error:"请先保存 OCI API 配置。"},400);
+   if(req.method==="POST"&&u.pathname==="/api/instances/action"){
+    let b:{instanceId?:string;action?:string};try{b=await req.json() as {instanceId?:string;action?:string}}catch{return json({error:"请求格式错误。"},400);}
+    if(!b.instanceId||!["START","STOP","SOFTRESET"].includes(b.action||""))return json({error:"不支持的操作。"},400);
+    const p="/20160918/instances/"+encodeURIComponent(b.instanceId)+"?action="+b.action;
+    const x=await oci(c,"POST",p,"{}");if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);return json({ok:true});
+   }
+   const p="/20160918/instances?compartmentId="+encodeURIComponent(c.compartmentOCID)+"&limit=100";
+   const x=await oci(c,"GET",p);if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);
+   if(u.pathname==="/api/oci/test")return json({ok:true,message:"OCI API 签名认证成功。"});
+   return json({items:JSON.parse(x.text)});
+  }catch(err){return json({error:err instanceof Error?err.message:"OCI 请求失败。"},400);}
+ }
+ return json({error:"接口不存在。"},404);
 }
-
-function randomToken(bytes = 32): string {
-  const data = new Uint8Array(bytes);
-  crypto.getRandomValues(data);
-  return Array.from(data, (v) => v.toString(16).padStart(2, "0")).join("");
-}
-
-async function sha256(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
-}
-
-function constantTimeEqual(a: string, b: string): boolean {
-  const length = Math.max(a.length, b.length);
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < length; i++) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
-  return diff === 0;
-}
-
-async function clientKey(request: Request, secret: string): Promise<string> {
-  const address = request.headers.get("CF-Connecting-IP") ?? "unknown";
-  return sha256(secret + ":" + address);
-}
-
-async function isRateLimited(request: Request, env: Env): Promise<boolean> {
-  const now = Math.floor(Date.now() / 1000);
-  const key = await clientKey(request, env.SESSION_SECRET);
-  const row = await env.DB.prepare("SELECT window_started_at, attempts, blocked_until FROM login_limits WHERE ip_hash = ?")
-    .bind(key).first<{ window_started_at: number; attempts: number; blocked_until: number }>();
-
-  if (row?.blocked_until && row.blocked_until > now) return true;
-  if (!row || now - row.window_started_at >= LOGIN_WINDOW_SECONDS) {
-    await env.DB.prepare(
-      "INSERT INTO login_limits (ip_hash, window_started_at, attempts, blocked_until) VALUES (?, ?, 0, 0) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at = excluded.window_started_at, attempts = 0, blocked_until = 0",
-    ).bind(key, now).run();
-    return false;
-  }
-  return row.attempts >= LOGIN_MAX_ATTEMPTS;
-}
-
-async function recordFailedLogin(request: Request, env: Env): Promise<void> {
-  const now = Math.floor(Date.now() / 1000);
-  const key = await clientKey(request, env.SESSION_SECRET);
-  await env.DB.prepare(
-    "INSERT INTO login_limits (ip_hash, window_started_at, attempts, blocked_until) VALUES (?, ?, 1, 0) ON CONFLICT(ip_hash) DO UPDATE SET attempts = attempts + 1, blocked_until = CASE WHEN attempts + 1 >= ? THEN ? ELSE blocked_until END",
-  ).bind(key, now, LOGIN_MAX_ATTEMPTS, now + LOGIN_BLOCK_SECONDS).run();
-}
-
-async function clearFailedLogins(request: Request, env: Env): Promise<void> {
-  const key = await clientKey(request, env.SESSION_SECRET);
-  await env.DB.prepare("DELETE FROM login_limits WHERE ip_hash = ?").bind(key).run();
-}
-
-async function getSession(request: Request, env: Env) {
-  const token = cookieValue(request, "__Host-ounerk_session");
-  if (!token) return null;
-  const hash = await sha256(token);
-  const now = Math.floor(Date.now() / 1000);
-  const session = await env.DB.prepare("SELECT token_hash, csrf_hash, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?")
-    .bind(hash, now).first<{ token_hash: string; csrf_hash: string; expires_at: number }>();
-  return session ?? null;
-}
-
-function setSessionCookies(session: string, csrf: string): string[] {
-  const secure = "; Secure; SameSite=Strict; Path=/";
-  return [
-    `__Host-ounerk_session=${session}; HttpOnly${secure}; Max-Age=${SESSION_TTL_SECONDS}`,
-    `ounerk_csrf=${csrf}${secure}; Max-Age=${SESSION_TTL_SECONDS}`,
-  ];
-}
-
-function clearSessionCookies(): string[] {
-  const secure = "; Secure; SameSite=Strict; Path=/; Max-Age=0";
-  return [`__Host-ounerk_session=${secure}; HttpOnly`, `ounerk_csrf=${secure}`];
-}
-
-async function requireCsrf(request: Request, session: { csrf_hash: string }): Promise<boolean> {
-  const header = request.headers.get("X-CSRF-Token");
-  const cookie = cookieValue(request, "ounerk_csrf");
-  if (!header || !cookie || !constantTimeEqual(header, cookie)) return false;
-  return constantTimeEqual(await sha256(header), session.csrf_hash);
-}
-
-async function handle(request: Request, env: Env): Promise<Response> {
-  const url = new URL(request.url);
-  if (request.method === "GET" && url.pathname === "/api/health") {
-    return json({ ok: true, name: "Ounerk OCI Manager", status: "security-foundation" });
-  }
-
-  if (!env.DB || !env.PANEL_PASSWORD || !env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
-    return json({ error: "Panel authentication is not configured." }, 503);
-  }
-
-  if (request.method === "POST" && url.pathname === "/api/auth/login") {
-    if (await isRateLimited(request, env)) return json({ error: "Too many attempts. Try again later." }, 429);
-    let body: { password?: unknown };
-    try { body = await request.json() as { password?: unknown }; } catch { return json({ error: "Invalid request." }, 400); }
-    const supplied = typeof body.password === "string" ? body.password : "";
-    const matches = constantTimeEqual(await sha256(supplied), await sha256(env.PANEL_PASSWORD));
-    if (!matches) {
-      await recordFailedLogin(request, env);
-      return json({ error: "Invalid credentials." }, 401);
-    }
-
-    await clearFailedLogins(request, env);
-    const session = randomToken();
-    const csrf = randomToken(24);
-    const now = Math.floor(Date.now() / 1000);
-    await env.DB.prepare("INSERT INTO sessions (token_hash, csrf_hash, created_at, expires_at) VALUES (?, ?, ?, ?)")
-      .bind(await sha256(session), await sha256(csrf), now, now + SESSION_TTL_SECONDS).run();
-    const headers = new Headers();
-    for (const value of setSessionCookies(session, csrf)) headers.append("Set-Cookie", value);
-    return json({ ok: true, expiresIn: SESSION_TTL_SECONDS }, 200, headers);
-  }
-
-  if (request.method === "GET" && url.pathname === "/api/auth/me") {
-    const session = await getSession(request, env);
-    return session ? json({ authenticated: true, expiresAt: session.expires_at }) : json({ authenticated: false }, 401);
-  }
-
-  if (request.method === "POST" && url.pathname === "/api/auth/logout") {
-    const session = await getSession(request, env);
-    if (session && !(await requireCsrf(request, session))) return json({ error: "CSRF validation failed." }, 403);
-    if (session) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(session.token_hash).run();
-    const headers = new Headers();
-    for (const value of clearSessionCookies()) headers.append("Set-Cookie", value);
-    return json({ ok: true }, 200, headers);
-  }
-
-  return json({ error: "Not found." }, 404);
-}
-
-export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    return handle(request, env);
-  },
-};
+export default {fetch(req:Request,env:Env){return handler(req,env).catch(()=>json({error:"服务器内部错误，请检查 Worker 日志。"},500));}};
