@@ -922,6 +922,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       if (!ns || !bucket || !name) return fjson({ error: "缺少 namespace、bucket 或 objectName" }, 400);
       const path = "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket) + "/o/" + encodeURIComponent(name);
       const x = await signedBinaryRequest(c, "GET", path);
+      if (x.bytes.length > 4 * 1024 * 1024) return fjson({ error: "单次下载限制 4 MB，请使用对象存储客户端下载大文件" }, 413);
       if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td.decode(x.bytes).slice(0, 500) }, 502);
       return fjson({ objectName: name, contentType: x.response.headers.get("content-type") || "application/octet-stream", dataBase64: b64e(x.bytes) });
     }
@@ -1021,15 +1022,16 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       return fjson({ items: r.results || [] });
     }
     if (u.pathname === "/api/backup/export" && req.method === "GET") {
-      const [accounts, system, rules, monitors, tasks, logs] = await Promise.all([
+      const [accounts, system, rules, monitors, tasks, logs, auditRows] = await Promise.all([
         env.DB.prepare("SELECT * FROM oci_accounts").all(),
         env.DB.prepare("SELECT * FROM system_secrets").all(),
         env.DB.prepare("SELECT * FROM monitoring_rules").all(),
         env.DB.prepare("SELECT * FROM domain_monitors").all(),
         env.DB.prepare("SELECT * FROM tasks").all(),
-        env.DB.prepare("SELECT * FROM task_logs ORDER BY id DESC LIMIT 1000").all()
+        env.DB.prepare("SELECT * FROM task_logs ORDER BY id DESC LIMIT 1000").all(),
+        env.DB.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 2000").all()
       ]);
-      return fjson({ format: "ounerk-backup-v1", exportedAt: new Date().toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], taskLogs: logs.results || [] });
+      return fjson({ format: "ounerk-backup-v1", exportedAt: new Date().toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], taskLogs: logs.results || [], auditLogs: auditRows.results || [] });
     }
     if (u.pathname === "/api/backup/import" && req.method === "POST") {
       const b = await req.json() as any;
@@ -1050,6 +1052,12 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       for (const x of (b.tasks || [])) if (x.id && x.account_id && x.payload_json)
         await env.DB.prepare("INSERT OR REPLACE INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,success_count,attempt_count,interval_sec,next_run_at,locked_until,last_message,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
           .bind(x.id,x.account_id,x.task_type,x.status,x.name,x.payload_json,x.target_count,x.success_count,x.attempt_count,x.interval_sec,x.next_run_at,x.locked_until,x.last_message,x.last_error,x.created_at || nowSec(),nowSec()).run();
+      for (const x of (b.taskLogs || [])) if (x.task_id && x.level && x.message)
+        await env.DB.prepare("INSERT OR IGNORE INTO task_logs(id,task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?,?)")
+          .bind(x.id,x.task_id,x.account_id,x.level,x.message,x.detail,x.created_at || nowSec()).run();
+      for (const x of (b.auditLogs || [])) if (x.action)
+        await env.DB.prepare("INSERT OR IGNORE INTO audit_logs(id,action,resource_id,detail,created_at) VALUES(?,?,?,?,?)")
+          .bind(x.id,x.action,x.resource_id,x.detail,x.created_at || nowSec()).run();
       await audit(env, "BACKUP_IMPORT", null, { accounts: b.accounts.length, secrets: b.systemSecrets.length });
       return fjson({ ok: true, importedAccounts: b.accounts.length });
     }
