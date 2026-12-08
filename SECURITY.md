@@ -1,34 +1,34 @@
-# Security policy
+# Ounerk 安全策略
 
-## Scope
+## 项目范围
 
-Ounerk manages OCI resources using an OCI API signing key. A compromise of the panel or its Cloudflare account could expose that key or permit resource operations.
+Ounerk 通过 OCI API 签名密钥管理 Oracle Cloud 资源。面板或 Cloudflare 账户一旦被攻破，攻击者可能取得 API 私钥或执行该 IAM 用户被授权的操作。
 
-## Non-negotiable requirements
+## 必须遵守的安全要求
 
-1. Never collect Oracle Console passwords, MFA codes, session cookies, recovery codes, or browser profiles.
-2. Never send OCI private keys to a third-party API, analytics service, notification bot, or external build service.
-3. Encrypt private keys at rest with authenticated encryption (AES-256-GCM) using a secret supplied only through the operator's Cloudflare Worker secrets. Use unique nonces and versioned ciphertext formats.
-4. Never log credentials, private keys, authorization headers, signed request headers, or decrypted key material.
-5. Verify panel authentication and authorization on every state-changing route. Protect cookie sessions with Secure, HttpOnly, SameSite settings and CSRF defenses.
-6. OCI request signing must follow Oracle's documented signing specification. Do not implement Console login or scrape Console pages.
-7. Recommend a dedicated OCI IAM user and group with the minimum policies needed for enabled features. Explain each additional permission before requiring it.
-8. Destructive actions must require an authenticated, explicit user confirmation. No automated termination or account-level destructive operation.
-9. No third-party GitHub Actions, upstream sync, remote scripts, dynamic code loading, or unreviewed dependency install hooks.
-10. Security-sensitive changes require review and tests before deployment.
+1. 永远不要收集 Oracle 控制台密码、MFA 验证码、会话 Cookie、恢复码或浏览器配置文件。
+2. 不得把 OCI 私钥发送给第三方 API、分析服务、通知机器人或外部构建服务。
+3. 私钥写入数据库前必须使用 AES-256-GCM 加密；密钥只能来自操作者自己设置的 Cloudflare Worker Secret。每次加密使用唯一随机 nonce，并使用版本化密文格式。
+4. 不得记录凭据、私钥、Authorization 请求头、签名请求头或解密后的密钥材料。
+5. 所有修改资源的 API 路由都必须验证面板登录状态和 CSRF；会话 Cookie 必须启用 Secure、HttpOnly、SameSite。
+6. OCI 请求签名必须遵守 Oracle 官方规范。禁止模拟控制台登录或抓取控制台页面。
+7. 建议为 Ounerk 单独创建 OCI IAM 用户和用户组，只授予已启用功能所需的最小权限。新增权限前必须说明用途。
+8. 终止实例等破坏性操作必须由登录用户明确确认。不得自动终止实例或执行账号级破坏性操作。
+9. 不得加入第三方 GitHub Actions、上游自动同步、远程脚本、动态加载代码或未经审核的依赖安装钩子。
+10. 涉及认证、加密、OCI 签名和权限的修改，必须经过检查和测试后才能部署。
 
-## Operator responsibilities
+## 使用者需要承担的安全责任
 
-- Use a dedicated OCI IAM user/API key for Ounerk, not the tenancy administrator's key.
-- Keep Cloudflare and GitHub accounts protected with MFA.
-- Store Worker secrets only in Cloudflare secrets; never commit them.
-- Restrict repository access and review every dependency and deployment change.
-- Rotate the OCI API key and Ounerk encryption/authentication secrets if compromise is suspected.
+- 为 Ounerk 使用独立 OCI IAM 用户和 API Key，不要使用租户管理员的 API Key。
+- 为 Cloudflare 和 GitHub 账户启用 MFA。
+- 只在 Cloudflare Worker Secrets 中保存密钥，绝不提交到代码仓库。
+- 限制仓库访问权限，并审查依赖与部署变更。
+- 怀疑密钥泄露时，立即撤销 OCI API Key，并轮换面板登录密码、会话密钥和加密密钥。
 
-## Disclosure
+## 漏洞报告
 
-Report vulnerabilities privately to the repository owner. Do not publish credentials, OCIDs tied to a private tenancy, signed requests, or exploit details in public issues.
+请私下向仓库维护者报告漏洞。不要在公开 Issue 中发布凭据、签名请求、私有租户 OCID 或可直接利用的攻击细节。
 
-## Limitations
+## 限制说明
 
-These controls reduce the chance and impact of credential compromise. They cannot guarantee that Oracle will not suspend an account, reclaim free-tier capacity, or terminate resources under Oracle's policies.
+上述措施用于降低凭据泄露的概率和影响，但不能保证 Oracle 永远不会暂停账户、回收免费层容量或依据 Oracle 政策终止资源。
