@@ -2,16 +2,17 @@
   "name": "ounerk",
   "private": true,
   "version": "0.1.0",
-  "description": "Ounerk OCI Manager",
+  "description": "Ounerk OCI 云管理面板",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "typecheck": "tsc --noEmit",
-    "deploy": "wrangler deploy"
+    "db:migrate": "wrangler d1 migrations apply DB --remote",
+    "deploy": "npm run db:migrate && wrangler deploy"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20261208.0",
     "typescript": "^5.9.3",
-    "wrangler": "^4.50.0"
+    "wrangler": "^4.166.0"
   }
 }
