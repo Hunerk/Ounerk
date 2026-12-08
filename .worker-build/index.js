@@ -120,6 +120,25 @@ async function readAccount(env, id) {
   };
 }
 __name(readAccount, "readAccount");
+async function migrateLegacyAccount(env) {
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM oci_accounts").first();
+  if (Number(count?.n || 0) > 0) return;
+  const old = await env.DB.prepare("SELECT ciphertext,iv FROM app_config WHERE id=1").first();
+  if (!old) return;
+  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+  const legacyKey = await crypto.subtle.deriveKey({
+    name: "HKDF",
+    hash: "SHA-256",
+    salt: te.encode("Ounerk-v1"),
+    info: te.encode("OCI-private-config")
+  }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, legacyKey, b64d(old.ciphertext));
+  const c = JSON.parse(td.decode(plain));
+  const encrypted = await seal(env, c.privateKey);
+  const id = hexid(), now = nowSec();
+  await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(id, "\u9ED8\u8BA4 OCI \u8D26\u53F7", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
+}
+__name(migrateLegacyAccount, "migrateLegacyAccount");
 async function accountRows(env) {
   const r = await env.DB.prepare("SELECT id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,status,last_error,last_checked_at,created_at,updated_at FROM oci_accounts ORDER BY updated_at DESC").all();
   return r.results || [];
@@ -278,7 +297,10 @@ __name(handleDns, "handleDns");
 async function handleOciFeatures(req, env) {
   const u = new URL(req.url);
   try {
-    if (u.pathname === "/api/accounts" && req.method === "GET") return fjson({ items: await accountRows(env) });
+    if (u.pathname === "/api/accounts" && req.method === "GET") {
+      await migrateLegacyAccount(env);
+      return fjson({ items: await accountRows(env) });
+    }
     if (u.pathname === "/api/accounts" && req.method === "POST") {
       const b = await req.json();
       const name = String(b.name || "").trim();
@@ -373,6 +395,124 @@ async function handleOciFeatures(req, env) {
         const item = JSON.parse(x.text);
         await audit(env, "RESERVED_IP_CREATE", item.id, { ip: item.ipAddress });
         return fjson({ item }, 201);
+      }
+      const rip = action.match(/^reserved-ips\/(ocid1\.publicip\.[^/]+)$/);
+      if (rip && req.method === "DELETE") {
+        const x = await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(rip[1]));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "RESERVED_IP_DELETE", rip[1], {});
+        return fjson({ ok: true });
+      }
+      if (rip && req.method === "POST") {
+        const b = await req.json();
+        if (!b.privateIpId) return fjson({ error: "\u7F3A\u5C11\u76EE\u6807 privateIpId" }, 400);
+        const x = await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(rip[1]), JSON.stringify({ privateIpId: b.privateIpId }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "RESERVED_IP_ATTACH", rip[1], { privateIpId: b.privateIpId });
+        return fjson({ item: JSON.parse(x.text) });
+      }
+      if (action === "volume-attachments" && req.method === "POST") {
+        const b = await req.json();
+        if (!b.instanceId || !b.volumeId) return fjson({ error: "instanceId \u548C volumeId \u5FC5\u586B" }, 400);
+        const x = await signedRequest(c, "POST", "/20160918/volumeAttachments", JSON.stringify({
+          instanceId: b.instanceId,
+          volumeId: b.volumeId,
+          type: b.type || "iscsi",
+          displayName: b.displayName || "Ounerk-volume"
+        }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        const item = JSON.parse(x.text);
+        await audit(env, "VOLUME_ATTACH", item.id, { instanceId: b.instanceId, volumeId: b.volumeId });
+        return fjson({ item }, 202);
+      }
+      if (action === "volume-attachments" && req.method === "DELETE") {
+        const aid = u.searchParams.get("attachmentId") || "";
+        if (!aid.startsWith("ocid1.volumeattachment.")) return fjson({ error: "volume attachment OCID \u65E0\u6548" }, 400);
+        const x = await signedRequest(c, "DELETE", "/20160918/volumeAttachments/" + encodeURIComponent(aid));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "VOLUME_DETACH", aid, {});
+        return fjson({ ok: true }, 202);
+      }
+      const vm = action.match(/^(volumes|boot-volumes)\/(ocid1\.(?:volume|bootvolume)\.[^/]+)$/);
+      if (vm && req.method === "PATCH") {
+        const b = await req.json(), boot = vm[1] === "boot-volumes";
+        const path = boot ? "/20160918/bootVolumes/" : "/20160918/volumes/";
+        const body = {};
+        if (Number(b.sizeInGBs) > 0) body.sizeInGBs = Number(b.sizeInGBs);
+        if (Number(b.vpusPerGB) >= 0) body.vpusPerGB = Number(b.vpusPerGB);
+        if (!Object.keys(body).length) return fjson({ error: "\u8BF7\u586B\u5199\u6269\u5BB9\u5BB9\u91CF\u6216 VPU" }, 400);
+        const x = await signedRequest(c, "PUT", path + encodeURIComponent(vm[2]), JSON.stringify(body));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, boot ? "BOOT_VOLUME_UPDATE" : "VOLUME_UPDATE", vm[2], body);
+        return fjson({ item: JSON.parse(x.text) }, 202);
+      }
+      if (vm && req.method === "DELETE") {
+        const path = vm[1] === "boot-volumes" ? "/20160918/bootVolumes/" : "/20160918/volumes/";
+        const x = await signedRequest(c, "DELETE", path + encodeURIComponent(vm[2]));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, vm[1] === "boot-volumes" ? "BOOT_VOLUME_DELETE" : "VOLUME_DELETE", vm[2], {});
+        return fjson({ ok: true }, 202);
+      }
+      const vnicRoute = action.match(/^instances\/(ocid1\.instance\.[^/]+)\/vnics(?:\/(ocid1\.vnicattachment\.[^/]+))?$/);
+      if (vnicRoute && req.method === "GET" && !vnicRoute[2]) {
+        const items = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&instanceId=" + encodeURIComponent(vnicRoute[1]));
+        return fjson({ items });
+      }
+      if (vnicRoute && req.method === "POST" && !vnicRoute[2]) {
+        const b = await req.json();
+        if (!b.subnetId) return fjson({ error: "\u8BF7\u5148\u9009\u62E9\u5B50\u7F51" }, 400);
+        const x = await signedRequest(c, "POST", "/20160918/vnicAttachments", JSON.stringify({
+          instanceId: vnicRoute[1],
+          createVnicDetails: { subnetId: b.subnetId, assignPublicIp: b.assignPublicIp !== false, displayName: b.displayName || "Ounerk-VNIC" }
+        }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "VNIC_ATTACH", vnicRoute[1], { subnetId: b.subnetId });
+        return fjson({ item: JSON.parse(x.text) }, 202);
+      }
+      if (vnicRoute && req.method === "DELETE" && vnicRoute[2]) {
+        const x = await signedRequest(c, "DELETE", "/20160918/vnicAttachments/" + encodeURIComponent(vnicRoute[2]));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "VNIC_DETACH", vnicRoute[2], {});
+        return fjson({ ok: true }, 202);
+      }
+      const sec = action.match(/^security-lists\/(ocid1\.securitylist\.[^/]+)$/);
+      if (sec && req.method === "GET") {
+        const x = await signedRequest(c, "GET", "/20160918/securityLists/" + encodeURIComponent(sec[1]));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        return fjson({ item: JSON.parse(x.text) });
+      }
+      if (sec && req.method === "PATCH") {
+        const b = await req.json();
+        const current = await signedRequest(c, "GET", "/20160918/securityLists/" + encodeURIComponent(sec[1]));
+        if (!current.response.ok) return fjson({ error: "\u8BFB\u53D6\u5B89\u5168\u5217\u8868\u5931\u8D25\uFF1A" + current.response.status }, 502);
+        const old = JSON.parse(current.text);
+        const body = {
+          displayName: b.displayName || old.displayName,
+          ingressSecurityRules: Array.isArray(b.ingressSecurityRules) ? b.ingressSecurityRules : old.ingressSecurityRules,
+          egressSecurityRules: Array.isArray(b.egressSecurityRules) ? b.egressSecurityRules : old.egressSecurityRules
+        };
+        const x = await signedRequest(c, "PUT", "/20160918/securityLists/" + encodeURIComponent(sec[1]), JSON.stringify(body));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "SECURITY_LIST_UPDATE", sec[1], { ingress: body.ingressSecurityRules.length, egress: body.egressSecurityRules.length });
+        return fjson({ item: JSON.parse(x.text) }, 202);
+      }
+      const userRoute = action.match(/^iam\/users\/(ocid1\.user\.[^/]+)$/);
+      if (userRoute && req.method === "PATCH") {
+        const b = await req.json();
+        const x = await signedRequest(c, "PUT", "/20160918/users/" + encodeURIComponent(userRoute[1]), JSON.stringify({
+          email: b.email,
+          description: b.description,
+          freeformTags: b.freeformTags
+        }), "identity");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "IAM_USER_UPDATE", userRoute[1], { emailChanged: !!b.email });
+        return fjson({ item: JSON.parse(x.text) });
+      }
+      if (userRoute && req.method === "DELETE") {
+        const x = await signedRequest(c, "DELETE", "/20160918/users/" + encodeURIComponent(userRoute[1]), void 0, "identity");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "IAM_USER_DELETE", userRoute[1], {});
+        return fjson({ ok: true }, 202);
       }
       const iid = action.match(/^instances\/(ocid1\.instance\.[^/]+)(?:\/(.*))?$/);
       if (iid) {
@@ -782,7 +922,21 @@ async function oci(c, method, path, body) {
   return { r, text };
 }
 __name(oci, "oci");
-var html = `<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ounerk OCI \u7BA1\u7406\u9762\u677F</title><style>body{margin:0;background:#101827;color:#e6edf7;font:14px system-ui}header{padding:18px 5%;background:#172438;font-size:20px;font-weight:bold}main{max-width:1050px;margin:28px auto;padding:0 16px}.card{background:#19283c;border:1px solid #30445d;border-radius:10px;padding:20px;margin:16px 0}h2{font-size:17px;margin:0 0 14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;color:#afc0d5;margin:8px 0 5px}input,textarea{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #405571;background:#0e1929;color:white}textarea{height:130px}button{padding:9px 14px;margin:10px 6px 0 0;border:0;border-radius:6px;background:#58a2ff;color:#081523;font-weight:bold;cursor:pointer}.muted{color:#9bacc1}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #30445d;word-break:break-all}.hide{display:none}.msg{margin-top:12px;color:#a9d5ff;white-space:pre-wrap}@media(max-width:650px){.grid{grid-template-columns:1fr}}</style><header>Ounerk <span style='color:#69aaff'>OCI \u4E91\u7BA1\u7406</span></header><main><section id='login' class='card'><h2>\u9762\u677F\u767B\u5F55</h2><label>\u9762\u677F\u5BC6\u7801</label><input id='pw' type='password'><button id='loginBtn'>\u767B\u5F55</button><div id='lm' class='msg'></div></section><section id='app' class='hide'><div class='card'><button id='logout'>\u9000\u51FA\u767B\u5F55</button><h2>OCI \u5B9E\u4F8B\u7BA1\u7406</h2><div class='muted'>\u4F7F\u7528 OCI \u5B98\u65B9 API \u7B7E\u540D\uFF0C\u4E0D\u4F7F\u7528 Oracle \u63A7\u5236\u53F0\u5BC6\u7801\u6216\u7F51\u9875\u767B\u5F55\u3002</div><button id='refresh'>\u5237\u65B0\u5B9E\u4F8B</button><div id='im' class='msg'></div><table><thead><tr><th>\u5B9E\u4F8B\u540D\u79F0 / OCID</th><th>\u72B6\u6001</th><th>\u89C4\u683C</th><th>\u53EF\u7528\u57DF</th><th>\u64CD\u4F5C</th></tr></thead><tbody id='rows'></tbody></table></div><div class='card'><h2>OCI API \u914D\u7F6E</h2><p class='muted'>\u79C1\u94A5\u4F7F\u7528 AES-256-GCM \u52A0\u5BC6\u540E\u4FDD\u5B58\u5728\u4F60\u81EA\u5DF1\u7684 D1 \u6570\u636E\u5E93\u3002\u8BFB\u53D6\u914D\u7F6E\u4E0D\u4F1A\u8FD4\u56DE\u79C1\u94A5\u3002</p><div class='grid'><div><label>Tenancy OCID</label><input id='tenancyOCID'></div><div><label>User OCID</label><input id='userOCID'></div><div><label>Fingerprint</label><input id='fingerprint'></div><div><label>Region\uFF08\u4F8B\u5982 us-phoenix-1\uFF09</label><input id='region'></div><div style='grid-column:1/-1'><label>Compartment OCID</label><input id='compartmentOCID'></div><div style='grid-column:1/-1'><label>API \u79C1\u94A5 PEM\uFF08\u5DF2\u4FDD\u5B58\u53EF\u7559\u7A7A\uFF09</label><textarea id='privateKey' placeholder='-----BEGIN PRIVATE KEY-----'></textarea></div></div><button id='save'>\u52A0\u5BC6\u4FDD\u5B58</button><button id='test'>\u6D4B\u8BD5 OCI \u8FDE\u63A5</button><div id='cm' class='msg'></div></div><div class='card'><h2>OCI \u8D44\u6E90\u7BA1\u7406</h2><p class='muted'>\u652F\u6301\u955C\u50CF\u3001Shape\u3001\u53EF\u7528\u57DF\u3001VCN\u3001\u5B50\u7F51\u3001\u542F\u52A8\u5377\u548C\u6570\u636E\u5377\u67E5\u8BE2\uFF1B\u5B9E\u4F8B\u521B\u5EFA\u3001\u89C4\u683C\u8C03\u6574\u4E0E\u7EC8\u6B62\u5747\u901A\u8FC7 OCI \u5B98\u65B9 API \u6267\u884C\u3002</p><div class='grid'><div><label>\u8D44\u6E90\u76EE\u5F55</label><select id='catalogType'><option value='images'>\u955C\u50CF</option><option value='shapes'>\u5B9E\u4F8B\u89C4\u683C Shape</option><option value='availabilityDomains'>\u53EF\u7528\u57DF</option><option value='vcns'>VCN</option><option value='subnets'>\u5B50\u7F51</option><option value='bootVolumes'>\u542F\u52A8\u5377</option><option value='volumes'>\u6570\u636E\u5377</option><option value='vnicAttachments'>VNIC \u6302\u8F7D</option></select></div><div><label>&nbsp;</label><button id='catalogLoad'>\u67E5\u8BE2\u8D44\u6E90</button></div></div><pre id='catalogResult' class='msg' style='max-height:260px;overflow:auto;white-space:pre-wrap'></pre><h2 style='margin-top:22px'>\u521B\u5EFA\u5B9E\u4F8B</h2><div class='grid'><div><label>\u5B9E\u4F8B\u540D\u79F0</label><input id='newName' placeholder='Ounerk-Instance'></div><div><label>\u53EF\u7528\u57DF\uFF08Availability Domain\uFF09</label><input id='newAd' placeholder='\u67E5\u8BE2\u53EF\u7528\u57DF\u540E\u586B\u5199\u5B8C\u6574\u540D\u79F0'></div><div><label>Shape</label><input id='newShape' placeholder='VM.Standard.A1.Flex'></div><div><label>\u955C\u50CF OCID</label><input id='newImage' placeholder='ocid1.image...'></div><div><label>\u5B50\u7F51 OCID</label><input id='newSubnet' placeholder='ocid1.subnet...'></div><div><label>OCPU</label><input id='newOcpu' type='number' min='1' value='1'></div><div><label>\u5185\u5B58 GB</label><input id='newMemory' type='number' min='1' value='6'></div><div><label>\u542F\u52A8\u5377 GB\uFF08\u6700\u5C0F 50\uFF09</label><input id='newBoot' type='number' min='50' value='50'></div><div style='grid-column:1/-1'><label>SSH \u516C\u94A5\uFF08\u5EFA\u8BAE\u586B\u5199\uFF1B\u4E0D\u63A5\u53D7 root \u5BC6\u7801\uFF09</label><textarea id='newSsh' placeholder='ssh-ed25519 AAAA...'></textarea></div></div><button id='createInstance'>\u63D0\u4EA4\u521B\u5EFA\u8BF7\u6C42</button><div id='resourceMsg' class='msg'></div><h2 style='margin-top:22px'>\u5BA1\u8BA1\u8BB0\u5F55\uFF08\u6700\u8FD1 100 \u6761\uFF09</h2><button id='auditLoad'>\u5237\u65B0\u5BA1\u8BA1\u8BB0\u5F55</button><pre id='auditResult' class='msg' style='max-height:200px;overflow:auto;white-space:pre-wrap'></pre></div><div class='card muted'>\u5B89\u5168\u5EFA\u8BAE\uFF1A\u4E3A\u9762\u677F\u521B\u5EFA\u72EC\u7ACB OCI IAM \u7528\u6237\u548C API Key\uFF0C\u53EA\u6388\u4E88\u5FC5\u8981\u6743\u9650\uFF1B\u4E0D\u8981\u4F7F\u7528\u4E3B\u8D26\u53F7\u7BA1\u7406\u5458\u5BC6\u94A5\u3002\u5F53\u524D\u7248\u672C\u63D0\u4F9B\u5B9E\u4F8B\u5217\u8868\u3001\u542F\u52A8\u3001\u505C\u6B62\u548C\u8F6F\u91CD\u542F\uFF0C\u4E0D\u63D0\u4F9B\u81EA\u52A8\u5220\u9664\u5B9E\u4F8B\u3002</div></section></main><script>
+var html = `<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ounerk OCI \u7BA1\u7406\u9762\u677F</title><style>body{margin:0;background:#101827;color:#e6edf7;font:14px system-ui}header{padding:18px 5%;background:#172438;font-size:20px;font-weight:bold}main{max-width:1050px;margin:28px auto;padding:0 16px}.card{background:#19283c;border:1px solid #30445d;border-radius:10px;padding:20px;margin:16px 0}h2{font-size:17px;margin:0 0 14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;color:#afc0d5;margin:8px 0 5px}input,textarea{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #405571;background:#0e1929;color:white}textarea{height:130px}button{padding:9px 14px;margin:10px 6px 0 0;border:0;border-radius:6px;background:#58a2ff;color:#081523;font-weight:bold;cursor:pointer}.muted{color:#9bacc1}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #30445d;word-break:break-all}.hide{display:none}.msg{margin-top:12px;color:#a9d5ff;white-space:pre-wrap}@media(max-width:650px){.grid{grid-template-columns:1fr}}</style><header>Ounerk <span style='color:#69aaff'>OCI \u4E91\u7BA1\u7406</span></header><main><section id='login' class='card'><h2>\u9762\u677F\u767B\u5F55</h2><label>\u9762\u677F\u5BC6\u7801</label><input id='pw' type='password'><button id='loginBtn'>\u767B\u5F55</button><div id='lm' class='msg'></div></section><section id='app' class='hide'><div class='card'><button id='logout'>\u9000\u51FA\u767B\u5F55</button><h2>OCI \u5B9E\u4F8B\u7BA1\u7406</h2><div class='muted'>\u4F7F\u7528 OCI \u5B98\u65B9 API \u7B7E\u540D\uFF0C\u4E0D\u4F7F\u7528 Oracle \u63A7\u5236\u53F0\u5BC6\u7801\u6216\u7F51\u9875\u767B\u5F55\u3002</div><button id='refresh'>\u5237\u65B0\u5B9E\u4F8B</button><div id='im' class='msg'></div><table><thead><tr><th>\u5B9E\u4F8B\u540D\u79F0 / OCID</th><th>\u72B6\u6001</th><th>\u89C4\u683C</th><th>\u53EF\u7528\u57DF</th><th>\u64CD\u4F5C</th></tr></thead><tbody id='rows'></tbody></table></div><div class='card'><h2>OCI API \u914D\u7F6E</h2><p class='muted'>\u79C1\u94A5\u4F7F\u7528 AES-256-GCM \u52A0\u5BC6\u540E\u4FDD\u5B58\u5728\u4F60\u81EA\u5DF1\u7684 D1 \u6570\u636E\u5E93\u3002\u8BFB\u53D6\u914D\u7F6E\u4E0D\u4F1A\u8FD4\u56DE\u79C1\u94A5\u3002</p><div class='grid'><div><label>Tenancy OCID</label><input id='tenancyOCID'></div><div><label>User OCID</label><input id='userOCID'></div><div><label>Fingerprint</label><input id='fingerprint'></div><div><label>Region\uFF08\u4F8B\u5982 us-phoenix-1\uFF09</label><input id='region'></div><div style='grid-column:1/-1'><label>Compartment OCID</label><input id='compartmentOCID'></div><div style='grid-column:1/-1'><label>API \u79C1\u94A5 PEM\uFF08\u5DF2\u4FDD\u5B58\u53EF\u7559\u7A7A\uFF09</label><textarea id='privateKey' placeholder='-----BEGIN PRIVATE KEY-----'></textarea></div></div><button id='save'>\u52A0\u5BC6\u4FDD\u5B58</button><button id='test'>\u6D4B\u8BD5 OCI \u8FDE\u63A5</button><div id='cm' class='msg'></div></div><div class='card'><h2>OCI \u8D44\u6E90\u7BA1\u7406</h2><p class='muted'>\u652F\u6301\u955C\u50CF\u3001Shape\u3001\u53EF\u7528\u57DF\u3001VCN\u3001\u5B50\u7F51\u3001\u542F\u52A8\u5377\u548C\u6570\u636E\u5377\u67E5\u8BE2\uFF1B\u5B9E\u4F8B\u521B\u5EFA\u3001\u89C4\u683C\u8C03\u6574\u4E0E\u7EC8\u6B62\u5747\u901A\u8FC7 OCI \u5B98\u65B9 API \u6267\u884C\u3002</p><div class='grid'><div><label>\u8D44\u6E90\u76EE\u5F55</label><select id='catalogType'><option value='images'>\u955C\u50CF</option><option value='shapes'>\u5B9E\u4F8B\u89C4\u683C Shape</option><option value='availabilityDomains'>\u53EF\u7528\u57DF</option><option value='vcns'>VCN</option><option value='subnets'>\u5B50\u7F51</option><option value='bootVolumes'>\u542F\u52A8\u5377</option><option value='volumes'>\u6570\u636E\u5377</option><option value='vnicAttachments'>VNIC \u6302\u8F7D</option></select></div><div><label>&nbsp;</label><button id='catalogLoad'>\u67E5\u8BE2\u8D44\u6E90</button></div></div><pre id='catalogResult' class='msg' style='max-height:260px;overflow:auto;white-space:pre-wrap'></pre><h2 style='margin-top:22px'>\u521B\u5EFA\u5B9E\u4F8B</h2><div class='grid'><div><label>\u5B9E\u4F8B\u540D\u79F0</label><input id='newName' placeholder='Ounerk-Instance'></div><div><label>\u53EF\u7528\u57DF\uFF08Availability Domain\uFF09</label><input id='newAd' placeholder='\u67E5\u8BE2\u53EF\u7528\u57DF\u540E\u586B\u5199\u5B8C\u6574\u540D\u79F0'></div><div><label>Shape</label><input id='newShape' placeholder='VM.Standard.A1.Flex'></div><div><label>\u955C\u50CF OCID</label><input id='newImage' placeholder='ocid1.image...'></div><div><label>\u5B50\u7F51 OCID</label><input id='newSubnet' placeholder='ocid1.subnet...'></div><div><label>OCPU</label><input id='newOcpu' type='number' min='1' value='1'></div><div><label>\u5185\u5B58 GB</label><input id='newMemory' type='number' min='1' value='6'></div><div><label>\u542F\u52A8\u5377 GB\uFF08\u6700\u5C0F 50\uFF09</label><input id='newBoot' type='number' min='50' value='50'></div><div style='grid-column:1/-1'><label>SSH \u516C\u94A5\uFF08\u5EFA\u8BAE\u586B\u5199\uFF1B\u4E0D\u63A5\u53D7 root \u5BC6\u7801\uFF09</label><textarea id='newSsh' placeholder='ssh-ed25519 AAAA...'></textarea></div></div><button id='createInstance'>\u63D0\u4EA4\u521B\u5EFA\u8BF7\u6C42</button><div id='resourceMsg' class='msg'></div><h2 style='margin-top:22px'>\u5BA1\u8BA1\u8BB0\u5F55\uFF08\u6700\u8FD1 100 \u6761\uFF09</h2><button id='auditLoad'>\u5237\u65B0\u5BA1\u8BA1\u8BB0\u5F55</button><pre id='auditResult' class='msg' style='max-height:200px;overflow:auto;white-space:pre-wrap'></pre></div><div class='card'><h2>\u591A OCI \u8D26\u53F7\u4E0E\u5B8C\u6574\u8D44\u6E90\u7BA1\u7406</h2><p class='muted'>\u6BCF\u4E2A OCI Profile \u7684 API \u79C1\u94A5\u72EC\u7ACB\u52A0\u5BC6\u4FDD\u5B58\u3002\u652F\u6301\u8D26\u53F7\u5207\u6362\u3001\u5B9E\u4F8B\u3001\u7F51\u7EDC\u3001IPv4/IPv6\u3001\u9884\u7559 IP\u3001\u5377\u3001\u914D\u989D\u3001IAM\u3001\u4E32\u884C\u63A7\u5236\u53F0\u548C\u540E\u53F0\u4EFB\u52A1\u3002</p>
+<div class='grid'><div><label>OCI Profile</label><select id='profileSelect'></select></div><div><label>&nbsp;</label><button id='profileRefresh'>\u5237\u65B0\u8D26\u53F7</button></div>
+<div><label>\u8D26\u53F7\u540D\u79F0</label><input id='profileName' placeholder='\u6211\u7684 OCI \u8D26\u53F7'></div><div><label>Region</label><input id='profileRegion' placeholder='us-phoenix-1'></div>
+<div><label>Tenancy OCID</label><input id='profileTenancy'></div><div><label>User OCID</label><input id='profileUser'></div>
+<div><label>Fingerprint</label><input id='profileFingerprint'></div><div><label>Compartment OCID</label><input id='profileCompartment'></div>
+<div style='grid-column:1/-1'><label>API \u79C1\u94A5 PEM\uFF08\u53EA\u5728\u65B0\u589E/\u66F4\u6362\u65F6\u586B\u5199\uFF09</label><textarea id='profileKey' placeholder='-----BEGIN PRIVATE KEY-----'></textarea></div></div>
+<button id='profileAdd'>\u65B0\u589E OCI Profile</button><button id='profileTest'>\u6D4B\u8BD5\u6240\u9009\u8D26\u53F7</button><button id='profileDelete'>\u5220\u9664\u6240\u9009\u8D26\u53F7</button><div id='profileMsg' class='msg'></div>
+<h2 style='margin-top:22px'>\u5B9E\u4F8B / \u7F51\u7EDC / \u5B58\u50A8</h2><button id='profileInstances'>\u5B9E\u4F8B\u5217\u8868</button><button id='profileNetwork'>\u7F51\u7EDC\u4E0E VNIC</button><button id='profileVolumes'>\u5377\u4E0E\u6302\u8F7D</button><button id='profileIps'>\u9884\u7559 IP</button><button id='profileQuotas'>\u914D\u989D</button><button id='profileTenant'>\u79DF\u6237\u4E0E\u7528\u6237</button><button id='profileConsole'>\u4E32\u884C\u63A7\u5236\u53F0\u8FDE\u63A5</button>
+<pre id='profileResult' class='msg' style='max-height:300px;overflow:auto;white-space:pre-wrap'></pre>
+<h2 style='margin-top:22px'>\u9884\u7559 IP / IPv6 \u64CD\u4F5C</h2><div class='grid'><div><label>\u5B9E\u4F8B OCID\uFF08\u7528\u4E8E\u6362 IP / IPv6\uFF09</label><input id='ipInstance'></div><div><label>\u9884\u7559 IP OCID\uFF08\u53EF\u7559\u7A7A\u6362\u4E34\u65F6 IPv4\uFF09</label><input id='reservedIpId'></div></div><button id='changeIPv4'>\u66F4\u6362 IPv4 / \u7ED1\u5B9A\u9884\u7559 IP</button><button id='enableIPv6'>\u5206\u914D IPv6</button><button id='disableIPv6'>\u5220\u9664 IPv6</button><div id='ipMsg' class='msg'></div>
+<h2 style='margin-top:22px'>\u5377\u6302\u8F7D</h2><div class='grid'><div><label>\u5B9E\u4F8B OCID</label><input id='volumeInstance'></div><div><label>\u5377 OCID</label><input id='volumeId'></div></div><button id='volumeAttach'>\u9644\u52A0\u6570\u636E\u5377</button><div id='volumeMsg' class='msg'></div>
+<h2 style='margin-top:22px'>\u540E\u53F0\u81EA\u52A8\u4EFB\u52A1</h2><p class='muted'>\u5B9A\u65F6\u4EFB\u52A1\u6BCF\u5206\u949F\u6267\u884C\uFF1B\u5BB9\u91CF\u4E0D\u8DB3\u6216\u4E34\u65F6\u9650\u6D41\u4F1A\u81EA\u52A8\u9000\u907F\u91CD\u8BD5\u3002\u53EF\u521B\u5EFA\u5F00\u673A\u3001\u6362 IPv4\u3001\u6362 IPv6\u3001\u89C4\u683C\u8C03\u6574\u4EFB\u52A1\u3002</p><div class='grid'><div><label>\u4EFB\u52A1\u7C7B\u578B</label><select id='taskType'><option value='launch'>\u81EA\u52A8\u5F00\u673A / \u5BB9\u91CF\u91CD\u8BD5</option><option value='change-ip'>\u81EA\u52A8\u66F4\u6362 IPv4</option><option value='change-ipv6'>\u66F4\u6362 IPv6</option><option value='resize'>\u89C4\u683C\u8C03\u6574</option></select></div><div><label>\u6267\u884C\u95F4\u9694\uFF08\u79D2\uFF09</label><input id='taskInterval' type='number' min='30' value='60'></div><div style='grid-column:1/-1'><label>\u4EFB\u52A1\u53C2\u6570 JSON\uFF08\u6309\u4EFB\u52A1\u7C7B\u578B\u586B\u5199\uFF09</label><textarea id='taskPayload' placeholder='\u4F8B\u5982\uFF1A{"instanceId":"ocid1.instance...","enabled":true}'></textarea></div></div><button id='taskCreate'>\u521B\u5EFA\u4EFB\u52A1</button><button id='taskRefresh'>\u5237\u65B0\u4EFB\u52A1</button><pre id='taskResult' class='msg' style='max-height:240px;overflow:auto;white-space:pre-wrap'></pre>
+<h2 style='margin-top:22px'>Cloudflare DNS / Telegram \u901A\u77E5</h2><div class='grid'><div><label>Cloudflare API Token\uFF08\u52A0\u5BC6\u4FDD\u5B58\uFF09</label><input id='cfToken' type='password'></div><div><label>Telegram Bot Token\uFF08\u52A0\u5BC6\u4FDD\u5B58\uFF09</label><input id='tgToken' type='password'></div><div><label>Telegram Chat ID</label><input id='tgChat'></div></div><button id='systemSave'>\u4FDD\u5B58\u96C6\u6210\u914D\u7F6E</button><button id='notifyTest'>\u6D4B\u8BD5 Telegram \u901A\u77E5</button><button id='dnsZones'>\u67E5\u8BE2 Cloudflare Zones</button><pre id='systemResult' class='msg' style='max-height:200px;overflow:auto;white-space:pre-wrap'></pre>
+<h2 style='margin-top:22px'>\u5907\u4EFD / \u6062\u590D</h2><p class='muted'>\u5907\u4EFD\u6587\u4EF6\u5305\u542B\u52A0\u5BC6\u540E\u7684 OCI \u79C1\u94A5\u4E0E\u7CFB\u7EDF\u914D\u7F6E\uFF0C\u4E0D\u5305\u542B\u660E\u6587\u5BC6\u94A5\u3002\u6062\u590D\u65F6\u5FC5\u987B\u4F7F\u7528\u539F KEY_ENCRYPTION_SECRET\uFF0C\u5426\u5219\u65E0\u6CD5\u89E3\u5BC6\u65E7\u6570\u636E\u3002</p><button id='backupExport'>\u5BFC\u51FA\u52A0\u5BC6\u5907\u4EFD</button><textarea id='backupText' placeholder='\u4E5F\u53EF\u7C98\u8D34 Ounerk \u5907\u4EFD JSON \u540E\u6062\u590D'></textarea><button id='backupImport'>\u6062\u590D\u5907\u4EFD</button><div id='backupMsg' class='msg'></div>
+</div><div class='card muted'>\u5B89\u5168\u5EFA\u8BAE\uFF1A\u4E3A\u9762\u677F\u521B\u5EFA\u72EC\u7ACB OCI IAM \u7528\u6237\u548C API Key\uFF0C\u53EA\u6388\u4E88\u5FC5\u8981\u6743\u9650\uFF1B\u4E0D\u8981\u4F7F\u7528\u4E3B\u8D26\u53F7\u7BA1\u7406\u5458\u5BC6\u94A5\u3002\u652F\u6301\u591A OCI Profile\u3001\u5B9E\u4F8B\u521B\u5EFA/\u542F\u505C/\u91CD\u542F/\u7EC8\u6B62/\u5347\u964D\u914D\u3001\u7F51\u7EDC\u4E0E IP\u3001\u9884\u7559 IP\u3001\u5377\u3001\u914D\u989D\u3001IAM\u3001\u4E32\u884C\u63A7\u5236\u53F0\u3001\u5B9A\u65F6\u4EFB\u52A1\u3001Cloudflare DNS\u3001Telegram \u901A\u77E5\u548C\u52A0\u5BC6\u5907\u4EFD\u3002</div></section></main><script>
 let csrfToken="";
 const $=id=>document.getElementById(id);
 function message(id,s){$(id).textContent=s}
@@ -793,7 +947,7 @@ async function init(){try{await call("/api/auth/me");readCsrf();show(true);await
 $("loginBtn").onclick=async()=>{try{await call("/api/auth/login","POST",{password:$("pw").value});readCsrf();show(true);$("pw").value="";await loadConfig()}catch(e){message("lm",e.message)}};
 $("pw").onkeydown=e=>{if(e.key==="Enter")$("loginBtn").click()};
 $("logout").onclick=async()=>{try{await call("/api/auth/logout","POST",{})}catch{}csrfToken="";show(false)};
-async function loadConfig(){try{const c=await call("/api/config");["tenancyOCID","userOCID","fingerprint","region","compartmentOCID"].forEach(k=>$(k).value=c[k]||"");message("cm",c.hasPrivateKey?"\u79C1\u94A5\u5DF2\u52A0\u5BC6\u4FDD\u5B58\uFF08\u7559\u7A7A\u4E0D\u66F4\u6362\uFF09\u3002":"\u5C1A\u672A\u4FDD\u5B58 OCI \u914D\u7F6E\u3002");if(c.configured)await loadInstances()}catch(e){message("cm",e.message)}}
+async function loadConfig(){try{const c=await call("/api/config");["tenancyOCID","userOCID","fingerprint","region","compartmentOCID"].forEach(k=>$(k).value=c[k]||"");message("cm",c.hasPrivateKey?"\u79C1\u94A5\u5DF2\u52A0\u5BC6\u4FDD\u5B58\uFF08\u7559\u7A7A\u4E0D\u66F4\u6362\uFF09\u3002":"\u5C1A\u672A\u4FDD\u5B58 OCI \u914D\u7F6E\u3002");if(c.configured)await loadInstances();await loadProfiles();await loadTasks()}catch(e){message("cm",e.message)}}
 $("save").onclick=async()=>{try{const c={};["tenancyOCID","userOCID","fingerprint","region","compartmentOCID","privateKey"].forEach(k=>c[k]=$(k).value.trim());await call("/api/config","POST",c);$("privateKey").value="";message("cm","OCI \u914D\u7F6E\u5DF2\u52A0\u5BC6\u4FDD\u5B58\u3002");await loadInstances()}catch(e){message("cm",e.message)}};
 $("test").onclick=async()=>{try{const r=await call("/api/oci/test","POST",{});message("cm",r.message)}catch(e){message("cm",e.message)}};
 $("refresh").onclick=loadInstances;
@@ -803,6 +957,37 @@ async function action(id,a){try{if(a==="TERMINATE"){if(!confirm("\u786E\u5B9A\u7
 $("catalogLoad").onclick=async()=>{try{const t=$("catalogType").value,d=await call("/api/oci/catalog?type="+encodeURIComponent(t));$("catalogResult").textContent=JSON.stringify(d.items||[],null,2)}catch(e){$("catalogResult").textContent=e.message}};
 $("createInstance").onclick=async()=>{if(!confirm("\u786E\u8BA4\u5411 OCI \u63D0\u4EA4\u5B9E\u4F8B\u521B\u5EFA\u8BF7\u6C42\uFF1F\u521B\u5EFA\u540E\u53EF\u80FD\u4EA7\u751F\u8D39\u7528\u3002"))return;try{const b={displayName:$("newName").value,availabilityDomain:$("newAd").value,shape:$("newShape").value,imageId:$("newImage").value,subnetId:$("newSubnet").value,ocpus:Number($("newOcpu").value),memoryInGBs:Number($("newMemory").value),bootVolumeSizeInGBs:Number($("newBoot").value),sshPublicKey:$("newSsh").value};const d=await call("/api/instances/create","POST",b);message("resourceMsg","\u521B\u5EFA\u8BF7\u6C42\u5DF2\u63D0\u4EA4\u3002\u5B9E\u4F8B OCID\uFF1A"+(d.item?.id||"\u8BF7\u5237\u65B0\u5B9E\u4F8B\u5217\u8868\u67E5\u770B"));await loadInstances()}catch(e){message("resourceMsg",e.message)}};
 $("auditLoad").onclick=async()=>{try{const d=await call("/api/audit");$("auditResult").textContent=JSON.stringify(d.items||[],null,2)}catch(e){$("auditResult").textContent=e.message}};
+
+let activeProfile="";
+async function profileId(){if(!$("profileSelect").value)throw Error("\u8BF7\u5148\u65B0\u589E\u6216\u9009\u62E9 OCI Profile");return $("profileSelect").value}
+async function loadProfiles(){try{const d=await call("/api/accounts");const items=d.items||[];$("profileSelect").innerHTML=items.map(x=>"<option value='"+esc(x.id)+"'>"+esc(x.name)+" \xB7 "+esc(x.region)+"</option>").join("");if(activeProfile&&items.some(x=>x.id===activeProfile))$("profileSelect").value=activeProfile;activeProfile=$("profileSelect").value||"";message("profileMsg",items.length?"\u5DF2\u52A0\u8F7D "+items.length+" \u4E2A OCI Profile\u3002":"\u5C1A\u65E0\u72EC\u7ACB Profile\uFF0C\u53EF\u5728\u4E0A\u65B9\u65B0\u589E\u3002")}catch(e){message("profileMsg",e.message)}}
+$("profileRefresh").onclick=loadProfiles;
+$("profileSelect").onchange=()=>{activeProfile=$("profileSelect").value};
+$("profileAdd").onclick=async()=>{try{const b={name:$("profileName").value,region:$("profileRegion").value,tenancyOCID:$("profileTenancy").value,userOCID:$("profileUser").value,fingerprint:$("profileFingerprint").value,compartmentOCID:$("profileCompartment").value,privateKey:$("profileKey").value};const d=await call("/api/accounts","POST",b);activeProfile=d.id;$("profileKey").value="";await loadProfiles();$("profileSelect").value=d.id;message("profileMsg","OCI Profile \u5DF2\u52A0\u5BC6\u4FDD\u5B58\u3002")}catch(e){message("profileMsg",e.message)}};
+$("profileTest").onclick=async()=>{try{const id=await profileId();const d=await call("/api/accounts/"+id+"/test","POST",{});message("profileMsg",d.message)}catch(e){message("profileMsg",e.message)}};
+$("profileDelete").onclick=async()=>{try{const id=await profileId();if(!confirm("\u5220\u9664\u8BE5 Profile \u53CA\u5176\u4EFB\u52A1\uFF1FOCI \u4E91\u7AEF\u8D44\u6E90\u4E0D\u4F1A\u88AB\u5220\u9664\u3002"))return;await call("/api/accounts/"+id,"DELETE");activeProfile="";await loadProfiles();message("profileMsg","Profile \u5DF2\u5220\u9664\u3002")}catch(e){message("profileMsg",e.message)}};
+async function profileGet(path){try{const id=await profileId();const d=await call("/api/accounts/"+id+"/"+path);$("profileResult").textContent=JSON.stringify(d,null,2)}catch(e){$("profileResult").textContent=e.message}}
+$("profileInstances").onclick=()=>profileGet("instances");
+$("profileNetwork").onclick=()=>profileGet("network");
+$("profileVolumes").onclick=()=>profileGet("volumes");
+$("profileIps").onclick=()=>profileGet("reserved-ips");
+$("profileQuotas").onclick=()=>profileGet("quotas");
+$("profileTenant").onclick=()=>profileGet("tenant");
+$("profileConsole").onclick=()=>profileGet("serial-console");
+$("changeIPv4").onclick=async()=>{try{const id=await profileId(),iid=$("ipInstance").value.trim(),reservedIpId=$("reservedIpId").value.trim();if(!iid)throw Error("\u8BF7\u586B\u5199\u5B9E\u4F8B OCID");const d=await call("/api/accounts/"+id+"/instances/"+encodeURIComponent(iid)+"/change-ip","POST",{reservedIpId:reservedIpId||undefined});message("ipMsg","IPv4 \u64CD\u4F5C\u6210\u529F\uFF1A"+JSON.stringify(d))}catch(e){message("ipMsg",e.message)}};
+$("enableIPv6").onclick=async()=>{try{const id=await profileId(),iid=$("ipInstance").value.trim();if(!iid)throw Error("\u8BF7\u586B\u5199\u5B9E\u4F8B OCID");const d=await call("/api/accounts/"+id+"/instances/"+encodeURIComponent(iid)+"/ipv6","POST",{enabled:true});message("ipMsg","IPv6 \u5DF2\u5206\u914D\uFF1A"+JSON.stringify(d))}catch(e){message("ipMsg",e.message)}};
+$("disableIPv6").onclick=async()=>{try{const id=await profileId(),iid=$("ipInstance").value.trim();if(!iid)throw Error("\u8BF7\u586B\u5199\u5B9E\u4F8B OCID");if(!confirm("\u786E\u5B9A\u5220\u9664\u8BE5\u5B9E\u4F8B VNIC \u4E0A\u7684 IPv6 \u5730\u5740\uFF1F"))return;const d=await call("/api/accounts/"+id+"/instances/"+encodeURIComponent(iid)+"/ipv6","POST",{enabled:false});message("ipMsg","IPv6 \u5DF2\u5220\u9664\uFF1A"+JSON.stringify(d))}catch(e){message("ipMsg",e.message)}};
+$("volumeAttach").onclick=async()=>{try{const id=await profileId();const d=await call("/api/accounts/"+id+"/volume-attachments","POST",{instanceId:$("volumeInstance").value.trim(),volumeId:$("volumeId").value.trim()});message("volumeMsg","\u5377\u9644\u52A0\u8BF7\u6C42\u5DF2\u63D0\u4EA4\uFF1A"+JSON.stringify(d))}catch(e){message("volumeMsg",e.message)}};
+async function loadTasks(){try{const d=await call("/api/tasks");$("taskResult").textContent=JSON.stringify(d.items||[],null,2)}catch(e){$("taskResult").textContent=e.message}}
+$("taskRefresh").onclick=loadTasks;
+$("taskCreate").onclick=async()=>{try{const id=await profileId();let payload={};try{payload=JSON.parse($("taskPayload").value||"{}")}catch{throw Error("\u4EFB\u52A1\u53C2\u6570\u5FC5\u987B\u662F\u5408\u6CD5 JSON")};const d=await call("/api/tasks","POST",{accountId:id,taskType:$("taskType").value,intervalSec:Number($("taskInterval").value),payload});message("taskResult","\u4EFB\u52A1\u5DF2\u521B\u5EFA\uFF1A"+d.id);await loadTasks()}catch(e){message("taskResult",e.message)}};
+$("systemSave").onclick=async()=>{try{const b={};if($("cfToken").value.trim())b["cloudflare.api_token"]=$("cfToken").value.trim();if($("tgToken").value.trim())b["telegram.bot_token"]=$("tgToken").value.trim();if($("tgChat").value.trim())b["telegram.chat_id"]=$("tgChat").value.trim();await call("/api/system/secrets","PUT",b);$("cfToken").value=$("tgToken").value="";message("systemResult","\u96C6\u6210\u5BC6\u94A5\u5DF2\u52A0\u5BC6\u4FDD\u5B58\u3002")}catch(e){message("systemResult",e.message)}};
+$("notifyTest").onclick=async()=>{try{await call("/api/notifications/test","POST",{});message("systemResult","Telegram \u901A\u77E5\u53D1\u9001\u6210\u529F\u3002")}catch(e){message("systemResult",e.message)}};
+$("dnsZones").onclick=async()=>{try{const d=await call("/api/dns/zones");message("systemResult",JSON.stringify(d.items||[],null,2))}catch(e){message("systemResult",e.message)}};
+$("backupExport").onclick=async()=>{try{const d=await call("/api/backup/export");const blob=new Blob([JSON.stringify(d,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="ounerk-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();URL.revokeObjectURL(a.href);message("backupMsg","\u52A0\u5BC6\u5907\u4EFD\u5DF2\u5BFC\u51FA\u3002")}catch(e){message("backupMsg",e.message)}};
+$("backupImport").onclick=async()=>{try{const d=JSON.parse($("backupText").value);const r=await call("/api/backup/import","POST",d);message("backupMsg","\u6062\u590D\u6210\u529F\uFF1A"+JSON.stringify(r));await loadProfiles()}catch(e){message("backupMsg",e.message)}};
+loadProfiles();
+
 init();
 <\/script></html>`;
 function page() {
