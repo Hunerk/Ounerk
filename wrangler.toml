@@ -1,4 +1,4 @@
-name = "ounerk"
+name = "Ounerk"
 main = "src/index.ts"
 compatibility_date = "2026-12-08"
 workers_dev = true
@@ -10,8 +10,8 @@ enabled = true
 # Never copy a database ID from another project.
 [[d1_databases]]
 binding = "DB"
-database_name = "ounerk"
-database_id = "REPLACE_WITH_YOUR_OWN_D1_DATABASE_ID"
+database_name = "Ounerk"
+database_id = "a8401e63-9c0f-41f9-8015-17ee260f7738"
 migrations_dir = "migrations"
 
 [vars]
