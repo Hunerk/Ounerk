@@ -28,19 +28,9 @@ npm install
 npx wrangler login
 ~~~
 
-### 2. 创建 D1 数据库
+### 2. D1 数据库
 
-~~~bash
-npx wrangler d1 create ounerk
-~~~
-
-命令会返回一个 database_id。打开项目根目录的 wrangler.toml，把下面这一行：
-
-~~~toml
-database_id = "a8401e63-9c0f-41f9-8015-17ee260f7738"
-~~~
-
-替换成刚刚创建的真实 ID。不要使用其他项目的数据库 ID。
+本仓库已绑定专用 D1 数据库 **Ounerk**，数据库 ID 已写入 wrangler.toml。正常部署时不要再创建第二个数据库，也不要改动该 ID。若你将仓库复制到自己的 Cloudflare 账号，才需要先执行 `npx wrangler d1 create Ounerk`，再把新返回的 ID 填入 wrangler.toml。
 
 ### 3. 首次部署并初始化数据库
 
