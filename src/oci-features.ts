@@ -186,8 +186,8 @@ async function totpCode(secret: string, at = Date.now()) {
   let n = counter;
   for (let i = 7; i >= 0; i--) { msg[i] = n & 255; n = Math.floor(n / 256); }
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
-  const offset = mac[mac.length - 1] & 15;
-  const bin = ((mac[offset] & 127) << 24) | ((mac[offset + 1] & 255) << 16) | ((mac[offset + 2] & 255) << 8) | (mac[offset + 3] & 255);
+  const offset = mac[mac.length - 1]! & 15;
+  const bin = ((mac[offset]! & 127) << 24) | ((mac[offset + 1]! & 255) << 16) | ((mac[offset + 2]! & 255) << 8) | (mac[offset + 3]! & 255);
   return String(bin % 1000000).padStart(6, "0");
 }
 export async function verifyTotp(env: FeatureEnv, code: string, pending = false) {
@@ -236,7 +236,7 @@ function inCidrs(ip: string, cidrs?: string[]) {
   return cidrs.some(c => {
     const [base, bitsRaw] = String(c).split("/");
     if (!base || !bitsRaw) return false;
-    const n = ipv4ToInt(base);
+    const n = ipv4ToInt(base!);
     const bits = Number(bitsRaw);
     if (n === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
     const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
