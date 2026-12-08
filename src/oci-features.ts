@@ -325,6 +325,117 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         const item = JSON.parse(x.text); await audit(env, "RESERVED_IP_CREATE", item.id, { ip: item.ipAddress });
         return fjson({ item }, 201);
       }
+      const rip = action.match(/^reserved-ips\/(ocid1\.publicip\.[^/]+)$/);
+      if (rip && req.method === "DELETE") {
+        const x = await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(rip[1]!));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "RESERVED_IP_DELETE", rip[1]!, {});
+        return fjson({ ok: true });
+      }
+      if (rip && req.method === "POST") {
+        const b = await req.json() as any;
+        if (!b.privateIpId) return fjson({ error: "缺少目标 privateIpId" }, 400);
+        const x = await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(rip[1]!), JSON.stringify({ privateIpId: b.privateIpId }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "RESERVED_IP_ATTACH", rip[1]!, { privateIpId: b.privateIpId });
+        return fjson({ item: JSON.parse(x.text) });
+      }
+      if (action === "volume-attachments" && req.method === "POST") {
+        const b = await req.json() as any;
+        if (!b.instanceId || !b.volumeId) return fjson({ error: "instanceId 和 volumeId 必填" }, 400);
+        const x = await signedRequest(c, "POST", "/20160918/volumeAttachments", JSON.stringify({
+          instanceId: b.instanceId, volumeId: b.volumeId, type: b.type || "iscsi", displayName: b.displayName || "Ounerk-volume"
+        }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        const item = JSON.parse(x.text); await audit(env, "VOLUME_ATTACH", item.id, { instanceId: b.instanceId, volumeId: b.volumeId });
+        return fjson({ item }, 202);
+      }
+      if (action === "volume-attachments" && req.method === "DELETE") {
+        const aid = u.searchParams.get("attachmentId") || "";
+        if (!aid.startsWith("ocid1.volumeattachment.")) return fjson({ error: "volume attachment OCID 无效" }, 400);
+        const x = await signedRequest(c, "DELETE", "/20160918/volumeAttachments/" + encodeURIComponent(aid));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "VOLUME_DETACH", aid, {});
+        return fjson({ ok: true }, 202);
+      }
+      const vm = action.match(/^(volumes|boot-volumes)\/(ocid1\.(?:volume|bootvolume)\.[^/]+)$/);
+      if (vm && req.method === "PATCH") {
+        const b = await req.json() as any, boot = vm[1] === "boot-volumes";
+        const path = boot ? "/20160918/bootVolumes/" : "/20160918/volumes/";
+        const body: any = {};
+        if (Number(b.sizeInGBs) > 0) body.sizeInGBs = Number(b.sizeInGBs);
+        if (Number(b.vpusPerGB) >= 0) body.vpusPerGB = Number(b.vpusPerGB);
+        if (!Object.keys(body).length) return fjson({ error: "请填写扩容容量或 VPU" }, 400);
+        const x = await signedRequest(c, "PUT", path + encodeURIComponent(vm[2]!), JSON.stringify(body));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, boot ? "BOOT_VOLUME_UPDATE" : "VOLUME_UPDATE", vm[2]!, body);
+        return fjson({ item: JSON.parse(x.text) }, 202);
+      }
+      if (vm && req.method === "DELETE") {
+        const path = vm[1] === "boot-volumes" ? "/20160918/bootVolumes/" : "/20160918/volumes/";
+        const x = await signedRequest(c, "DELETE", path + encodeURIComponent(vm[2]!));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, vm[1] === "boot-volumes" ? "BOOT_VOLUME_DELETE" : "VOLUME_DELETE", vm[2]!, {});
+        return fjson({ ok: true }, 202);
+      }
+      const vnicRoute = action.match(/^instances\/(ocid1\.instance\.[^/]+)\/vnics(?:\/(ocid1\.vnicattachment\.[^/]+))?$/);
+      if (vnicRoute && req.method === "GET" && !vnicRoute[2]) {
+        const items = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&instanceId=" + encodeURIComponent(vnicRoute[1]!));
+        return fjson({ items });
+      }
+      if (vnicRoute && req.method === "POST" && !vnicRoute[2]) {
+        const b = await req.json() as any;
+        if (!b.subnetId) return fjson({ error: "请先选择子网" }, 400);
+        const x = await signedRequest(c, "POST", "/20160918/vnicAttachments", JSON.stringify({
+          instanceId: vnicRoute[1], createVnicDetails: { subnetId: b.subnetId, assignPublicIp: b.assignPublicIp !== false, displayName: b.displayName || "Ounerk-VNIC" }
+        }));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "VNIC_ATTACH", vnicRoute[1]!, { subnetId: b.subnetId });
+        return fjson({ item: JSON.parse(x.text) }, 202);
+      }
+      if (vnicRoute && req.method === "DELETE" && vnicRoute[2]) {
+        const x = await signedRequest(c, "DELETE", "/20160918/vnicAttachments/" + encodeURIComponent(vnicRoute[2]!));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "VNIC_DETACH", vnicRoute[2]!, {});
+        return fjson({ ok: true }, 202);
+      }
+      const sec = action.match(/^security-lists\/(ocid1\.securitylist\.[^/]+)$/);
+      if (sec && req.method === "GET") {
+        const x = await signedRequest(c, "GET", "/20160918/securityLists/" + encodeURIComponent(sec[1]!));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        return fjson({ item: JSON.parse(x.text) });
+      }
+      if (sec && req.method === "PATCH") {
+        const b = await req.json() as any;
+        const current = await signedRequest(c, "GET", "/20160918/securityLists/" + encodeURIComponent(sec[1]!));
+        if (!current.response.ok) return fjson({ error: "读取安全列表失败：" + current.response.status }, 502);
+        const old = JSON.parse(current.text);
+        const body = {
+          displayName: b.displayName || old.displayName,
+          ingressSecurityRules: Array.isArray(b.ingressSecurityRules) ? b.ingressSecurityRules : old.ingressSecurityRules,
+          egressSecurityRules: Array.isArray(b.egressSecurityRules) ? b.egressSecurityRules : old.egressSecurityRules
+        };
+        const x = await signedRequest(c, "PUT", "/20160918/securityLists/" + encodeURIComponent(sec[1]!), JSON.stringify(body));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "SECURITY_LIST_UPDATE", sec[1]!, { ingress: body.ingressSecurityRules.length, egress: body.egressSecurityRules.length });
+        return fjson({ item: JSON.parse(x.text) }, 202);
+      }
+      const userRoute = action.match(/^iam\/users\/(ocid1\.user\.[^/]+)$/);
+      if (userRoute && req.method === "PATCH") {
+        const b = await req.json() as any;
+        const x = await signedRequest(c, "PUT", "/20160918/users/" + encodeURIComponent(userRoute[1]!), JSON.stringify({
+          email: b.email, description: b.description, freeformTags: b.freeformTags
+        }), "identity");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "IAM_USER_UPDATE", userRoute[1]!, { emailChanged: !!b.email });
+        return fjson({ item: JSON.parse(x.text) });
+      }
+      if (userRoute && req.method === "DELETE") {
+        const x = await signedRequest(c, "DELETE", "/20160918/users/" + encodeURIComponent(userRoute[1]!), undefined, "identity");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "IAM_USER_DELETE", userRoute[1]!, {});
+        return fjson({ ok: true }, 202);
+      }
       const iid = action.match(/^instances\/(ocid1\.instance\.[^/]+)(?:\/(.*))?$/);
       if (iid) {
         const instanceId = decodeURIComponent(iid[1]!), sub = iid[2] || "";
