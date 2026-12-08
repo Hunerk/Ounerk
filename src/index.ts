@@ -51,8 +51,8 @@ $("save").onclick=async()=>{try{const c={};["tenancyOCID","userOCID","fingerprin
 $("test").onclick=async()=>{try{const r=await call("/api/oci/test","POST",{});message("cm",r.message)}catch(e){message("cm",e.message)}};
 $("refresh").onclick=loadInstances;
 function esc(v){return String(v||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-async function loadInstances(){try{const d=await call("/api/instances");$("rows").innerHTML=(d.items||[]).map(x=>{const state=x["lifecycle-state"]||"UNKNOWN",acts=state==="RUNNING"?["STOP","SOFTRESET"]:state==="STOPPED"?["START"]:[];return "<tr><td>"+esc(x["display-name"])+"<br><small>"+esc(x.id)+"</small></td><td>"+esc(state)+"</td><td>"+esc(x.shape)+"</td><td>"+esc(x["availability-domain"])+"</td><td>"+acts.map(a=>"<button data-id='"+esc(x.id)+"' data-a='"+a+"'>"+({START:"启动",STOP:"停止",SOFTRESET:"重启"}[a])+"</button>").join("")+"</td></tr>"}).join("")||"<tr><td colspan='5'>没有实例</td></tr>";$("rows").querySelectorAll("button").forEach(b=>b.onclick=()=>action(b.dataset.id,b.dataset.a));message("im","实例列表已刷新。")}catch(e){message("im",e.message)}}
-async function action(id,a){if(!confirm("确定执行"+({START:"启动",STOP:"停止",SOFTRESET:"重启"}[a])+"？"))return;try{await call("/api/instances/action","POST",{instanceId:id,action:a});message("im","操作已提交，稍后刷新状态。")}catch(e){message("im",e.message)}}
+async function loadInstances(){try{const d=await call("/api/instances");$("rows").innerHTML=(d.items||[]).map(x=>{const state=x["lifecycle-state"]||"UNKNOWN",acts=state==="RUNNING"?["STOP","SOFTRESET"]:state==="STOPPED"?["START"]:[];return "<tr><td>"+esc(x["display-name"])+"<br><small>"+esc(x.id)+"</small></td><td>"+esc(state)+"</td><td>"+esc(x.shape)+"</td><td>"+esc(x["availability-domain"])+"</td><td>"+acts.map(a=>"<button data-id='"+esc(x.id)+"' data-a='"+a+"'>"+({START:"启动",STOP:"停止",SOFTRESET:"重启"}[a])+"</button>").join("")+"<button data-id='"+esc(x.id)+"' data-a='RESIZE'>调整规格</button><button data-id='"+esc(x.id)+"' data-a='TERMINATE'>终止(保留启动卷)</button></td></tr>"}).join("")||"<tr><td colspan='5'>没有实例</td></tr>";$("rows").querySelectorAll("button").forEach(b=>b.onclick=()=>action(b.dataset.id,b.dataset.a));message("im","实例列表已刷新。")}catch(e){message("im",e.message)}}
+async function action(id,a){try{if(a==="TERMINATE"){if(!confirm("确定终止该实例？将保留启动卷，但实例本身不可恢复。"))return;const d=await call("/api/instances/terminate","POST",{instanceId:id,preserveBootVolume:true});message("im",d.message||"终止请求已提交。");return}if(a==="RESIZE"){const shape=prompt("输入目标 Shape");if(!shape)return;const ocpus=Number(prompt("输入 OCPU 数量","1")),memoryInGBs=Number(prompt("输入内存 GB","6"));if(!confirm("确认调整实例规格？可能触发停机或产生费用。"))return;await call("/api/instances/resize","POST",{instanceId:id,shape,ocpus,memoryInGBs});message("im","规格调整请求已提交。");return}if(!confirm("确定执行"+({START:"启动",STOP:"停止",SOFTRESET:"重启"}[a])+"？"))return;await call("/api/instances/action","POST",{instanceId:id,action:a});message("im","操作已提交，稍后刷新状态。")}catch(e){message("im",e.message)}}
 $("catalogLoad").onclick=async()=>{try{const t=$("catalogType").value,d=await call("/api/oci/catalog?type="+encodeURIComponent(t));$("catalogResult").textContent=JSON.stringify(d.items||[],null,2)}catch(e){$("catalogResult").textContent=e.message}};
 $("createInstance").onclick=async()=>{if(!confirm("确认向 OCI 提交实例创建请求？创建后可能产生费用。"))return;try{const b={displayName:$("newName").value,availabilityDomain:$("newAd").value,shape:$("newShape").value,imageId:$("newImage").value,subnetId:$("newSubnet").value,ocpus:Number($("newOcpu").value),memoryInGBs:Number($("newMemory").value),bootVolumeSizeInGBs:Number($("newBoot").value),sshPublicKey:$("newSsh").value};const d=await call("/api/instances/create","POST",b);message("resourceMsg","创建请求已提交。实例 OCID："+(d.item?.id||"请刷新实例列表查看"));await loadInstances()}catch(e){message("resourceMsg",e.message)}};
 $("auditLoad").onclick=async()=>{try{const d=await call("/api/audit");$("auditResult").textContent=JSON.stringify(d.items||[],null,2)}catch(e){$("auditResult").textContent=e.message}};
@@ -111,9 +111,10 @@ async function handler(req:Request,e:Env):Promise<Response>{
    const type=u.searchParams.get("type")||"";
    const paths:Record<string,string>={images:"/20160918/images",shapes:"/20160918/shapes",availabilityDomains:"/20160918/availabilityDomains",vcns:"/20160918/vcns",subnets:"/20160918/subnets",bootVolumes:"/20160918/bootVolumes",volumes:"/20160918/volumes",vnicAttachments:"/20160918/vnicAttachments"};
    if(!Object.prototype.hasOwnProperty.call(paths,type))return json({error:"不支持的资源类型。"},400);
+   const apiPath=paths[type];if(!apiPath)return json({error:"不支持的资源类型。"},400);
    const q=new URLSearchParams({compartmentId:c.compartmentOCID,limit:"100"});
    if(type==="images"){q.set("sortBy","TIMECREATED");q.set("sortOrder","DESC");}
-   const x=await oci(c,"GET",paths[type]+"?"+q.toString());
+   const x=await oci(c,"GET",apiPath+"?"+q.toString());
    if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);
    return json({items:JSON.parse(x.text),type});
   }catch(err){return json({error:err instanceof Error?err.message:"OCI 查询失败。"},400);}
@@ -123,8 +124,8 @@ async function handler(req:Request,e:Env):Promise<Response>{
    const c=await loadConfig(e);if(!c)return json({error:"请先保存 OCI API 配置。"},400);
    const type=u.searchParams.get("type")||"",id=u.searchParams.get("id")||"";
    const roots:Record<string,string>={instance:"/20160918/instances/",vnic:"/20160918/vnics/",bootVolume:"/20160918/bootVolumes/",volume:"/20160918/volumes/"};
-   if(!roots[type]||!/^ocid1\.[a-zA-Z0-9._-]+$/.test(id))return json({error:"资源类型或 OCID 无效。"},400);
-   const x=await oci(c,"GET",roots[type]+encodeURIComponent(id));
+   const root=roots[type];if(!root||!/^ocid1\.[a-zA-Z0-9._-]+$/.test(id))return json({error:"资源类型或 OCID 无效。"},400);
+   const x=await oci(c,"GET",root+encodeURIComponent(id));
    if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);
    return json({item:JSON.parse(x.text)});
   }catch(err){return json({error:err instanceof Error?err.message:"OCI 查询失败。"},400);}
