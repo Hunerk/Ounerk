@@ -35,7 +35,7 @@ async function oci(c:OciConfig,method:string,path:string,body?:string){
  headers.authorization='Signature version="1",keyId="'+c.tenancyOCID+"/"+c.userOCID+"/"+c.fingerprint+'",algorithm="rsa-sha256",headers="'+signed+'",signature="'+sig+'"';
  const r=await fetch("https://"+host+path,{method,headers,body});const text=await r.text();return {r,text};
 }
-const html = "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ounerk OCI 管理面板</title><style>body{margin:0;background:#101827;color:#e6edf7;font:14px system-ui}header{padding:18px 5%;background:#172438;font-size:20px;font-weight:bold}main{max-width:1050px;margin:28px auto;padding:0 16px}.card{background:#19283c;border:1px solid #30445d;border-radius:10px;padding:20px;margin:16px 0}h2{font-size:17px;margin:0 0 14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;color:#afc0d5;margin:8px 0 5px}input,textarea{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #405571;background:#0e1929;color:white}textarea{height:130px}button{padding:9px 14px;margin:10px 6px 0 0;border:0;border-radius:6px;background:#58a2ff;color:#081523;font-weight:bold;cursor:pointer}.muted{color:#9bacc1}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #30445d;word-break:break-all}.hide{display:none}.msg{margin-top:12px;color:#a9d5ff;white-space:pre-wrap}@media(max-width:650px){.grid{grid-template-columns:1fr}}</style><header>Ounerk <span style='color:#69aaff'>OCI 云管理</span></header><main><section id='login' class='card'><h2>面板登录</h2><label>面板密码</label><input id='pw' type='password'><button id='loginBtn'>登录</button><div id='lm' class='msg'></div></section><section id='app' class='hide'><div class='card'><button id='logout'>退出登录</button><h2>OCI 实例管理</h2><div class='muted'>使用 OCI 官方 API 签名，不使用 Oracle 控制台密码或网页登录。</div><button id='refresh'>刷新实例</button><div id='im' class='msg'></div><table><thead><tr><th>实例名称 / OCID</th><th>状态</th><th>规格</th><th>可用域</th><th>操作</th></tr></thead><tbody id='rows'></tbody></table></div><div class='card'><h2>OCI API 配置</h2><p class='muted'>私钥使用 AES-256-GCM 加密后保存在你自己的 D1 数据库。读取配置不会返回私钥。</p><div class='grid'><div><label>Tenancy OCID</label><input id='tenancyOCID'></div><div><label>User OCID</label><input id='userOCID'></div><div><label>Fingerprint</label><input id='fingerprint'></div><div><label>Region（例如 us-phoenix-1）</label><input id='region'></div><div style='grid-column:1/-1'><label>Compartment OCID</label><input id='compartmentOCID'></div><div style='grid-column:1/-1'><label>API 私钥 PEM（已保存可留空）</label><textarea id='privateKey' placeholder='-----BEGIN PRIVATE KEY-----'></textarea></div></div><button id='save'>加密保存</button><button id='test'>测试 OCI 连接</button><div id='cm' class='msg'></div></div><div class='card muted'>安全建议：为面板创建独立 OCI IAM 用户和 API Key，只授予必要权限；不要使用主账号管理员密钥。当前版本提供实例列表、启动、停止和软重启，不提供自动删除实例。</div></section></main><script>
+const html = "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ounerk OCI 管理面板</title><style>body{margin:0;background:#101827;color:#e6edf7;font:14px system-ui}header{padding:18px 5%;background:#172438;font-size:20px;font-weight:bold}main{max-width:1050px;margin:28px auto;padding:0 16px}.card{background:#19283c;border:1px solid #30445d;border-radius:10px;padding:20px;margin:16px 0}h2{font-size:17px;margin:0 0 14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;color:#afc0d5;margin:8px 0 5px}input,textarea{width:100%;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid #405571;background:#0e1929;color:white}textarea{height:130px}button{padding:9px 14px;margin:10px 6px 0 0;border:0;border-radius:6px;background:#58a2ff;color:#081523;font-weight:bold;cursor:pointer}.muted{color:#9bacc1}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #30445d;word-break:break-all}.hide{display:none}.msg{margin-top:12px;color:#a9d5ff;white-space:pre-wrap}@media(max-width:650px){.grid{grid-template-columns:1fr}}</style><header>Ounerk <span style='color:#69aaff'>OCI 云管理</span></header><main><section id='login' class='card'><h2>面板登录</h2><label>面板密码</label><input id='pw' type='password'><button id='loginBtn'>登录</button><div id='lm' class='msg'></div></section><section id='app' class='hide'><div class='card'><button id='logout'>退出登录</button><h2>OCI 实例管理</h2><div class='muted'>使用 OCI 官方 API 签名，不使用 Oracle 控制台密码或网页登录。</div><button id='refresh'>刷新实例</button><div id='im' class='msg'></div><table><thead><tr><th>实例名称 / OCID</th><th>状态</th><th>规格</th><th>可用域</th><th>操作</th></tr></thead><tbody id='rows'></tbody></table></div><div class='card'><h2>OCI API 配置</h2><p class='muted'>私钥使用 AES-256-GCM 加密后保存在你自己的 D1 数据库。读取配置不会返回私钥。</p><div class='grid'><div><label>Tenancy OCID</label><input id='tenancyOCID'></div><div><label>User OCID</label><input id='userOCID'></div><div><label>Fingerprint</label><input id='fingerprint'></div><div><label>Region（例如 us-phoenix-1）</label><input id='region'></div><div style='grid-column:1/-1'><label>Compartment OCID</label><input id='compartmentOCID'></div><div style='grid-column:1/-1'><label>API 私钥 PEM（已保存可留空）</label><textarea id='privateKey' placeholder='-----BEGIN PRIVATE KEY-----'></textarea></div></div><button id='save'>加密保存</button><button id='test'>测试 OCI 连接</button><div id='cm' class='msg'></div></div><div class='card'><h2>OCI 资源管理</h2><p class='muted'>支持镜像、Shape、可用域、VCN、子网、启动卷和数据卷查询；实例创建、规格调整与终止均通过 OCI 官方 API 执行。</p><div class='grid'><div><label>资源目录</label><select id='catalogType'><option value='images'>镜像</option><option value='shapes'>实例规格 Shape</option><option value='availabilityDomains'>可用域</option><option value='vcns'>VCN</option><option value='subnets'>子网</option><option value='bootVolumes'>启动卷</option><option value='volumes'>数据卷</option><option value='vnicAttachments'>VNIC 挂载</option></select></div><div><label>&nbsp;</label><button id='catalogLoad'>查询资源</button></div></div><pre id='catalogResult' class='msg' style='max-height:260px;overflow:auto;white-space:pre-wrap'></pre><h2 style='margin-top:22px'>创建实例</h2><div class='grid'><div><label>实例名称</label><input id='newName' placeholder='Ounerk-Instance'></div><div><label>可用域（Availability Domain）</label><input id='newAd' placeholder='查询可用域后填写完整名称'></div><div><label>Shape</label><input id='newShape' placeholder='VM.Standard.A1.Flex'></div><div><label>镜像 OCID</label><input id='newImage' placeholder='ocid1.image...'></div><div><label>子网 OCID</label><input id='newSubnet' placeholder='ocid1.subnet...'></div><div><label>OCPU</label><input id='newOcpu' type='number' min='1' value='1'></div><div><label>内存 GB</label><input id='newMemory' type='number' min='1' value='6'></div><div><label>启动卷 GB（最小 50）</label><input id='newBoot' type='number' min='50' value='50'></div><div style='grid-column:1/-1'><label>SSH 公钥（建议填写；不接受 root 密码）</label><textarea id='newSsh' placeholder='ssh-ed25519 AAAA...'></textarea></div></div><button id='createInstance'>提交创建请求</button><div id='resourceMsg' class='msg'></div><h2 style='margin-top:22px'>审计记录（最近 100 条）</h2><button id='auditLoad'>刷新审计记录</button><pre id='auditResult' class='msg' style='max-height:200px;overflow:auto;white-space:pre-wrap'></pre></div><div class='card muted'>安全建议：为面板创建独立 OCI IAM 用户和 API Key，只授予必要权限；不要使用主账号管理员密钥。当前版本提供实例列表、启动、停止和软重启，不提供自动删除实例。</div></section></main><script>
 let csrfToken="";
 const $=id=>document.getElementById(id);
 function message(id,s){$(id).textContent=s}
@@ -53,6 +53,9 @@ $("refresh").onclick=loadInstances;
 function esc(v){return String(v||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function loadInstances(){try{const d=await call("/api/instances");$("rows").innerHTML=(d.items||[]).map(x=>{const state=x["lifecycle-state"]||"UNKNOWN",acts=state==="RUNNING"?["STOP","SOFTRESET"]:state==="STOPPED"?["START"]:[];return "<tr><td>"+esc(x["display-name"])+"<br><small>"+esc(x.id)+"</small></td><td>"+esc(state)+"</td><td>"+esc(x.shape)+"</td><td>"+esc(x["availability-domain"])+"</td><td>"+acts.map(a=>"<button data-id='"+esc(x.id)+"' data-a='"+a+"'>"+({START:"启动",STOP:"停止",SOFTRESET:"重启"}[a])+"</button>").join("")+"</td></tr>"}).join("")||"<tr><td colspan='5'>没有实例</td></tr>";$("rows").querySelectorAll("button").forEach(b=>b.onclick=()=>action(b.dataset.id,b.dataset.a));message("im","实例列表已刷新。")}catch(e){message("im",e.message)}}
 async function action(id,a){if(!confirm("确定执行"+({START:"启动",STOP:"停止",SOFTRESET:"重启"}[a])+"？"))return;try{await call("/api/instances/action","POST",{instanceId:id,action:a});message("im","操作已提交，稍后刷新状态。")}catch(e){message("im",e.message)}}
+$("catalogLoad").onclick=async()=>{try{const t=$("catalogType").value,d=await call("/api/oci/catalog?type="+encodeURIComponent(t));$("catalogResult").textContent=JSON.stringify(d.items||[],null,2)}catch(e){$("catalogResult").textContent=e.message}};
+$("createInstance").onclick=async()=>{if(!confirm("确认向 OCI 提交实例创建请求？创建后可能产生费用。"))return;try{const b={displayName:$("newName").value,availabilityDomain:$("newAd").value,shape:$("newShape").value,imageId:$("newImage").value,subnetId:$("newSubnet").value,ocpus:Number($("newOcpu").value),memoryInGBs:Number($("newMemory").value),bootVolumeSizeInGBs:Number($("newBoot").value),sshPublicKey:$("newSsh").value};const d=await call("/api/instances/create","POST",b);message("resourceMsg","创建请求已提交。实例 OCID："+(d.item?.id||"请刷新实例列表查看"));await loadInstances()}catch(e){message("resourceMsg",e.message)}};
+$("auditLoad").onclick=async()=>{try{const d=await call("/api/audit");$("auditResult").textContent=JSON.stringify(d.items||[],null,2)}catch(e){$("auditResult").textContent=e.message}};
 init();
 </script></html>";
 function page(){return new Response(html,{headers:{"content-type":"text/html;charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer"}});}
@@ -99,6 +102,79 @@ async function handler(req:Request,e:Env):Promise<Response>{
    if(u.pathname==="/api/oci/test")return json({ok:true,message:"OCI API 签名认证成功。"});
    return json({items:JSON.parse(x.text)});
   }catch(err){return json({error:err instanceof Error?err.message:"OCI 请求失败。"},400);}
+ }
+
+ // OCI resource catalog (fixed allowlist; no arbitrary URL proxy).
+ if(req.method==="GET"&&u.pathname==="/api/oci/catalog"){
+  try{
+   const c=await loadConfig(e);if(!c)return json({error:"请先保存 OCI API 配置。"},400);
+   const type=u.searchParams.get("type")||"";
+   const paths:Record<string,string>={images:"/20160918/images",shapes:"/20160918/shapes",availabilityDomains:"/20160918/availabilityDomains",vcns:"/20160918/vcns",subnets:"/20160918/subnets",bootVolumes:"/20160918/bootVolumes",volumes:"/20160918/volumes",vnicAttachments:"/20160918/vnicAttachments"};
+   if(!Object.prototype.hasOwnProperty.call(paths,type))return json({error:"不支持的资源类型。"},400);
+   const q=new URLSearchParams({compartmentId:c.compartmentOCID,limit:"100"});
+   if(type==="images"){q.set("sortBy","TIMECREATED");q.set("sortOrder","DESC");}
+   const x=await oci(c,"GET",paths[type]+"?"+q.toString());
+   if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);
+   return json({items:JSON.parse(x.text),type});
+  }catch(err){return json({error:err instanceof Error?err.message:"OCI 查询失败。"},400);}
+ }
+ if(req.method==="GET"&&u.pathname==="/api/oci/resource"){
+  try{
+   const c=await loadConfig(e);if(!c)return json({error:"请先保存 OCI API 配置。"},400);
+   const type=u.searchParams.get("type")||"",id=u.searchParams.get("id")||"";
+   const roots:Record<string,string>={instance:"/20160918/instances/",vnic:"/20160918/vnics/",bootVolume:"/20160918/bootVolumes/",volume:"/20160918/volumes/"};
+   if(!roots[type]||!/^ocid1\.[a-zA-Z0-9._-]+$/.test(id))return json({error:"资源类型或 OCID 无效。"},400);
+   const x=await oci(c,"GET",roots[type]+encodeURIComponent(id));
+   if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);
+   return json({item:JSON.parse(x.text)});
+  }catch(err){return json({error:err instanceof Error?err.message:"OCI 查询失败。"},400);}
+ }
+ if(req.method==="POST"&&u.pathname==="/api/instances/create"){
+  try{
+   const c=await loadConfig(e);if(!c)return json({error:"请先保存 OCI API 配置。"},400);
+   const b=await req.json() as {availabilityDomain?:string;shape?:string;imageId?:string;subnetId?:string;displayName?:string;ocpus?:number;memoryInGBs?:number;bootVolumeSizeInGBs?:number;sshPublicKey?:string;assignPublicIp?:boolean};
+   if(!b.availabilityDomain||!b.shape||!b.imageId||!b.subnetId||!b.displayName?.trim())return json({error:"可用域、规格、镜像、子网和实例名称均为必填项。"},400);
+   if(!/^ocid1\.image\./.test(b.imageId)||!/^ocid1\.subnet\./.test(b.subnetId))return json({error:"镜像或子网 OCID 格式无效。"},400);
+   const ocpus=Number(b.ocpus||1),memory=Number(b.memoryInGBs||6),boot=Number(b.bootVolumeSizeInGBs||50);
+   if(!Number.isFinite(ocpus)||ocpus<=0||ocpus>128||!Number.isFinite(memory)||memory<1||memory>2048||!Number.isInteger(boot)||boot<50||boot>32768)return json({error:"CPU、内存或启动卷容量超出允许范围。"},400);
+   const metadata:Record<string,string>={};if(b.sshPublicKey?.trim())metadata.ssh_authorized_keys=b.sshPublicKey.trim();
+   const body={availabilityDomain:b.availabilityDomain,compartmentId:c.compartmentOCID,displayName:b.displayName.trim().slice(0,100),shape:b.shape,shapeConfig:{ocpus,memoryInGBs:memory},sourceDetails:{sourceType:"image",imageId:b.imageId,bootVolumeSizeInGBs:boot},createVnicDetails:{subnetId:b.subnetId,assignPublicIp:b.assignPublicIp!==false},...(Object.keys(metadata).length?{metadata}:{})};
+   const x=await oci(c,"POST","/20160918/instances",JSON.stringify(body));
+   if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,700)},502);
+   const item=JSON.parse(x.text);await e.DB.prepare("INSERT INTO audit_logs(action,resource_id,detail,created_at) VALUES(?,?,?,?)").bind("INSTANCE_CREATE",item.id,JSON.stringify({shape:b.shape,displayName:b.displayName}),Math.floor(Date.now()/1000)).run();
+   return json({ok:true,item},202);
+  }catch(err){return json({error:err instanceof Error?err.message:"创建实例请求失败。"},400);}
+ }
+ if(req.method==="POST"&&u.pathname==="/api/instances/terminate"){
+  try{
+   const c=await loadConfig(e);if(!c)return json({error:"请先保存 OCI API 配置。"},400);
+   const b=await req.json() as {instanceId?:string;preserveBootVolume?:boolean};
+   if(!b.instanceId||!/^ocid1\.instance\./.test(b.instanceId))return json({error:"实例 OCID 无效。"},400);
+   const preserve=b.preserveBootVolume!==false;
+   const x=await oci(c,"DELETE","/20160918/instances/"+encodeURIComponent(b.instanceId)+"?preserveBootVolume="+String(preserve));
+   if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,600)},502);
+   await e.DB.prepare("INSERT INTO audit_logs(action,resource_id,detail,created_at) VALUES(?,?,?,?)").bind("INSTANCE_TERMINATE",b.instanceId,JSON.stringify({preserveBootVolume:preserve}),Math.floor(Date.now()/1000)).run();
+   return json({ok:true,message:preserve?"终止请求已提交，保留启动卷。":"终止请求已提交，同时删除启动卷。"},202);
+  }catch(err){return json({error:err instanceof Error?err.message:"终止实例失败。"},400);}
+ }
+ if(req.method==="POST"&&u.pathname==="/api/instances/resize"){
+  try{
+   const c=await loadConfig(e);if(!c)return json({error:"请先保存 OCI API 配置。"},400);
+   const b=await req.json() as {instanceId?:string;shape?:string;ocpus?:number;memoryInGBs?:number};
+   if(!b.instanceId||!/^ocid1\.instance\./.test(b.instanceId)||!b.shape)return json({error:"实例 OCID 和目标 Shape 必填。"},400);
+   const detail=await oci(c,"GET","/20160918/instances/"+encodeURIComponent(b.instanceId));
+   if(!detail.r.ok)return json({error:"读取实例失败："+detail.r.status},502);
+   const current=JSON.parse(detail.text),body:Record<string,unknown>={shape:b.shape};
+   if(b.ocpus!==undefined||b.memoryInGBs!==undefined)body.shapeConfig={ocpus:Number(b.ocpus??current["shape-config"]?.ocpus),memoryInGBs:Number(b.memoryInGBs??current["shape-config"]?.memoryInGBs)};
+   const x=await oci(c,"PUT","/20160918/instances/"+encodeURIComponent(b.instanceId),JSON.stringify(body));
+   if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,600)},502);
+   await e.DB.prepare("INSERT INTO audit_logs(action,resource_id,detail,created_at) VALUES(?,?,?,?)").bind("INSTANCE_RESIZE",b.instanceId,JSON.stringify(body),Math.floor(Date.now()/1000)).run();
+   return json({ok:true,item:JSON.parse(x.text)},202);
+  }catch(err){return json({error:err instanceof Error?err.message:"调整实例规格失败。"},400);}
+ }
+ if(req.method==="GET"&&u.pathname==="/api/audit"){
+  const rows=await e.DB.prepare("SELECT action,resource_id,detail,created_at FROM audit_logs ORDER BY id DESC LIMIT 100").all();
+  return json({items:rows.results||[]});
  }
  return json({error:"接口不存在。"},404);
 }
