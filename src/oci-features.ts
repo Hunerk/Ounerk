@@ -789,6 +789,103 @@ async function syncDnsFromWorker(token: string, record: string, ip: string, zone
   return d.result;
 }
 
+async function checkDomainMonitors(env: FeatureEnv) {
+  const due = await env.DB.prepare("SELECT * FROM domain_monitors WHERE enabled=1 AND (last_checked_at IS NULL OR last_checked_at<?) LIMIT 20")
+    .bind(nowSec() - 86400).all<any>();
+  for (const d of due.results || []) {
+    try {
+      const rdap = await fetch("https://rdap.org/domain/" + encodeURIComponent(d.domain), { headers: { accept: "application/rdap+json, application/json" } });
+      let domainExpiry = "";
+      if (rdap.ok) {
+        const data = await rdap.json() as any;
+        const event = (data.events || []).find((x: any) => /expiration/i.test(x.eventAction || ""));
+        if (event?.eventDate) domainExpiry = event.eventDate;
+      }
+      let certificateExpiry = "";
+      const cert = await fetch("https://crt.sh/?q=%25." + encodeURIComponent(d.domain) + "&output=json");
+      if (cert.ok) {
+        const rows = await cert.json() as any[];
+        const dates = rows.map(x => x.not_after).filter(Boolean).sort();
+        certificateExpiry = dates[0] || "";
+      }
+      const notified = new Set<number>(JSON.parse(d.notified_days_json || "[]"));
+      const dueDates = [30, 14, 7, 1, 0];
+      for (const [label, value] of [["域名", domainExpiry], ["SSL 证书", certificateExpiry]] as string[][]) {
+        if (!value) continue;
+        const days = Math.ceil((new Date(value).getTime() - Date.now()) / 86400000);
+        for (const n of dueDates) {
+          const key = (label === "域名" ? 100 : 200) + n;
+          if (days <= n && days >= 0 && !notified.has(key)) {
+            await notifyTelegram(env, "Ounerk 到期提醒：" + d.domain + " 的" + label + "将在 " + days + " 天后到期。");
+            notified.add(key);
+          }
+        }
+      }
+      await env.DB.prepare("UPDATE domain_monitors SET last_checked_at=?,domain_expiry=?,certificate_expiry=?,notified_days_json=?,last_error=NULL,updated_at=? WHERE id=?")
+        .bind(nowSec(), domainExpiry || null, certificateExpiry || null, JSON.stringify([...notified]), nowSec(), d.id).run();
+    } catch (e) {
+      await env.DB.prepare("UPDATE domain_monitors SET last_checked_at=?,last_error=?,updated_at=? WHERE id=?")
+        .bind(nowSec(), errText(e), nowSec(), d.id).run();
+    }
+  }
+}
+async function runMonitoringRules(env: FeatureEnv) {
+  const rules = await env.DB.prepare("SELECT * FROM monitoring_rules WHERE enabled=1").all<any>();
+  for (const rule of rules.results || []) {
+    try {
+      const c = await readAccount(env, rule.account_id);
+      if (!c) continue;
+      const settings = JSON.parse(rule.settings_json || "{}");
+      if (rule.rule_type === "instance-health") {
+        const instances = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+        const previous = settings.states || {};
+        const next: Record<string, string> = {};
+        for (const inst of instances) {
+          const id = inst.id, state = String(inst.lifecycleState || "");
+          next[id] = state;
+          if (previous[id] === "RUNNING" && state !== "RUNNING") {
+            await notifyTelegram(env, "Ounerk 实例停机提醒：" + (inst.displayName || id) + " 当前状态 " + state).catch(() => false);
+            if (rule.action === "restart" && state === "STOPPED") {
+              const x = await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(id) + "?action=START", "{}");
+              await writeTaskLog(env, null, rule.account_id, x.response.ok ? "success" : "error", "停机保活 " + id + "：" + x.response.status);
+            }
+          }
+        }
+        await env.DB.prepare("UPDATE monitoring_rules SET settings_json=?,last_triggered_at=?,updated_at=? WHERE id=?")
+          .bind(JSON.stringify({ ...settings, states: next }), nowSec(), nowSec(), rule.id).run();
+      } else if (rule.rule_type === "traffic-guard" && Number(rule.threshold) > 0) {
+        const attachments = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+        const start = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+        const end = new Date();
+        let total = 0;
+        for (const a of attachments.slice(0, 80)) {
+          if (!a.vnicId) continue;
+          for (const metric of ["VnicFromNetworkBytes", "VnicToNetworkBytes"]) {
+            const query = metric + "[1d]{resourceId = \"" + a.vnicId + "\"}.sum()";
+            const x = await signedRequest(c, "POST", "/20180401/metrics/actions/summarizeMetricsData", JSON.stringify({
+              compartmentId: c.compartmentOCID, summarizeMetricsDataDetails: { namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }
+            }), "monitoring");
+            if (x.response.ok) {
+              const rows = JSON.parse(x.text) as any[];
+              total += (rows || []).reduce((n, row) => n + (row.aggregatedDatapoints || []).reduce((a: number, p: any) => a + Number(p.value || 0), 0), 0);
+            }
+          }
+        }
+        const gb = total / 1e9;
+        if (gb >= Number(rule.threshold) && rule.action === "shutdown") {
+          const instances = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+          for (const inst of instances.filter((x: any) => x.lifecycleState === "RUNNING")) {
+            await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(inst.id) + "?action=STOP", "{}");
+          }
+          await notifyTelegram(env, "Ounerk 流量守护：账号 " + c.name + " 本月流量约 " + gb.toFixed(1) + " GB，已提交停止运行实例请求。").catch(() => false);
+          await env.DB.prepare("UPDATE monitoring_rules SET enabled=0,last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
+        }
+      }
+    } catch (e) {
+      await writeTaskLog(env, null, rule.account_id, "error", "监控任务失败：" + errText(e));
+    }
+  }
+}
 export async function scheduledOciTasks(env: FeatureEnv) {
   const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5")
     .bind(nowSec(), nowSec()).all<any>();
@@ -851,4 +948,6 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       if (permanent) await notifyTelegram(env, "Ounerk 任务失败：" + message).catch(() => false);
     }
   }
+  await runMonitoringRules(env).catch(() => false);
+  await checkDomainMonitors(env).catch(() => false);
 }
