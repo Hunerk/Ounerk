@@ -61,7 +61,7 @@ async function init(){try{await call("/api/auth/me");readCsrf();show(true);await
 $("loginBtn").onclick=async()=>{try{await call("/api/auth/login","POST",{password:$("pw").value});readCsrf();show(true);$("pw").value="";await loadConfig()}catch(e){message("lm",e.message)}};
 $("pw").onkeydown=e=>{if(e.key==="Enter")$("loginBtn").click()};
 $("logout").onclick=async()=>{try{await call("/api/auth/logout","POST",{})}catch{}csrfToken="";show(false)};
-async function loadConfig(){try{const c=await call("/api/config");["tenancyOCID","userOCID","fingerprint","region","compartmentOCID"].forEach(k=>$(k).value=c[k]||"");message("cm",c.hasPrivateKey?"私钥已加密保存（留空不更换）。":"尚未保存 OCI 配置。");if(c.configured)await loadInstances()}catch(e){message("cm",e.message)}}
+async function loadConfig(){try{const c=await call("/api/config");["tenancyOCID","userOCID","fingerprint","region","compartmentOCID"].forEach(k=>$(k).value=c[k]||"");message("cm",c.hasPrivateKey?"私钥已加密保存（留空不更换）。":"尚未保存 OCI 配置。");if(c.configured)await loadInstances();await loadProfiles();await loadTasks()}catch(e){message("cm",e.message)}}
 $("save").onclick=async()=>{try{const c={};["tenancyOCID","userOCID","fingerprint","region","compartmentOCID","privateKey"].forEach(k=>c[k]=$(k).value.trim());await call("/api/config","POST",c);$("privateKey").value="";message("cm","OCI 配置已加密保存。");await loadInstances()}catch(e){message("cm",e.message)}};
 $("test").onclick=async()=>{try{const r=await call("/api/oci/test","POST",{});message("cm",r.message)}catch(e){message("cm",e.message)}};
 $("refresh").onclick=loadInstances;
