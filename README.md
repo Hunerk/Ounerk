@@ -42,7 +42,15 @@ database_id = "REPLACE_WITH_YOUR_OWN_D1_DATABASE_ID"
 
 替换成刚刚创建的真实 ID。不要使用其他项目的数据库 ID。
 
-### 3. 设置面板安全密钥
+### 3. 首次部署并初始化数据库
+
+~~~bash
+npm run deploy
+~~~
+
+该命令会先把 migrations/ 中的表结构应用到远程 D1，再部署 Worker。首次部署时尚未设置登录 Secret，登录接口会暂时返回配置未完成，这是正常的。
+
+### 4. 设置面板安全密钥
 
 先生成两条互不相同的随机密钥：
 
@@ -59,20 +67,12 @@ npx wrangler secret put SESSION_SECRET
 npx wrangler secret put KEY_ENCRYPTION_SECRET
 ~~~
 
-每条命令执行后，按提示输入对应值：
+每条命令执行后，按提示输入对应值。Secret 设置成功后 Cloudflare 会创建新版本并部署：
 - PANEL_PASSWORD：你自己设置的高强度面板登录密码。
 - SESSION_SECRET：第一条随机密钥。
 - KEY_ENCRYPTION_SECRET：第二条随机密钥。**以后更换会导致原来保存的 OCI 私钥无法解密，必须重新录入 OCI 配置。**
 
 不要把这三个值写进 .env、.dev.vars、GitHub 文件或公开日志。
-
-### 4. 初始化数据库并部署
-
-~~~bash
-npm run deploy
-~~~
-
-该命令会先把 migrations/ 中的表结构应用到远程 D1，再部署 Worker。
 
 部署完成后，终端会显示 Worker 地址，例如：
 
