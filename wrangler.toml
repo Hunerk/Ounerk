@@ -6,8 +6,8 @@ workers_dev = true
 [observability]
 enabled = true
 
-# Create your own D1 database, then replace the placeholder database_id.
-# Never copy a database ID from another project.
+# Dedicated Ounerk D1 database. Keep this ID when deploying this repository.
+# If you fork to another Cloudflare account, create a new D1 database and replace it.
 [[d1_databases]]
 binding = "DB"
 database_name = "Ounerk"
