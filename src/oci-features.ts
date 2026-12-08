@@ -879,13 +879,15 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       return fjson({ items: r.results || [] });
     }
     if (u.pathname === "/api/backup/export" && req.method === "GET") {
-      const [accounts, system, rules, monitors] = await Promise.all([
+      const [accounts, system, rules, monitors, tasks, logs] = await Promise.all([
         env.DB.prepare("SELECT * FROM oci_accounts").all(),
         env.DB.prepare("SELECT * FROM system_secrets").all(),
         env.DB.prepare("SELECT * FROM monitoring_rules").all(),
-        env.DB.prepare("SELECT * FROM domain_monitors").all()
+        env.DB.prepare("SELECT * FROM domain_monitors").all(),
+        env.DB.prepare("SELECT * FROM tasks").all(),
+        env.DB.prepare("SELECT * FROM task_logs ORDER BY id DESC LIMIT 1000").all()
       ]);
-      return fjson({ format: "ounerk-backup-v1", exportedAt: new Date().toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [] });
+      return fjson({ format: "ounerk-backup-v1", exportedAt: new Date().toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], taskLogs: logs.results || [] });
     }
     if (u.pathname === "/api/backup/import" && req.method === "POST") {
       const b = await req.json() as any;
@@ -897,6 +899,15 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       for (const x of b.systemSecrets) if (x.key && x.ciphertext && x.iv)
         await env.DB.prepare("INSERT OR REPLACE INTO system_secrets(key,ciphertext,iv,updated_at) VALUES(?,?,?,?)").bind(x.key,x.ciphertext,x.iv,nowSec()).run();
+      for (const x of (b.monitoringRules || [])) if (x.id && x.account_id)
+        await env.DB.prepare("INSERT OR REPLACE INTO monitoring_rules(id,account_id,rule_type,enabled,threshold,action,settings_json,last_triggered_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.account_id,x.rule_type,x.enabled,x.threshold,x.action,x.settings_json || "{}",x.last_triggered_at,x.created_at || nowSec(),nowSec()).run();
+      for (const x of (b.domainMonitors || [])) if (x.id && x.domain)
+        await env.DB.prepare("INSERT OR REPLACE INTO domain_monitors(id,domain,enabled,last_checked_at,domain_expiry,certificate_expiry,notified_days_json,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.domain,x.enabled,x.last_checked_at,x.domain_expiry,x.certificate_expiry,x.notified_days_json || "[]",x.last_error,x.created_at || nowSec(),nowSec()).run();
+      for (const x of (b.tasks || [])) if (x.id && x.account_id && x.payload_json)
+        await env.DB.prepare("INSERT OR REPLACE INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,success_count,attempt_count,interval_sec,next_run_at,locked_until,last_message,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.account_id,x.task_type,x.status,x.name,x.payload_json,x.target_count,x.success_count,x.attempt_count,x.interval_sec,x.next_run_at,x.locked_until,x.last_message,x.last_error,x.created_at || nowSec(),nowSec()).run();
       await audit(env, "BACKUP_IMPORT", null, { accounts: b.accounts.length, secrets: b.systemSecrets.length });
       return fjson({ ok: true, importedAccounts: b.accounts.length });
     }
