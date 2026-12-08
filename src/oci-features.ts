@@ -90,6 +90,22 @@ async function readAccount(env: FeatureEnv, id: string): Promise<AccountConfig |
     privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv)
   };
 }
+async function migrateLegacyAccount(env: FeatureEnv) {
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM oci_accounts").first<any>();
+  if (Number(count?.n || 0) > 0) return;
+  const old = await env.DB.prepare("SELECT ciphertext,iv FROM app_config WHERE id=1").first<any>();
+  if (!old) return;
+  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+  const legacyKey = await crypto.subtle.deriveKey({
+    name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config")
+  }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, legacyKey, b64d(old.ciphertext));
+  const c = JSON.parse(td.decode(plain));
+  const encrypted = await seal(env, c.privateKey);
+  const id = hexid(), now = nowSec();
+  await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(id, "默认 OCI 账号", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
+}
 async function accountRows(env: FeatureEnv) {
   const r = await env.DB.prepare("SELECT id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,status,last_error,last_checked_at,created_at,updated_at FROM oci_accounts ORDER BY updated_at DESC").all();
   return r.results || [];
@@ -232,7 +248,7 @@ async function handleDns(env: FeatureEnv, req: Request, u: URL): Promise<Respons
 export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<Response | null> {
   const u = new URL(req.url);
   try {
-    if (u.pathname === "/api/accounts" && req.method === "GET") return fjson({ items: await accountRows(env) });
+    if (u.pathname === "/api/accounts" && req.method === "GET") { await migrateLegacyAccount(env); return fjson({ items: await accountRows(env) }); }
     if (u.pathname === "/api/accounts" && req.method === "POST") {
       const b = await req.json() as any;
       const name = String(b.name || "").trim();
