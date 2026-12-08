@@ -373,6 +373,34 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         await audit(env, "OCI_ACCOUNT_UPDATE", id, { name: b.name, region: b.region });
         return fjson({ ok: true });
       }
+      if (action === "plan-type" && req.method === "POST") {
+        const b = await req.json() as any;
+        const plan = String(b.planType || "");
+        if (!["free", "paid", "trial", "unknown"].includes(plan)) return fjson({ error: "套餐类型无效" }, 400);
+        await env.DB.prepare("UPDATE oci_accounts SET plan_type=?,updated_at=? WHERE id=?").bind(plan, nowSec(), id).run();
+        return fjson({ ok: true, planType: plan });
+      }
+      if (action === "compartments" && req.method === "GET") {
+        const x = await signedRequest(c, "GET", "/20160918/compartments?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&accessLevel=ACCESSIBLE&compartmentIdInSubtree=true&limit=100", undefined, "identity");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        return fjson({ items: JSON.parse(x.text) });
+      }
+      if (action === "regions" && req.method === "GET") {
+        const x = await signedRequest(c, "GET", "/20160918/regionSubscriptions?tenancyId=" + encodeURIComponent(c.tenancyOCID), undefined, "identity");
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        return fjson({ items: JSON.parse(x.text) });
+      }
+      if (action === "batch-launch" && req.method === "POST") {
+        const b = await req.json() as any;
+        const count = Math.max(1, Math.min(20, Number(b.targetCount) || 1));
+        if (!b.availabilityDomain || !b.shape || !b.imageId || !b.subnetId) return fjson({ error: "可用域、Shape、镜像和子网必填" }, 400);
+        const taskId = hexid(), now = nowSec();
+        const payload = { availabilityDomain: b.availabilityDomain, shape: b.shape, imageId: b.imageId, subnetId: b.subnetId, displayName: b.displayName, ocpus: b.ocpus, memoryInGBs: b.memoryInGBs, bootVolumeSizeInGBs: b.bootVolumeSizeInGBs, sshPublicKey: b.sshPublicKey, assignPublicIp: b.assignPublicIp };
+        await env.DB.prepare("INSERT INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,interval_sec,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(taskId, id, "launch", "running", "批量开机 " + count + " 台", JSON.stringify(payload), count, Math.max(30, Number(b.intervalSec) || 60), now, now, now).run();
+        await writeTaskLog(env, taskId, id, "info", "批量开机任务已创建，目标数量 " + count);
+        return fjson({ ok: true, taskId, targetCount: count }, 202);
+      }
       if (action === "test" && req.method === "POST") {
         const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
@@ -536,6 +564,18 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
         await audit(env, "VNIC_ATTACH", vnicRoute[1]!, { subnetId: b.subnetId });
         return fjson({ item: JSON.parse(x.text) }, 202);
+      }
+      if (vnicRoute && req.method === "PATCH" && vnicRoute[2]) {
+        const b = await req.json() as any;
+        if (!b.vnicId) return fjson({ error: "修改 VNIC 需要 vnicId" }, 400);
+        const body: any = {};
+        if (b.displayName) body.displayName = b.displayName;
+        if (b.hostnameLabel) body.hostnameLabel = b.hostnameLabel;
+        if (b.skipSourceDestCheck !== undefined) body.skipSourceDestCheck = !!b.skipSourceDestCheck;
+        const x = await signedRequest(c, "PUT", "/20160918/vnics/" + encodeURIComponent(b.vnicId), JSON.stringify(body));
+        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        await audit(env, "VNIC_UPDATE", b.vnicId, body);
+        return fjson({ item: JSON.parse(x.text) });
       }
       if (vnicRoute && req.method === "DELETE" && vnicRoute[2]) {
         const x = await signedRequest(c, "DELETE", "/20160918/vnicAttachments/" + encodeURIComponent(vnicRoute[2]!));
