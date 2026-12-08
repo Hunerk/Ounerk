@@ -10,8 +10,8 @@
 - **只使用 OCI 官方 API 签名**：由 Worker 使用 OCI API 私钥对请求签名。
 - **私钥加密存储**：D1 中只保存 AES-256-GCM 密文；加密密钥由 Cloudflare Worker Secret KEY_ENCRYPTION_SECRET 通过 HKDF 派生。
 - **独立面板登录**：HttpOnly + Secure + SameSite 会话 Cookie、CSRF 校验、登录失败限流。
-- **最小 OCI 权限**：当前功能只需要查看和启停已有实例，推荐仅授予 use instances，不要授予 manage all-resources 或 manage instance-family。
-- **没有自动删除**：当前版本没有终止实例功能，也没有自动抢机循环、远程代码加载、上游自动同步或第三方遥测。
+- **最小 OCI 权限**：仅授予实际功能所需的 OCI IAM 权限：查看/电源操作与创建/调整/终止所需权限不同，创建和终止会要求更高的实例管理权限；不要授予 manage all-resources。
+- **没有后台自动抢机或自动终止**：终止实例必须由用户在面板主动触发并二次确认；默认保留启动卷。没有远程代码加载、上游自动同步或第三方遥测。
 
 这些措施能降低凭据泄露和误操作风险，但不能保证 Oracle 永不暂停账号或回收资源。账号状态、免费资源政策和容量回收由 Oracle 决定。
 
@@ -64,7 +64,13 @@ npx wrangler secret put KEY_ENCRYPTION_SECRET
 
 不要把这三个值写进 .env、.dev.vars、GitHub 文件或公开日志。
 
-部署完成后，终端会显示 Worker 地址，例如：
+当前 Worker 已部署，访问地址为：
+
+~~~text
+https://ounerk.njinji007.workers.dev
+~~~
+
+设置好三个 Secret 后即可登录。以后从本地重新部署时，终端也会显示 Worker 地址。
 
 ~~~text
 https://ounerk.<你的 Cloudflare 子域>.workers.dev
@@ -89,12 +95,11 @@ https://ounerk.<你的 Cloudflare 子域>.workers.dev
 实例列表和电源操作可以使用较窄的实例权限；创建、规格调整和终止需要额外的实例管理权限。仅在确实需要创建/调整/终止时，才按 OCI 官方策略文档授予对应的 manage instance-family 权限。建议策略只限定到放置目标实例的 Compartment：
 
 ~~~text
+Allow group OunerkGroup to inspect instances in compartment <你的Compartment名称>
 Allow group OunerkGroup to use instances in compartment <你的Compartment名称>
 ~~~
 
-创建、调整或终止实例时，需要另行评估并授予对应管理权限；不要为了方便直接授予 manage all-resources。
-
-把 OunerkGroup 换成你创建的组名，把 Compartment 名称换成实际名称。此策略允许对已有实例执行实例电源操作，但不授予创建或删除实例的权限。不要为了省事改成 manage all-resources。
+上面两条仅覆盖实例查看和电源操作。创建、规格调整、终止以及网络/卷资源查询，需要根据你实际启用的功能另行添加 OCI 对应资源权限；不要为了方便直接授予 manage all-resources。
 
 如果以后启用创建实例、网络或卷管理，需要根据新增功能单独评估权限，不能直接扩大为全租户管理员权限。
 
