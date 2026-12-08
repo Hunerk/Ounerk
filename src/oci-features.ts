@@ -205,7 +205,7 @@ async function handleDns(env: FeatureEnv, req: Request, u: URL): Promise<Respons
     }
     const m = u.pathname.match(/^\/api\/dns\/zones\/([^/]+)\/records(?:\/([^/]+))?$/);
     if (m) {
-      const zid = encodeURIComponent(m[1]), rid = m[2] ? encodeURIComponent(m[2]) : "";
+      const zid = encodeURIComponent(m[1]!), rid = m[2] ? encodeURIComponent(m[2]) : "";
       if (!rid && req.method === "GET") {
         const d = await cf("/zones/" + zid + "/dns_records?per_page=100");
         return fjson({ items: d.result || [] });
@@ -252,7 +252,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
     }
     const am = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)(?:\/(.*))?$/);
     if (am) {
-      const id = am[1], action = am[2] || "";
+      const id = am[1]!, action = am[2] || "";
       const c = await readAccount(env, id);
       if (!c) return fjson({ error: "OCI 配置不存在" }, 404);
       if (!action && req.method === "GET") {
@@ -327,7 +327,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       const iid = action.match(/^instances\/(ocid1\.instance\.[^/]+)(?:\/(.*))?$/);
       if (iid) {
-        const instanceId = decodeURIComponent(iid[1]), sub = iid[2] || "";
+        const instanceId = decodeURIComponent(iid[1]!), sub = iid[2] || "";
         if (!sub && req.method === "GET") {
           const x = await signedRequest(c, "GET", "/20160918/instances/" + encodeURIComponent(instanceId));
           if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
