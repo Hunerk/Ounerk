@@ -471,6 +471,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       const deleteNet = action.match(/^(vcns|subnets)\/(ocid1\.(?:vcn|subnet)\.[^/]+)$/);
       if (deleteNet && req.method === "DELETE") {
+        if (u.searchParams.get("confirm") !== "true") return fjson({ error: "删除网络资源需要 confirm=true 二次确认" }, 400);
         const path = deleteNet[1] === "vcns" ? "/20160918/vcns/" : "/20160918/subnets/";
         const x = await signedRequest(c, "DELETE", path + encodeURIComponent(deleteNet[2]!));
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
@@ -499,6 +500,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       const rip = action.match(/^reserved-ips\/(ocid1\.publicip\.[^/]+)$/);
       if (rip && req.method === "DELETE") {
+        if (u.searchParams.get("confirm") !== "true") return fjson({ error: "删除预留 IP 需要 confirm=true 二次确认" }, 400);
         const x = await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(rip[1]!));
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
         await audit(env, "RESERVED_IP_DELETE", rip[1]!, {});
@@ -544,6 +546,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         return fjson({ item: JSON.parse(x.text) }, 202);
       }
       if (vm && req.method === "DELETE") {
+        if (u.searchParams.get("confirm") !== "true") return fjson({ error: "删除卷需要 confirm=true 二次确认" }, 400);
         const path = vm[1] === "boot-volumes" ? "/20160918/bootVolumes/" : "/20160918/volumes/";
         const x = await signedRequest(c, "DELETE", path + encodeURIComponent(vm[2]!));
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
@@ -615,6 +618,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         return fjson({ item: JSON.parse(x.text) });
       }
       if (userRoute && req.method === "DELETE") {
+        if (u.searchParams.get("confirm") !== "true") return fjson({ error: "删除 IAM 用户需要 confirm=true 二次确认" }, 400);
         const x = await signedRequest(c, "DELETE", "/20160918/users/" + encodeURIComponent(userRoute[1]!), undefined, "identity");
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
         await audit(env, "IAM_USER_DELETE", userRoute[1]!, {});
@@ -666,6 +670,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         }
         if (sub === "terminate" && req.method === "POST") {
           const b = await req.json() as any;
+          if (b.confirm !== true) return fjson({ error: "终止实例需要二次确认" }, 400);
           const preserve = b.preserveBootVolume !== false;
           const x = await signedRequest(c, "DELETE", "/20160918/instances/" + encodeURIComponent(instanceId) + "?preserveBootVolume=" + String(preserve));
           if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
@@ -875,6 +880,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       return fjson({ ok: true, item: x.text ? JSON.parse(x.text) : null }, 201);
     }
     if (u.pathname === "/api/object-storage/buckets" && req.method === "DELETE") {
+      if (u.searchParams.get("confirm") !== "true") return fjson({ error: "删除 Bucket 需要 confirm=true 二次确认" }, 400);
       const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
       if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
       const ns = u.searchParams.get("namespace") || "", bucket = u.searchParams.get("bucket") || "";
@@ -964,7 +970,8 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       return fjson({ ok: true });
     }
     if (u.pathname === "/api/notifications/test" && req.method === "POST") {
-      await notifyTelegram(env, "Ounerk 通知测试成功");
+      const sent = await notifyTelegram(env, "Ounerk 通知测试成功");
+      if (!sent) return fjson({ error: "请先配置 Telegram Bot Token 和 Chat ID" }, 400);
       return fjson({ ok: true });
     }
     if (u.pathname.startsWith("/api/dns/")) return await handleDns(env, req, u);
