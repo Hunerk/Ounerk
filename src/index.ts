@@ -133,8 +133,8 @@ function page(){return new Response(html,{headers:{"content-type":"text/html;cha
 async function handler(req:Request,e:Env):Promise<Response>{
  const u=new URL(req.url);
  if(req.method==="GET"&&u.pathname==="/")return page();
- if(req.method==="GET"&&u.pathname==="/api/health")return json({ok:true,name:"Ounerk OCI 管理面板"});
- if(!e.DB||!e.PANEL_PASSWORD||!e.SESSION_SECRET||e.SESSION_SECRET.length<32||!e.KEY_ENCRYPTION_SECRET||e.KEY_ENCRYPTION_SECRET.length<32)return json({error:"请设置 PANEL_PASSWORD、SESSION_SECRET、KEY_ENCRYPTION_SECRET 三个 Worker Secrets（后两个至少 32 个字符）。"},503);
+ if(req.method==="GET"&&u.pathname==="/api/health")return json({ok:true,name:"Ounerk OCI 管理面板",d1:!!e.DB,panelPasswordConfigured:!!e.PANEL_PASSWORD,sessionSecretReady:!!e.SESSION_SECRET&&e.SESSION_SECRET.length>=32,encryptionSecretReady:!!e.KEY_ENCRYPTION_SECRET&&e.KEY_ENCRYPTION_SECRET.length>=32,secretsDistinct:!!e.SESSION_SECRET&&!!e.KEY_ENCRYPTION_SECRET&&e.SESSION_SECRET!==e.KEY_ENCRYPTION_SECRET});
+ if(!e.DB||!e.PANEL_PASSWORD||!e.SESSION_SECRET||e.SESSION_SECRET.length<32||!e.KEY_ENCRYPTION_SECRET||e.KEY_ENCRYPTION_SECRET.length<32)return json({error:"Worker Secrets 配置无效。请在 Cloudflare 的 Secrets（不是普通 Variables）中分别设置 PANEL_PASSWORD、SESSION_SECRET、KEY_ENCRYPTION_SECRET；SESSION_SECRET 和 KEY_ENCRYPTION_SECRET 必须各自为不同的 32 位以上随机值。"},503);
  if(req.method==="POST"&&u.pathname==="/api/auth/login"){
   const ip=await hash(e.SESSION_SECRET+":"+(req.headers.get("CF-Connecting-IP")||"unknown")),now=Math.floor(Date.now()/1000);
   const row=await e.DB.prepare("SELECT window_started_at,attempts,blocked_until FROM login_limits WHERE ip_hash=?").bind(ip).first<{window_started_at:number;attempts:number;blocked_until:number}>();
