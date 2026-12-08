@@ -1,0 +1,18 @@
+name = "ounerk"
+main = "src/index.ts"
+compatibility_date = "2026-12-08"
+workers_dev = true
+
+[observability]
+enabled = true
+
+# Create your own D1 database, then replace the placeholder database_id.
+# Never copy a database ID from another project.
+[[d1_databases]]
+binding = "DB"
+database_name = "ounerk"
+database_id = "REPLACE_WITH_YOUR_OWN_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+APP_ENV = "production"
