@@ -87,7 +87,7 @@ async function signedBinaryRequest(c: AccountConfig, method: string, path: strin
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers: Record<string, string> = { date };
   if (body !== undefined) {
-    const digest = b64e(new Uint8Array(await crypto.subtle.digest("SHA-256", body)));
+    const digest = b64e(new Uint8Array(await crypto.subtle.digest("SHA-256", body as unknown as BufferSource)));
     headers["content-type"] = contentType;
     headers["content-length"] = String(body.length);
     headers["x-content-sha256"] = digest;
