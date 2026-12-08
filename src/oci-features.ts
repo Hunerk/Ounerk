@@ -60,7 +60,7 @@ function pkcs8(pem: string) {
   return raw;
 }
 async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas") {
-  const host = service + "." + c.region + ".oraclecloud.com";
+  const host = service + "." + c.region + (service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers: Record<string, string> = { date };
@@ -567,6 +567,116 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         return fjson({ ok: true });
       }
       return fjson({ error: "账号资源接口不存在" }, 404);
+    }
+    if (u.pathname === "/api/monitoring/rules" && req.method === "GET") {
+      const r = await env.DB.prepare("SELECT * FROM monitoring_rules ORDER BY created_at DESC").all();
+      return fjson({ items: r.results || [] });
+    }
+    if (u.pathname === "/api/monitoring/rules" && req.method === "POST") {
+      const b = await req.json() as any;
+      if (!await readAccount(env, String(b.accountId || ""))) return fjson({ error: "OCI Profile 不存在" }, 404);
+      if (!["instance-health", "traffic-guard"].includes(b.ruleType)) return fjson({ error: "不支持的监控类型" }, 400);
+      const id = hexid(), now = nowSec();
+      await env.DB.prepare("INSERT INTO monitoring_rules(id,account_id,rule_type,enabled,threshold,action,settings_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(id, b.accountId, b.ruleType, b.enabled === false ? 0 : 1, Number(b.threshold || 0), b.action || "notify", JSON.stringify(b.settings || {}), now, now).run();
+      return fjson({ ok: true, id }, 201);
+    }
+    const mr = u.pathname.match(/^\/api\/monitoring\/rules\/([a-f0-9]+)$/);
+    if (mr && req.method === "PATCH") {
+      const b = await req.json() as any;
+      await env.DB.prepare("UPDATE monitoring_rules SET enabled=COALESCE(?,enabled),threshold=COALESCE(?,threshold),action=COALESCE(?,action),settings_json=COALESCE(?,settings_json),updated_at=? WHERE id=?")
+        .bind(b.enabled === undefined ? null : (b.enabled ? 1 : 0), b.threshold === undefined ? null : Number(b.threshold), b.action || null, b.settings === undefined ? null : JSON.stringify(b.settings), nowSec(), mr[1]!).run();
+      return fjson({ ok: true });
+    }
+    if (mr && req.method === "DELETE") {
+      await env.DB.prepare("DELETE FROM monitoring_rules WHERE id=?").bind(mr[1]!).run();
+      return fjson({ ok: true });
+    }
+    if (u.pathname === "/api/domains" && req.method === "GET") {
+      const r = await env.DB.prepare("SELECT * FROM domain_monitors ORDER BY domain").all();
+      return fjson({ items: r.results || [] });
+    }
+    if (u.pathname === "/api/domains" && req.method === "POST") {
+      const b = await req.json() as any, domain = String(b.domain || "").trim().toLowerCase();
+      if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(domain)) return fjson({ error: "域名格式无效" }, 400);
+      const id = hexid(), now = nowSec();
+      await env.DB.prepare("INSERT INTO domain_monitors(id,domain,enabled,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET enabled=1,updated_at=excluded.updated_at")
+        .bind(id, domain, 1, now, now).run();
+      return fjson({ ok: true, id });
+    }
+    const dm = u.pathname.match(/^\/api\/domains\/([a-f0-9]+)$/);
+    if (dm && req.method === "PATCH") {
+      const b = await req.json() as any;
+      await env.DB.prepare("UPDATE domain_monitors SET enabled=?,updated_at=? WHERE id=?").bind(b.enabled ? 1 : 0, nowSec(), dm[1]!).run();
+      return fjson({ ok: true });
+    }
+    if (dm && req.method === "DELETE") {
+      await env.DB.prepare("DELETE FROM domain_monitors WHERE id=?").bind(dm[1]!).run();
+      return fjson({ ok: true });
+    }
+    const traffic = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/traffic$/);
+    if (traffic && req.method === "POST") {
+      const c = await readAccount(env, traffic[1]!);
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      const b = await req.json() as any, start = new Date(b.start || Date.now() - 7 * 86400000), end = new Date(b.end || Date.now());
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return fjson({ error: "时间范围无效" }, 400);
+      const attachments = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+      const vnicIds = attachments.map((x: any) => x.vnicId).filter(Boolean);
+      const rows: any[] = [];
+      for (const vnicId of vnicIds.slice(0, 100)) {
+        const queries = ["VnicFromNetworkBytes", "VnicToNetworkBytes"];
+        const values: number[] = [];
+        for (const metric of queries) {
+          const query = metric + "[1h]{resourceId = \"" + vnicId + "\"}.sum()";
+          const x = await signedRequest(c, "POST", "/20180401/metrics/actions/summarizeMetricsData", JSON.stringify({
+            compartmentId: c.compartmentOCID,
+            summarizeMetricsDataDetails: { namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }
+          }), "monitoring");
+          if (!x.response.ok) throw new Error("OCI Monitoring " + x.response.status + ": " + x.text.slice(0, 400));
+          const points = JSON.parse(x.text);
+          values.push((points || []).reduce((sum: number, item: any) => sum + (item.aggregatedDatapoints || []).reduce((a: number, p: any) => a + Number(p.value || 0), 0), 0));
+        }
+        rows.push({ vnicId, inboundBytes: values[0] || 0, outboundBytes: values[1] || 0, totalBytes: (values[0] || 0) + (values[1] || 0) });
+      }
+      return fjson({ start: start.toISOString(), end: end.toISOString(), items: rows, totalBytes: rows.reduce((a, x) => a + x.totalBytes, 0) });
+    }
+    const cost = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/cost$/);
+    if (cost && req.method === "POST") {
+      const c = await readAccount(env, cost[1]!);
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      const b = await req.json() as any;
+      const start = new Date(b.startDate + "T00:00:00Z"), end = new Date(b.endDate + "T00:00:00Z");
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return fjson({ error: "日期范围无效" }, 400);
+      end.setUTCDate(end.getUTCDate() + 1);
+      const body = { tenantId: c.tenancyOCID, timeUsageStarted: start.toISOString(), timeUsageEnded: end.toISOString(), granularity: b.granularity || "DAILY", queryType: "COST", groupBy: ["service", "skuName"], isAggregateByTime: false };
+      const x = await signedRequest(c, "POST", "/20200107/usage", JSON.stringify(body), "usageapi");
+      if (!x.response.ok) return fjson({ error: "OCI Usage " + x.response.status + ": " + x.text.slice(0, 700) }, 502);
+      return fjson({ result: JSON.parse(x.text) });
+    }
+    if (u.pathname === "/api/object-storage/namespace" && req.method === "GET") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      const x = await signedRequest(c, "GET", "/n/", undefined, "objectstorage");
+      if (!x.response.ok) return fjson({ error: "OCI Object Storage " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+      return fjson({ namespace: x.text.replace(/"/g, "").trim() });
+    }
+    if (u.pathname === "/api/object-storage/buckets" && req.method === "GET") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      const ns = u.searchParams.get("namespace") || "";
+      if (!ns) return fjson({ error: "缺少 Object Storage namespace" }, 400);
+      const x = await signedRequest(c, "GET", "/n/" + encodeURIComponent(ns) + "/b?compartmentId=" + encodeURIComponent(c.compartmentOCID), undefined, "objectstorage");
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+      return fjson({ items: JSON.parse(x.text) });
+    }
+    if (u.pathname === "/api/object-storage/objects" && req.method === "GET") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      const ns = u.searchParams.get("namespace") || "", bucket = u.searchParams.get("bucket") || "";
+      if (!ns || !bucket) return fjson({ error: "缺少 namespace 或 bucket" }, 400);
+      const x = await signedRequest(c, "GET", "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket) + "/o?limit=100", undefined, "objectstorage");
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+      return fjson({ items: JSON.parse(x.text) });
     }
     if (u.pathname === "/api/system/secrets" && req.method === "GET") {
       const keys = ["telegram.bot_token", "telegram.chat_id", "cloudflare.api_token"];
