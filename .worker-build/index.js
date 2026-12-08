@@ -79,7 +79,7 @@ function pkcs8(pem2) {
 }
 __name(pkcs8, "pkcs8");
 async function signedRequest(c, method, path, body, service = "iaas") {
-  const host = service + "." + c.region + ".oraclecloud.com";
+  const host = service + "." + c.region + (service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = (/* @__PURE__ */ new Date()).toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers = { date };
@@ -635,6 +635,113 @@ async function handleOciFeatures(req, env) {
       }
       return fjson({ error: "\u8D26\u53F7\u8D44\u6E90\u63A5\u53E3\u4E0D\u5B58\u5728" }, 404);
     }
+    if (u.pathname === "/api/monitoring/rules" && req.method === "GET") {
+      const r = await env.DB.prepare("SELECT * FROM monitoring_rules ORDER BY created_at DESC").all();
+      return fjson({ items: r.results || [] });
+    }
+    if (u.pathname === "/api/monitoring/rules" && req.method === "POST") {
+      const b = await req.json();
+      if (!await readAccount(env, String(b.accountId || ""))) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
+      if (!["instance-health", "traffic-guard"].includes(b.ruleType)) return fjson({ error: "\u4E0D\u652F\u6301\u7684\u76D1\u63A7\u7C7B\u578B" }, 400);
+      const id = hexid(), now = nowSec();
+      await env.DB.prepare("INSERT INTO monitoring_rules(id,account_id,rule_type,enabled,threshold,action,settings_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id, b.accountId, b.ruleType, b.enabled === false ? 0 : 1, Number(b.threshold || 0), b.action || "notify", JSON.stringify(b.settings || {}), now, now).run();
+      return fjson({ ok: true, id }, 201);
+    }
+    const mr = u.pathname.match(/^\/api\/monitoring\/rules\/([a-f0-9]+)$/);
+    if (mr && req.method === "PATCH") {
+      const b = await req.json();
+      await env.DB.prepare("UPDATE monitoring_rules SET enabled=COALESCE(?,enabled),threshold=COALESCE(?,threshold),action=COALESCE(?,action),settings_json=COALESCE(?,settings_json),updated_at=? WHERE id=?").bind(b.enabled === void 0 ? null : b.enabled ? 1 : 0, b.threshold === void 0 ? null : Number(b.threshold), b.action || null, b.settings === void 0 ? null : JSON.stringify(b.settings), nowSec(), mr[1]).run();
+      return fjson({ ok: true });
+    }
+    if (mr && req.method === "DELETE") {
+      await env.DB.prepare("DELETE FROM monitoring_rules WHERE id=?").bind(mr[1]).run();
+      return fjson({ ok: true });
+    }
+    if (u.pathname === "/api/domains" && req.method === "GET") {
+      const r = await env.DB.prepare("SELECT * FROM domain_monitors ORDER BY domain").all();
+      return fjson({ items: r.results || [] });
+    }
+    if (u.pathname === "/api/domains" && req.method === "POST") {
+      const b = await req.json(), domain = String(b.domain || "").trim().toLowerCase();
+      if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(domain)) return fjson({ error: "\u57DF\u540D\u683C\u5F0F\u65E0\u6548" }, 400);
+      const id = hexid(), now = nowSec();
+      await env.DB.prepare("INSERT INTO domain_monitors(id,domain,enabled,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET enabled=1,updated_at=excluded.updated_at").bind(id, domain, 1, now, now).run();
+      return fjson({ ok: true, id });
+    }
+    const dm = u.pathname.match(/^\/api\/domains\/([a-f0-9]+)$/);
+    if (dm && req.method === "PATCH") {
+      const b = await req.json();
+      await env.DB.prepare("UPDATE domain_monitors SET enabled=?,updated_at=? WHERE id=?").bind(b.enabled ? 1 : 0, nowSec(), dm[1]).run();
+      return fjson({ ok: true });
+    }
+    if (dm && req.method === "DELETE") {
+      await env.DB.prepare("DELETE FROM domain_monitors WHERE id=?").bind(dm[1]).run();
+      return fjson({ ok: true });
+    }
+    const traffic = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/traffic$/);
+    if (traffic && req.method === "POST") {
+      const c = await readAccount(env, traffic[1]);
+      if (!c) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
+      const b = await req.json(), start = new Date(b.start || Date.now() - 7 * 864e5), end = new Date(b.end || Date.now());
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return fjson({ error: "\u65F6\u95F4\u8303\u56F4\u65E0\u6548" }, 400);
+      const attachments = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+      const vnicIds = attachments.map((x) => x.vnicId).filter(Boolean);
+      const rows = [];
+      for (const vnicId of vnicIds.slice(0, 100)) {
+        const queries = ["VnicFromNetworkBytes", "VnicToNetworkBytes"];
+        const values = [];
+        for (const metric of queries) {
+          const query = metric + '[1h]{resourceId = "' + vnicId + '"}.sum()';
+          const x = await signedRequest(c, "POST", "/20180401/metrics/actions/summarizeMetricsData", JSON.stringify({
+            compartmentId: c.compartmentOCID,
+            summarizeMetricsDataDetails: { namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }
+          }), "monitoring");
+          if (!x.response.ok) throw new Error("OCI Monitoring " + x.response.status + ": " + x.text.slice(0, 400));
+          const points = JSON.parse(x.text);
+          values.push((points || []).reduce((sum, item) => sum + (item.aggregatedDatapoints || []).reduce((a, p) => a + Number(p.value || 0), 0), 0));
+        }
+        rows.push({ vnicId, inboundBytes: values[0] || 0, outboundBytes: values[1] || 0, totalBytes: (values[0] || 0) + (values[1] || 0) });
+      }
+      return fjson({ start: start.toISOString(), end: end.toISOString(), items: rows, totalBytes: rows.reduce((a, x) => a + x.totalBytes, 0) });
+    }
+    const cost = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/cost$/);
+    if (cost && req.method === "POST") {
+      const c = await readAccount(env, cost[1]);
+      if (!c) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
+      const b = await req.json();
+      const start = /* @__PURE__ */ new Date(b.startDate + "T00:00:00Z"), end = /* @__PURE__ */ new Date(b.endDate + "T00:00:00Z");
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return fjson({ error: "\u65E5\u671F\u8303\u56F4\u65E0\u6548" }, 400);
+      end.setUTCDate(end.getUTCDate() + 1);
+      const body = { tenantId: c.tenancyOCID, timeUsageStarted: start.toISOString(), timeUsageEnded: end.toISOString(), granularity: b.granularity || "DAILY", queryType: "COST", groupBy: ["service", "skuName"], isAggregateByTime: false };
+      const x = await signedRequest(c, "POST", "/20200107/usage", JSON.stringify(body), "usageapi");
+      if (!x.response.ok) return fjson({ error: "OCI Usage " + x.response.status + ": " + x.text.slice(0, 700) }, 502);
+      return fjson({ result: JSON.parse(x.text) });
+    }
+    if (u.pathname === "/api/object-storage/namespace" && req.method === "GET") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
+      const x = await signedRequest(c, "GET", "/n/", void 0, "objectstorage");
+      if (!x.response.ok) return fjson({ error: "OCI Object Storage " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+      return fjson({ namespace: x.text.replace(/"/g, "").trim() });
+    }
+    if (u.pathname === "/api/object-storage/buckets" && req.method === "GET") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
+      const ns = u.searchParams.get("namespace") || "";
+      if (!ns) return fjson({ error: "\u7F3A\u5C11 Object Storage namespace" }, 400);
+      const x = await signedRequest(c, "GET", "/n/" + encodeURIComponent(ns) + "/b?compartmentId=" + encodeURIComponent(c.compartmentOCID), void 0, "objectstorage");
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+      return fjson({ items: JSON.parse(x.text) });
+    }
+    if (u.pathname === "/api/object-storage/objects" && req.method === "GET") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
+      const ns = u.searchParams.get("namespace") || "", bucket = u.searchParams.get("bucket") || "";
+      if (!ns || !bucket) return fjson({ error: "\u7F3A\u5C11 namespace \u6216 bucket" }, 400);
+      const x = await signedRequest(c, "GET", "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket) + "/o?limit=100", void 0, "objectstorage");
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+      return fjson({ items: JSON.parse(x.text) });
+    }
     if (u.pathname === "/api/system/secrets" && req.method === "GET") {
       const keys = ["telegram.bot_token", "telegram.chat_id", "cloudflare.api_token"];
       const items = {};
@@ -743,6 +850,102 @@ async function syncDnsFromWorker(token2, record, ip, zoneId, proxied = false) {
   return d.result;
 }
 __name(syncDnsFromWorker, "syncDnsFromWorker");
+async function checkDomainMonitors(env) {
+  const due = await env.DB.prepare("SELECT * FROM domain_monitors WHERE enabled=1 AND (last_checked_at IS NULL OR last_checked_at<?) LIMIT 20").bind(nowSec() - 86400).all();
+  for (const d of due.results || []) {
+    try {
+      const rdap = await fetch("https://rdap.org/domain/" + encodeURIComponent(d.domain), { headers: { accept: "application/rdap+json, application/json" } });
+      let domainExpiry = "";
+      if (rdap.ok) {
+        const data = await rdap.json();
+        const event = (data.events || []).find((x) => /expiration/i.test(x.eventAction || ""));
+        if (event?.eventDate) domainExpiry = event.eventDate;
+      }
+      let certificateExpiry = "";
+      const cert = await fetch("https://crt.sh/?q=%25." + encodeURIComponent(d.domain) + "&output=json");
+      if (cert.ok) {
+        const rows = await cert.json();
+        const dates = rows.map((x) => x.not_after).filter(Boolean).sort();
+        certificateExpiry = dates[0] || "";
+      }
+      const notified = new Set(JSON.parse(d.notified_days_json || "[]"));
+      const dueDates = [30, 14, 7, 1, 0];
+      for (const [label, value] of [["\u57DF\u540D", domainExpiry], ["SSL \u8BC1\u4E66", certificateExpiry]]) {
+        if (!value) continue;
+        const days = Math.ceil((new Date(value).getTime() - Date.now()) / 864e5);
+        for (const n of dueDates) {
+          const key2 = (label === "\u57DF\u540D" ? 100 : 200) + n;
+          if (days <= n && days >= 0 && !notified.has(key2)) {
+            await notifyTelegram(env, "Ounerk \u5230\u671F\u63D0\u9192\uFF1A" + d.domain + " \u7684" + label + "\u5C06\u5728 " + days + " \u5929\u540E\u5230\u671F\u3002");
+            notified.add(key2);
+          }
+        }
+      }
+      await env.DB.prepare("UPDATE domain_monitors SET last_checked_at=?,domain_expiry=?,certificate_expiry=?,notified_days_json=?,last_error=NULL,updated_at=? WHERE id=?").bind(nowSec(), domainExpiry || null, certificateExpiry || null, JSON.stringify([...notified]), nowSec(), d.id).run();
+    } catch (e) {
+      await env.DB.prepare("UPDATE domain_monitors SET last_checked_at=?,last_error=?,updated_at=? WHERE id=?").bind(nowSec(), errText(e), nowSec(), d.id).run();
+    }
+  }
+}
+__name(checkDomainMonitors, "checkDomainMonitors");
+async function runMonitoringRules(env) {
+  const rules = await env.DB.prepare("SELECT * FROM monitoring_rules WHERE enabled=1").all();
+  for (const rule of rules.results || []) {
+    try {
+      const c = await readAccount(env, rule.account_id);
+      if (!c) continue;
+      const settings = JSON.parse(rule.settings_json || "{}");
+      if (rule.rule_type === "instance-health") {
+        const instances = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+        const previous = settings.states || {};
+        const next = {};
+        for (const inst of instances) {
+          const id = inst.id, state = String(inst.lifecycleState || "");
+          next[id] = state;
+          if (previous[id] === "RUNNING" && state !== "RUNNING") {
+            await notifyTelegram(env, "Ounerk \u5B9E\u4F8B\u505C\u673A\u63D0\u9192\uFF1A" + (inst.displayName || id) + " \u5F53\u524D\u72B6\u6001 " + state).catch(() => false);
+            if (rule.action === "restart" && state === "STOPPED") {
+              const x = await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(id) + "?action=START", "{}");
+              await writeTaskLog(env, null, rule.account_id, x.response.ok ? "success" : "error", "\u505C\u673A\u4FDD\u6D3B " + id + "\uFF1A" + x.response.status);
+            }
+          }
+        }
+        await env.DB.prepare("UPDATE monitoring_rules SET settings_json=?,last_triggered_at=?,updated_at=? WHERE id=?").bind(JSON.stringify({ ...settings, states: next }), nowSec(), nowSec(), rule.id).run();
+      } else if (rule.rule_type === "traffic-guard" && Number(rule.threshold) > 0) {
+        const attachments = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+        const start = new Date(Date.UTC((/* @__PURE__ */ new Date()).getUTCFullYear(), (/* @__PURE__ */ new Date()).getUTCMonth(), 1));
+        const end = /* @__PURE__ */ new Date();
+        let total = 0;
+        for (const a of attachments.slice(0, 80)) {
+          if (!a.vnicId) continue;
+          for (const metric of ["VnicFromNetworkBytes", "VnicToNetworkBytes"]) {
+            const query = metric + '[1d]{resourceId = "' + a.vnicId + '"}.sum()';
+            const x = await signedRequest(c, "POST", "/20180401/metrics/actions/summarizeMetricsData", JSON.stringify({
+              compartmentId: c.compartmentOCID,
+              summarizeMetricsDataDetails: { namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }
+            }), "monitoring");
+            if (x.response.ok) {
+              const rows = JSON.parse(x.text);
+              total += (rows || []).reduce((n, row) => n + (row.aggregatedDatapoints || []).reduce((a2, p) => a2 + Number(p.value || 0), 0), 0);
+            }
+          }
+        }
+        const gb = total / 1e9;
+        if (gb >= Number(rule.threshold) && rule.action === "shutdown") {
+          const instances = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+          for (const inst of instances.filter((x) => x.lifecycleState === "RUNNING")) {
+            await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(inst.id) + "?action=STOP", "{}");
+          }
+          await notifyTelegram(env, "Ounerk \u6D41\u91CF\u5B88\u62A4\uFF1A\u8D26\u53F7 " + c.name + " \u672C\u6708\u6D41\u91CF\u7EA6 " + gb.toFixed(1) + " GB\uFF0C\u5DF2\u63D0\u4EA4\u505C\u6B62\u8FD0\u884C\u5B9E\u4F8B\u8BF7\u6C42\u3002").catch(() => false);
+          await env.DB.prepare("UPDATE monitoring_rules SET enabled=0,last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
+        }
+      }
+    } catch (e) {
+      await writeTaskLog(env, null, rule.account_id, "error", "\u76D1\u63A7\u4EFB\u52A1\u5931\u8D25\uFF1A" + errText(e));
+    }
+  }
+}
+__name(runMonitoringRules, "runMonitoringRules");
 async function scheduledOciTasks(env) {
   const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5").bind(nowSec(), nowSec()).all();
   for (const task of due.results || []) {
@@ -802,6 +1005,8 @@ async function scheduledOciTasks(env) {
       if (permanent) await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5931\u8D25\uFF1A" + message).catch(() => false);
     }
   }
+  await runMonitoringRules(env).catch(() => false);
+  await checkDomainMonitors(env).catch(() => false);
 }
 __name(scheduledOciTasks, "scheduledOciTasks");
 
@@ -935,6 +1140,9 @@ var html = `<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='
 <h2 style='margin-top:22px'>\u5377\u6302\u8F7D</h2><div class='grid'><div><label>\u5B9E\u4F8B OCID</label><input id='volumeInstance'></div><div><label>\u5377 OCID</label><input id='volumeId'></div></div><button id='volumeAttach'>\u9644\u52A0\u6570\u636E\u5377</button><div id='volumeMsg' class='msg'></div>
 <h2 style='margin-top:22px'>\u540E\u53F0\u81EA\u52A8\u4EFB\u52A1</h2><p class='muted'>\u5B9A\u65F6\u4EFB\u52A1\u6BCF\u5206\u949F\u6267\u884C\uFF1B\u5BB9\u91CF\u4E0D\u8DB3\u6216\u4E34\u65F6\u9650\u6D41\u4F1A\u81EA\u52A8\u9000\u907F\u91CD\u8BD5\u3002\u53EF\u521B\u5EFA\u5F00\u673A\u3001\u6362 IPv4\u3001\u6362 IPv6\u3001\u89C4\u683C\u8C03\u6574\u4EFB\u52A1\u3002</p><div class='grid'><div><label>\u4EFB\u52A1\u7C7B\u578B</label><select id='taskType'><option value='launch'>\u81EA\u52A8\u5F00\u673A / \u5BB9\u91CF\u91CD\u8BD5</option><option value='change-ip'>\u81EA\u52A8\u66F4\u6362 IPv4</option><option value='change-ipv6'>\u66F4\u6362 IPv6</option><option value='resize'>\u89C4\u683C\u8C03\u6574</option></select></div><div><label>\u6267\u884C\u95F4\u9694\uFF08\u79D2\uFF09</label><input id='taskInterval' type='number' min='30' value='60'></div><div style='grid-column:1/-1'><label>\u4EFB\u52A1\u53C2\u6570 JSON\uFF08\u6309\u4EFB\u52A1\u7C7B\u578B\u586B\u5199\uFF09</label><textarea id='taskPayload' placeholder='\u4F8B\u5982\uFF1A{"instanceId":"ocid1.instance...","enabled":true}'></textarea></div></div><button id='taskCreate'>\u521B\u5EFA\u4EFB\u52A1</button><button id='taskRefresh'>\u5237\u65B0\u4EFB\u52A1</button><pre id='taskResult' class='msg' style='max-height:240px;overflow:auto;white-space:pre-wrap'></pre>
 <h2 style='margin-top:22px'>Cloudflare DNS / Telegram \u901A\u77E5</h2><div class='grid'><div><label>Cloudflare API Token\uFF08\u52A0\u5BC6\u4FDD\u5B58\uFF09</label><input id='cfToken' type='password'></div><div><label>Telegram Bot Token\uFF08\u52A0\u5BC6\u4FDD\u5B58\uFF09</label><input id='tgToken' type='password'></div><div><label>Telegram Chat ID</label><input id='tgChat'></div></div><button id='systemSave'>\u4FDD\u5B58\u96C6\u6210\u914D\u7F6E</button><button id='notifyTest'>\u6D4B\u8BD5 Telegram \u901A\u77E5</button><button id='dnsZones'>\u67E5\u8BE2 Cloudflare Zones</button><pre id='systemResult' class='msg' style='max-height:200px;overflow:auto;white-space:pre-wrap'></pre>
+<h2 style='margin-top:22px'>\u6D41\u91CF\u76D1\u63A7 / \u5B9E\u4F8B\u4FDD\u6D3B</h2><div class='grid'><div><label>\u76D1\u63A7\u7C7B\u578B</label><select id='monitorType'><option value='instance-health'>\u5B9E\u4F8B\u505C\u673A\u901A\u77E5</option><option value='traffic-guard'>\u6708\u6D41\u91CF\u5B88\u62A4</option></select></div><div><label>\u6D41\u91CF\u9608\u503C GB\uFF08\u4EC5\u6D41\u91CF\u5B88\u62A4\uFF09</label><input id='monitorThreshold' type='number' value='9000'></div><div><label>\u8D85\u9608\u503C\u52A8\u4F5C</label><select id='monitorAction'><option value='notify'>\u4EC5\u901A\u77E5</option><option value='shutdown'>\u8D85\u989D\u81EA\u52A8\u5173\u673A</option><option value='restart'>\u505C\u673A\u81EA\u52A8\u62C9\u8D77</option></select></div></div><button id='monitorCreate'>\u4E3A\u5F53\u524D\u8D26\u53F7\u521B\u5EFA\u76D1\u63A7\u89C4\u5219</button><button id='monitorRefresh'>\u67E5\u770B\u76D1\u63A7\u89C4\u5219</button><pre id='monitorResult' class='msg' style='max-height:200px;overflow:auto;white-space:pre-wrap'></pre>
+<h2 style='margin-top:22px'>\u57DF\u540D / SSL \u5230\u671F\u76D1\u63A7</h2><div class='grid'><div><label>\u4E3B\u57DF\u540D</label><input id='domainName' placeholder='example.com'></div><div><label>&nbsp;</label><button id='domainAdd'>\u6DFB\u52A0\u57DF\u540D\u76D1\u63A7</button></div></div><button id='domainRefresh'>\u5237\u65B0\u57DF\u540D\u76D1\u63A7\u5217\u8868</button><pre id='domainResult' class='msg' style='max-height:200px;overflow:auto;white-space:pre-wrap'></pre>
+<h2 style='margin-top:22px'>\u6D41\u91CF / \u8D39\u7528 / \u5BF9\u8C61\u5B58\u50A8</h2><div class='grid'><div><label>\u5F00\u59CB\u65E5\u671F\uFF08\u8D39\u7528\u67E5\u8BE2\uFF09</label><input id='costStart' type='date'></div><div><label>\u7ED3\u675F\u65E5\u671F</label><input id='costEnd' type='date'></div><div><label>Object Storage Namespace</label><input id='objectNamespace'></div><div><label>Bucket \u540D\u79F0</label><input id='objectBucket'></div></div><button id='trafficQuery'>\u67E5\u8BE2\u8FD1 7 \u5929\u6D41\u91CF</button><button id='costQuery'>\u67E5\u8BE2\u8D39\u7528</button><button id='objectNamespaceQuery'>\u67E5\u8BE2 Namespace</button><button id='objectBucketsQuery'>\u67E5\u8BE2 Buckets</button><button id='objectItemsQuery'>\u67E5\u8BE2\u5BF9\u8C61\u5217\u8868</button><pre id='analyticsResult' class='msg' style='max-height:220px;overflow:auto;white-space:pre-wrap'></pre>
 <h2 style='margin-top:22px'>\u5907\u4EFD / \u6062\u590D</h2><p class='muted'>\u5907\u4EFD\u6587\u4EF6\u5305\u542B\u52A0\u5BC6\u540E\u7684 OCI \u79C1\u94A5\u4E0E\u7CFB\u7EDF\u914D\u7F6E\uFF0C\u4E0D\u5305\u542B\u660E\u6587\u5BC6\u94A5\u3002\u6062\u590D\u65F6\u5FC5\u987B\u4F7F\u7528\u539F KEY_ENCRYPTION_SECRET\uFF0C\u5426\u5219\u65E0\u6CD5\u89E3\u5BC6\u65E7\u6570\u636E\u3002</p><button id='backupExport'>\u5BFC\u51FA\u52A0\u5BC6\u5907\u4EFD</button><textarea id='backupText' placeholder='\u4E5F\u53EF\u7C98\u8D34 Ounerk \u5907\u4EFD JSON \u540E\u6062\u590D'></textarea><button id='backupImport'>\u6062\u590D\u5907\u4EFD</button><div id='backupMsg' class='msg'></div>
 </div><div class='card muted'>\u5B89\u5168\u5EFA\u8BAE\uFF1A\u4E3A\u9762\u677F\u521B\u5EFA\u72EC\u7ACB OCI IAM \u7528\u6237\u548C API Key\uFF0C\u53EA\u6388\u4E88\u5FC5\u8981\u6743\u9650\uFF1B\u4E0D\u8981\u4F7F\u7528\u4E3B\u8D26\u53F7\u7BA1\u7406\u5458\u5BC6\u94A5\u3002\u652F\u6301\u591A OCI Profile\u3001\u5B9E\u4F8B\u521B\u5EFA/\u542F\u505C/\u91CD\u542F/\u7EC8\u6B62/\u5347\u964D\u914D\u3001\u7F51\u7EDC\u4E0E IP\u3001\u9884\u7559 IP\u3001\u5377\u3001\u914D\u989D\u3001IAM\u3001\u4E32\u884C\u63A7\u5236\u53F0\u3001\u5B9A\u65F6\u4EFB\u52A1\u3001Cloudflare DNS\u3001Telegram \u901A\u77E5\u548C\u52A0\u5BC6\u5907\u4EFD\u3002</div></section></main><script>
 let csrfToken="";
@@ -984,6 +1192,15 @@ $("taskCreate").onclick=async()=>{try{const id=await profileId();let payload={};
 $("systemSave").onclick=async()=>{try{const b={};if($("cfToken").value.trim())b["cloudflare.api_token"]=$("cfToken").value.trim();if($("tgToken").value.trim())b["telegram.bot_token"]=$("tgToken").value.trim();if($("tgChat").value.trim())b["telegram.chat_id"]=$("tgChat").value.trim();await call("/api/system/secrets","PUT",b);$("cfToken").value=$("tgToken").value="";message("systemResult","\u96C6\u6210\u5BC6\u94A5\u5DF2\u52A0\u5BC6\u4FDD\u5B58\u3002")}catch(e){message("systemResult",e.message)}};
 $("notifyTest").onclick=async()=>{try{await call("/api/notifications/test","POST",{});message("systemResult","Telegram \u901A\u77E5\u53D1\u9001\u6210\u529F\u3002")}catch(e){message("systemResult",e.message)}};
 $("dnsZones").onclick=async()=>{try{const d=await call("/api/dns/zones");message("systemResult",JSON.stringify(d.items||[],null,2))}catch(e){message("systemResult",e.message)}};
+$("monitorCreate").onclick=async()=>{try{const id=await profileId();const d=await call("/api/monitoring/rules","POST",{accountId:id,ruleType:$("monitorType").value,threshold:Number($("monitorThreshold").value),action:$("monitorAction").value,enabled:true});message("monitorResult","\u76D1\u63A7\u89C4\u5219\u5DF2\u521B\u5EFA\uFF1A"+d.id)}catch(e){message("monitorResult",e.message)}};
+$("monitorRefresh").onclick=async()=>{try{const d=await call("/api/monitoring/rules");message("monitorResult",JSON.stringify(d.items||[],null,2))}catch(e){message("monitorResult",e.message)}};
+$("domainAdd").onclick=async()=>{try{const d=await call("/api/domains","POST",{domain:$("domainName").value});message("domainResult","\u5DF2\u6DFB\u52A0\u57DF\u540D\u76D1\u63A7\uFF1A"+JSON.stringify(d))}catch(e){message("domainResult",e.message)}};
+$("domainRefresh").onclick=async()=>{try{const d=await call("/api/domains");message("domainResult",JSON.stringify(d.items||[],null,2))}catch(e){message("domainResult",e.message)}};
+$("trafficQuery").onclick=async()=>{try{const id=await profileId();const d=await call("/api/accounts/"+id+"/traffic","POST",{start:new Date(Date.now()-7*86400000).toISOString(),end:new Date().toISOString()});message("analyticsResult",JSON.stringify(d,null,2))}catch(e){message("analyticsResult",e.message)}};
+$("costQuery").onclick=async()=>{try{const id=await profileId();const d=await call("/api/accounts/"+id+"/cost","POST",{startDate:$("costStart").value,endDate:$("costEnd").value,granularity:"DAILY"});message("analyticsResult",JSON.stringify(d,null,2))}catch(e){message("analyticsResult",e.message)}};
+$("objectNamespaceQuery").onclick=async()=>{try{const id=await profileId();const d=await call("/api/object-storage/namespace?accountId="+id);$("objectNamespace").value=d.namespace||"";message("analyticsResult",JSON.stringify(d,null,2))}catch(e){message("analyticsResult",e.message)}};
+$("objectBucketsQuery").onclick=async()=>{try{const id=await profileId();const d=await call("/api/object-storage/buckets?accountId="+id+"&namespace="+encodeURIComponent($("objectNamespace").value));message("analyticsResult",JSON.stringify(d.items||[],null,2))}catch(e){message("analyticsResult",e.message)}};
+$("objectItemsQuery").onclick=async()=>{try{const id=await profileId();const d=await call("/api/object-storage/objects?accountId="+id+"&namespace="+encodeURIComponent($("objectNamespace").value)+"&bucket="+encodeURIComponent($("objectBucket").value));message("analyticsResult",JSON.stringify(d.items||[],null,2))}catch(e){message("analyticsResult",e.message)}};
 $("backupExport").onclick=async()=>{try{const d=await call("/api/backup/export");const blob=new Blob([JSON.stringify(d,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="ounerk-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();URL.revokeObjectURL(a.href);message("backupMsg","\u52A0\u5BC6\u5907\u4EFD\u5DF2\u5BFC\u51FA\u3002")}catch(e){message("backupMsg",e.message)}};
 $("backupImport").onclick=async()=>{try{const d=JSON.parse($("backupText").value);const r=await call("/api/backup/import","POST",d);message("backupMsg","\u6062\u590D\u6210\u529F\uFF1A"+JSON.stringify(r));await loadProfiles()}catch(e){message("backupMsg",e.message)}};
 loadProfiles();
