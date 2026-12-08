@@ -134,7 +134,7 @@ async function handler(req:Request,e:Env):Promise<Response>{
  const u=new URL(req.url);
  if(req.method==="GET"&&u.pathname==="/")return page();
  if(req.method==="GET"&&u.pathname==="/api/health")return json({ok:true,name:"Ounerk OCI 管理面板",d1:!!e.DB,panelPasswordConfigured:!!e.PANEL_PASSWORD,sessionSecretReady:!!e.SESSION_SECRET&&e.SESSION_SECRET.length>=32,encryptionSecretReady:!!e.KEY_ENCRYPTION_SECRET&&e.KEY_ENCRYPTION_SECRET.length>=32,secretsDistinct:!!e.SESSION_SECRET&&!!e.KEY_ENCRYPTION_SECRET&&e.SESSION_SECRET!==e.KEY_ENCRYPTION_SECRET});
- if(!e.DB||!e.PANEL_PASSWORD||!e.SESSION_SECRET||e.SESSION_SECRET.length<32||!e.KEY_ENCRYPTION_SECRET||e.KEY_ENCRYPTION_SECRET.length<32)return json({error:"Worker Secrets 配置无效。请在 Cloudflare 的 Secrets（不是普通 Variables）中分别设置 PANEL_PASSWORD、SESSION_SECRET、KEY_ENCRYPTION_SECRET；SESSION_SECRET 和 KEY_ENCRYPTION_SECRET 必须各自为不同的 32 位以上随机值。"},503);
+ if(!e.DB||!e.PANEL_PASSWORD||!e.SESSION_SECRET||e.SESSION_SECRET.length<32||!e.KEY_ENCRYPTION_SECRET||e.KEY_ENCRYPTION_SECRET.length<32||e.SESSION_SECRET===e.KEY_ENCRYPTION_SECRET)return json({error:"Worker Secrets 配置无效。请在 Cloudflare 的 Secrets（不是普通 Variables）中分别设置 PANEL_PASSWORD、SESSION_SECRET、KEY_ENCRYPTION_SECRET；SESSION_SECRET 和 KEY_ENCRYPTION_SECRET 必须各自为不同的 32 位以上随机值。"},503);
  if(req.method==="POST"&&u.pathname==="/api/auth/login"){
   const ip=await hash(e.SESSION_SECRET+":"+(req.headers.get("CF-Connecting-IP")||"unknown")),now=Math.floor(Date.now()/1000);
   const row=await e.DB.prepare("SELECT window_started_at,attempts,blocked_until FROM login_limits WHERE ip_hash=?").bind(ip).first<{window_started_at:number;attempts:number;blocked_until:number}>();
@@ -142,7 +142,7 @@ async function handler(req:Request,e:Env):Promise<Response>{
   if(!row||now-row.window_started_at>900)await e.DB.prepare("INSERT INTO login_limits(ip_hash,window_started_at,attempts,blocked_until) VALUES(?,?,0,0) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at,attempts=0,blocked_until=0").bind(ip,now).run();
   let b:{password?:string;code?:string};try{b=await req.json() as {password?:string;code?:string}}catch{return json({error:"请求格式错误。"},400);}
   if(!equal(await hash(b.password||""),await hash(e.PANEL_PASSWORD))){await e.DB.prepare("INSERT INTO login_limits(ip_hash,window_started_at,attempts,blocked_until) VALUES(?,?,1,0) ON CONFLICT(ip_hash) DO UPDATE SET attempts=attempts+1,blocked_until=CASE WHEN attempts+1>=8 THEN ? ELSE blocked_until END").bind(ip,now,now+900).run();return json({error:"密码错误。"},401);}
-  if(await isTotpEnabled(e)&&!await verifyTotp(e,String(b.code||"")))return json({error:"需要正确的 TOTP 验证码。"},401);
+  if(await isTotpEnabled(e)&&!await verifyTotp(e,String(b.code||""))){await e.DB.prepare("INSERT INTO login_limits(ip_hash,window_started_at,attempts,blocked_until) VALUES(?,?,1,0) ON CONFLICT(ip_hash) DO UPDATE SET attempts=attempts+1,blocked_until=CASE WHEN attempts+1>=8 THEN ? ELSE blocked_until END").bind(ip,now,now+900).run();return json({error:"需要正确的 TOTP 验证码。"},401);}
   await e.DB.prepare("DELETE FROM login_limits WHERE ip_hash=?").bind(ip).run();
   const t=token(),c=token(24);await e.DB.prepare("INSERT INTO sessions(token_hash,csrf_hash,created_at,expires_at) VALUES(?,?,?,?)").bind(await hash(t),await hash(c),now,now+ttl).run();
   const h=new Headers();h.append("Set-Cookie","__Host-ounerk_session="+t+"; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age="+ttl);h.append("Set-Cookie","ounerk_csrf="+c+"; Secure; SameSite=Strict; Path=/; Max-Age="+ttl);return json({ok:true},200,h);
