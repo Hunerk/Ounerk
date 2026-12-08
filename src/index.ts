@@ -1,3 +1,4 @@
+import { handleOciFeatures, scheduledOciTasks } from "./oci-features";
 interface Env {
   DB: D1Database;
   PANEL_PASSWORD: string;
@@ -80,6 +81,7 @@ async function handler(req:Request,e:Env):Promise<Response>{
  if(req.method==="POST"&&u.pathname==="/api/auth/logout"){if(s&&!await csrf(req,s))return json({error:"CSRF 校验失败。"},403);if(s)await e.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(s.token_hash).run();const h=new Headers();h.append("Set-Cookie","__Host-ounerk_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0");h.append("Set-Cookie","ounerk_csrf=; Secure; SameSite=Strict; Path=/; Max-Age=0");return json({ok:true},200,h);}
  if(!s)return json({error:"请先登录。"},401);
  if(req.method!=="GET"&&!await csrf(req,s))return json({error:"CSRF 校验失败。"},403);
+ const featureResponse=await handleOciFeatures(req,e);if(featureResponse)return featureResponse;
  if(req.method==="GET"&&u.pathname==="/api/config"){const c=await loadConfig(e);return json(c?{tenancyOCID:c.tenancyOCID,userOCID:c.userOCID,fingerprint:c.fingerprint,region:c.region,compartmentOCID:c.compartmentOCID,hasPrivateKey:true,configured:true}:{configured:false,hasPrivateKey:false});}
  if(req.method==="POST"&&u.pathname==="/api/config"){
   let b:Partial<OciConfig>;try{b=await req.json() as Partial<OciConfig>}catch{return json({error:"配置格式错误。"},400);}
@@ -179,4 +181,4 @@ async function handler(req:Request,e:Env):Promise<Response>{
  }
  return json({error:"接口不存在。"},404);
 }
-export default {fetch(req:Request,env:Env){return handler(req,env).catch(()=>json({error:"服务器内部错误，请检查 Worker 日志。"},500));}};
+export default {fetch(req:Request,env:Env){return handler(req,env).catch((err)=>{console.error("Ounerk request failure",err);return json({error:err instanceof Error?err.message:"服务器内部错误，请检查 Worker 日志。"},500);});},scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(scheduledOciTasks(env));}};
