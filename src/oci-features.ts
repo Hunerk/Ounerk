@@ -81,6 +81,28 @@ async function signedRequest(c: AccountConfig, method: string, path: string, bod
   const text = await response.text();
   return { response, text };
 }
+async function signedBinaryRequest(c: AccountConfig, method: string, path: string, body?: Uint8Array, service = "objectstorage", contentType = "application/octet-stream") {
+  const host = service + "." + c.region + (service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
+  const date = new Date().toUTCString();
+  const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
+  const headers: Record<string, string> = { date };
+  if (body !== undefined) {
+    const digest = b64e(new Uint8Array(await crypto.subtle.digest("SHA-256", body)));
+    headers["content-type"] = contentType;
+    headers["content-length"] = String(body.length);
+    headers["x-content-sha256"] = digest;
+    lines.push("content-type: " + contentType, "content-length: " + body.length, "x-content-sha256: " + digest);
+  }
+  const key = await crypto.subtle.importKey("pkcs8", pkcs8(c.privateKey) as unknown as BufferSource,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, te.encode(lines.join("\n")))));
+  const signed = body !== undefined ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
+  headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint +
+    '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  const response = await fetch("https://" + host + path, { method, headers, body: body as unknown as BodyInit });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return { response, bytes };
+}
 async function readAccount(env: FeatureEnv, id: string): Promise<AccountConfig | null> {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first<any>();
   if (!r) return null;
@@ -741,6 +763,39 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       const x = await signedRequest(c, "GET", "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket) + "/o?limit=100", undefined, "objectstorage");
       if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
       return fjson({ items: JSON.parse(x.text) });
+    }
+    if (u.pathname === "/api/object-storage/object" && req.method === "PUT") {
+      const b = await req.json() as any, c = await readAccount(env, String(b.accountId || ""));
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      if (!b.namespace || !b.bucket || !b.objectName || typeof b.dataBase64 !== "string") return fjson({ error: "namespace、bucket、objectName 和 dataBase64 必填" }, 400);
+      const bytes = b64d(b.dataBase64);
+      if (bytes.length > 4 * 1024 * 1024) return fjson({ error: "单次上传限制 4 MB，请分片上传大文件" }, 413);
+      const path = "/n/" + encodeURIComponent(b.namespace) + "/b/" + encodeURIComponent(b.bucket) + "/o/" + encodeURIComponent(b.objectName);
+      const x = await signedBinaryRequest(c, "PUT", path, bytes, "objectstorage", b.contentType || "application/octet-stream");
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td.decode(x.bytes).slice(0, 500) }, 502);
+      await audit(env, "OBJECT_UPLOAD", String(b.objectName), { bucket: b.bucket, size: bytes.length });
+      return fjson({ ok: true, size: bytes.length }, 201);
+    }
+    if (u.pathname === "/api/object-storage/object" && req.method === "GET") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      const ns = u.searchParams.get("namespace") || "", bucket = u.searchParams.get("bucket") || "", name = u.searchParams.get("objectName") || "";
+      if (!ns || !bucket || !name) return fjson({ error: "缺少 namespace、bucket 或 objectName" }, 400);
+      const path = "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket) + "/o/" + encodeURIComponent(name);
+      const x = await signedBinaryRequest(c, "GET", path);
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td.decode(x.bytes).slice(0, 500) }, 502);
+      return fjson({ objectName: name, contentType: x.response.headers.get("content-type") || "application/octet-stream", dataBase64: b64e(x.bytes) });
+    }
+    if (u.pathname === "/api/object-storage/object" && req.method === "DELETE") {
+      const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
+      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
+      const ns = u.searchParams.get("namespace") || "", bucket = u.searchParams.get("bucket") || "", name = u.searchParams.get("objectName") || "";
+      if (!ns || !bucket || !name) return fjson({ error: "缺少 namespace、bucket 或 objectName" }, 400);
+      const path = "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket) + "/o/" + encodeURIComponent(name);
+      const x = await signedBinaryRequest(c, "DELETE", path);
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td.decode(x.bytes).slice(0, 500) }, 502);
+      await audit(env, "OBJECT_DELETE", name, { bucket });
+      return fjson({ ok: true });
     }
     if (u.pathname === "/api/system/secrets" && req.method === "GET") {
       const keys = ["telegram.bot_token", "telegram.chat_id", "cloudflare.api_token"];
