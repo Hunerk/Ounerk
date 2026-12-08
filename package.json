@@ -1,19 +1,26 @@
 {
   "name": "ounerk",
   "private": true,
-  "version": "0.1.0",
-  "description": "Ounerk OCI 云管理面板",
+  "version": "1.0.0",
+  "description": "Ounerk - Oracle Cloud (OCI) 管理面板，Cloudflare Workers + D1 无服务器部署",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "postinstall": "node scripts/patch-ssh2.mjs",
     "typecheck": "tsc --noEmit",
     "db:migrate": "wrangler d1 migrations apply DB --remote",
-    "deploy": "npm run db:migrate && wrangler deploy",
-    "check": "npm run typecheck"
+    "deploy": "wrangler deploy",
+    "check": "npm run typecheck",
+    "schema": "node scripts/gen-schema.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261207.1",
+    "@types/node": "^26.6.11",
+    "@types/ssh2": "^1.15.6",
     "typescript": "^5.9.3",
     "wrangler": "^4.166.0"
+  },
+  "dependencies": {
+    "ssh2": "^1.17.0"
   }
 }

@@ -1,0 +1,222 @@
+import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtBytes, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";
+
+const csrf = () => { const m = document.cookie.match(/(?:^|; )ounerk_csrf=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; };
+const wsUrl = (path) => (location.protocol === "https:" ? "wss://" : "ws://") + location.host + path;
+const hashParam = (k) => new URLSearchParams((location.hash.split("?")[1] || "")).get(k);
+
+/* ============================================================== 通用终端（SSH / 串行控制台） */
+function openTerminal(title, buildPath) {
+  const el = h("div", { class: "term" });
+  let ws, ro, ping, term;
+  const closeAll = () => { clearInterval(ping); try { ro?.disconnect(); } catch { /* */ } try { ws?.close(); } catch { /* */ } try { term?.dispose(); } catch { /* */ } };
+  modal({ title, size: "full", body: el, onClose: closeAll });
+  term = new window.Terminal({ cursorBlink: true, fontSize: 14, scrollback: 5000, fontFamily: "ui-monospace,Menlo,Consolas,monospace", theme: { background: "#0b0e14" } });
+  const fit = new window.FitAddon.FitAddon(); term.loadAddon(fit); term.open(el);
+  try { fit.fit(); } catch { /* */ }
+  const enc = new TextEncoder();
+  ws = new WebSocket(wsUrl(buildPath(term.cols, term.rows)));
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = (e) => {
+    if (typeof e.data === "string") {
+      try { const m = JSON.parse(e.data); if (m.type === "pong") return; term.writeln("\x1b[" + (m.type === "error" ? "31" : "36") + "m[" + m.message + "]\x1b[0m"); } catch { /* */ }
+    } else term.write(new Uint8Array(e.data));
+  };
+  ws.onclose = () => term.writeln("\r\n\x1b[33m[连接已关闭]\x1b[0m");
+  ws.onopen = () => { ping = setInterval(() => ws.readyState === 1 && ws.send(JSON.stringify({ type: "ping" })), 25000); term.focus(); };
+  term.onData((d) => ws.readyState === 1 && ws.send(enc.encode(d)));
+  term.onResize(({ cols, rows }) => ws.readyState === 1 && ws.send(JSON.stringify({ type: "resize", cols, rows })));
+  ro = new ResizeObserver(() => { try { fit.fit(); } catch { /* */ } }); ro.observe(el);
+}
+
+/* ============================================================== SFTP 文件管理 */
+function openFiles(conn) {
+  const body = h("div"); let cwd = "";
+  const base = "/api/ssh/connections/" + conn.id + "/files";
+  const join = (d, n) => (d.replace(/\/$/, "") + "/" + n);
+  modal({ title: "文件 — " + conn.name, size: "full", body });
+  const raw = async (path, method, data, headers = {}) => { const r = await fetch(path, { method, headers: { "X-CSRF-Token": csrf(), ...headers }, body: data, credentials: "same-origin" }); if (!r.ok) { let e = {}; try { e = await r.json(); } catch { /* */ } throw new Error(e.error || "请求失败 " + r.status); } return r; };
+  const load = async (p) => {
+    mount(body, h("div", { class: "empty" }, h("span", { class: "spin" })));
+    let d; try { d = await api(base + (p ? "?path=" + encodeURIComponent(p) : "")); } catch (e) { mount(body, h("div", { class: "card" }, e.message)); return; }
+    cwd = d.path;
+    const up = cwd.replace(/\/[^/]+\/?$/, "") || "/";
+    const pathIn = h("input", { value: cwd, onkeydown: (e) => { if (e.key === "Enter") load(e.target.value); } });
+    mount(body, h("div", { class: "row", style: "margin-bottom:10px" }, h("button", { class: "btn", onclick: () => load(up) }, "↑ 上级"), h("div", { style: "flex:1;min-width:200px" }, pathIn), h("button", { class: "btn", onclick: () => load(cwd) }, "刷新"),
+      h("button", { class: "btn", onclick: act(async () => { const v = await formDialog("新建目录", [{ name: "n", label: "名称", required: true }]); if (v) { await api(base + "/mkdir?path=" + encodeURIComponent(join(cwd, v.n)), "POST", {}); load(cwd); } }) }, "新建目录"),
+      h("button", { class: "btn pri", onclick: () => { const i = h("input", { type: "file", multiple: true }); i.onchange = act(async () => { for (const f of i.files) { if (f.size > 25 * 1024 * 1024) throw new Error(f.name + " 超过 25 MB"); await raw(base + "/upload?path=" + encodeURIComponent(join(cwd, f.name)), "POST", await f.arrayBuffer(), { "content-type": "application/octet-stream" }); } toast("上传完成", "ok"); load(cwd); }); i.click(); } }, "上传")),
+      table([{ title: "名称", render: (r) => r.type === "dir" ? h("a", { href: "#", onclick: (e) => { e.preventDefault(); load(join(cwd, r.name)); } }, "📁 " + r.name) : h("span", null, (r.type === "link" ? "🔗 " : "📄 ") + r.name) },
+        { title: "大小", render: (r) => r.type === "dir" ? "-" : fmtBytes(r.size) }, { title: "修改", render: (r) => fmtTime(r.mtime) }, { title: "权限", render: (r) => h("span", { class: "mono" }, (r.mode & 0o777).toString(8)) },
+        { title: "", render: (r) => h("div", { class: "row" },
+          r.type !== "dir" ? h("button", { class: "btn sm", onclick: act(async () => { const resp = await raw(base + "/download?path=" + encodeURIComponent(join(cwd, r.name)), "GET"); download(r.name, await resp.blob()); }) }, "下载") : null,
+          r.type !== "dir" ? h("button", { class: "btn sm", onclick: act(async () => { const v = await api(base + "/view?path=" + encodeURIComponent(join(cwd, r.name))); edit(join(cwd, r.name), v.content); }) }, "编辑") : null,
+          h("button", { class: "btn sm", onclick: act(async () => { const v = await formDialog("重命名 / 移动", [{ name: "to", label: "新路径", value: join(cwd, r.name), required: true }]); if (v) { await api(base + "/rename?path=" + encodeURIComponent(join(cwd, r.name)) + "&to=" + encodeURIComponent(v.to), "POST", {}); load(cwd); } }) }, "改名"),
+          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除 " + join(cwd, r.name) + (r.type === "dir" ? "（含全部内容）" : "") + "？")) { await api(base + "/delete?path=" + encodeURIComponent(join(cwd, r.name)), "POST", {}); load(cwd); } }) }, "删除")) }], d.items, { empty: "空目录" }));
+  };
+  const edit = (path, content) => {
+    const ta = h("textarea", { style: "min-height:55vh;width:100%" }); ta.value = content;
+    modal({ title: "编辑 " + path, size: "wide", body: ta, actions: [{ label: "保存", cls: "pri", run: async (c) => { await api(base + "/write?path=" + encodeURIComponent(path), "POST", { content: ta.value }); toast("已保存", "ok"); c(); } }] });
+  };
+  load("");
+}
+
+/* ============================================================== SSH 连接 */
+export async function ssh(box) {
+  const form = (c) => formDialog(c ? "编辑连接" : "新建 SSH 连接", [
+    { name: "name", label: "名称", value: c?.name, required: true }, { name: "host", label: "主机", value: c?.host, required: true },
+    { name: "port", label: "端口", type: "number", value: c?.port || 22 }, { name: "username", label: "用户名", value: c?.username || "root", required: true },
+    { name: "authType", label: "认证方式", type: "select", options: [["password", "密码"], ["key", "私钥"]], value: c?.authType || "password" },
+    { name: "secret", label: c ? "密码 / 私钥（留空不修改）" : "密码 / 私钥内容", type: "textarea", full: true, required: !c },
+    { name: "passphrase", label: "私钥口令（可空）", type: "password" },
+    ...(c ? [{ name: "resetFingerprint", label: "重置已记录的主机指纹（服务器重装后勾选）", type: "checkbox" }] : [])], { size: "wide" });
+  const toBody = (v) => { const b = { name: v.name, host: v.host, port: v.port, username: v.username, authType: v.authType, passphrase: v.passphrase || undefined, resetFingerprint: v.resetFingerprint || undefined }; if (v.secret) b[v.authType === "key" ? "privateKey" : "password"] = v.secret; return b; };
+  const load = async () => {
+    const d = await api("/api/ssh/connections");
+    mount(box, h("h1", null, "SSH / SFTP", h("button", { class: "btn pri", onclick: act(async () => { const v = await form(); if (v) { await api("/api/ssh/connections", "POST", toBody(v)); load(); } }) }, "＋ 新建连接")),
+      h("p", { class: "muted small" }, "终端经 Cloudflare Worker 发起出站 SSH（需目标 22 端口对公网可达）。凭据以 AES-256-GCM 加密保存；首次连接记录主机指纹，之后指纹变化会被拒绝。"),
+      d.items.length ? h("div", { class: "grid" }, d.items.map((c) => h("div", { class: "card" },
+        h("div", { class: "row sp" }, h("b", null, c.name), badge(c.authType === "key" ? "私钥" : "密码")),
+        h("div", { class: "mono" }, c.username + "@" + c.host + ":" + c.port),
+        h("div", { class: "small muted", style: "margin:4px 0 10px" }, c.hostFingerprint ? "指纹 " + short(c.hostFingerprint, 16) : "尚未记录主机指纹"),
+        h("div", { class: "row" },
+          h("button", { class: "btn sm pri", onclick: () => openTerminal(c.name + " — " + c.username + "@" + c.host, (cols, rows) => "/api/ssh/ws?id=" + c.id + "&cols=" + cols + "&rows=" + rows) }, "终端"),
+          h("button", { class: "btn sm", onclick: () => openFiles(c) }, "文件"),
+          h("button", { class: "btn sm", onclick: act(async () => { const r = await api("/api/ssh/connections/" + c.id + "/test", "POST"); toast("连接成功，指纹 " + short(r.hostFingerprint || "", 16), "ok"); load(); }) }, "测试"),
+          h("button", { class: "btn sm", onclick: act(async () => { const v = await form(c); if (v) { await api("/api/ssh/connections/" + c.id, "PATCH", toBody(v)); load(); } }) }, "编辑"),
+          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/ssh/connections/" + c.id + "/duplicate", "POST"); load(); }) }, "复制"),
+          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除连接「" + c.name + "」？")) { await api("/api/ssh/connections/" + c.id, "DELETE"); load(); } }) }, "删除")))))
+        : h("div", { class: "card empty" }, "还没有连接。可在「实例 → 更多 → SSH 连接」一键保存，或手动新建。"));
+    const open = hashParam("open"); if (open) { const c = d.items.find((x) => x.id === open); history.replaceState(null, "", "#/ssh"); if (c) openTerminal(c.name, (cols, rows) => "/api/ssh/ws?id=" + c.id + "&cols=" + cols + "&rows=" + rows); }
+  };
+  await load();
+}
+
+/* ============================================================== VNC / 串行控制台 */
+async function openVnc(sessionId, title, onClose) {
+  const screen = h("div", { class: "vnc" }); let rfb;
+  const status = h("span", { class: "muted small" }, "连接中…");
+  const bar = h("div", { class: "row", style: "margin-bottom:8px" }, status,
+    h("button", { class: "btn sm", onclick: () => rfb?.sendCtrlAltDel() }, "Ctrl+Alt+Del"),
+    h("button", { class: "btn sm", onclick: () => screen.requestFullscreen?.() }, "全屏"));
+  modal({ title, size: "full", body: h("div", null, bar, screen), onClose: () => { try { rfb?.disconnect(); } catch { /* */ } onClose && onClose(); } });
+  try {
+    const { default: RFB } = await import("/vendor/novnc/core/rfb.js");
+    rfb = new RFB(screen, wsUrl("/api/vnc/ws?session=" + encodeURIComponent(sessionId)), { wsProtocols: ["binary"] });
+    rfb.scaleViewport = true; rfb.resizeSession = false;
+    rfb.addEventListener("connect", () => { status.textContent = "已连接"; });
+    rfb.addEventListener("disconnect", (e) => { status.textContent = e.detail.clean ? "已断开" : "连接中断（可能会话已过期或实例未就绪）"; });
+    rfb.addEventListener("credentialsrequired", async () => { const v = await formDialog("VNC 密码", [{ name: "p", label: "密码", type: "password" }]); rfb.sendCredentials({ password: v?.p || "" }); });
+  } catch (e) { status.textContent = "加载 noVNC 失败：" + e.message; }
+}
+
+export async function consolePage(box) {
+  if (!requireAccount(box)) return;
+  const load = async () => {
+    const [ov, cons] = await Promise.all([api(acc() + "/overview"), api("/api/vnc/console-connections?accountId=" + store.accountId).catch(() => ({ items: [] }))]);
+    const pre = hashParam("i");
+    const start = async (inst, kind) => {
+      toast("正在创建控制台连接（约 10–30 秒）…");
+      const r = await api("/api/vnc/start", "POST", { accountId: store.accountId, instanceId: inst.id, kind });
+      if (kind === "serial") openTerminal("串行控制台 — " + inst.displayName, (c, rw) => "/api/vnc/ws?session=" + r.sessionId + "&cols=" + c + "&rows=" + rw);
+      else openVnc(r.sessionId, "VNC — " + inst.displayName);
+      load();
+    };
+    mount(box, h("h1", null, "VNC / 串行控制台", h("button", { class: "btn", onclick: load }, "刷新")),
+      h("p", { class: "muted small" }, "通过 OCI Instance Console Connection 访问实例屏幕/串口，可用于改密、救砖、重装后配置网络。每次会自动生成一次性 RSA 密钥并建立连接，会话 30 分钟后自动清理。"),
+      table([{ title: "实例", render: (r) => h("b", { style: r.id === pre ? "color:var(--brand)" : "" }, r.displayName) }, { title: "状态", render: (r) => stateBadge(r.lifecycleState) },
+        { title: "", render: (r) => h("div", { class: "row" }, h("button", { class: "btn sm pri", disabled: r.lifecycleState !== "RUNNING", onclick: act(() => start(r, "vnc")) }, "VNC"), h("button", { class: "btn sm", disabled: r.lifecycleState !== "RUNNING", onclick: act(() => start(r, "serial")) }, "串行控制台")) }], ov.items),
+      h("h2", null, "已有控制台连接"),
+      table([{ title: "连接", render: (c) => short(c.id) }, { title: "实例", render: (c) => ov.items.find((i) => i.id === c.instanceId)?.displayName || short(c.instanceId) }, { title: "状态", render: (c) => stateBadge(c.lifecycleState) },
+        { title: "", render: (c) => h("button", { class: "btn sm dan", onclick: act(async () => { await api("/api/vnc/console-connections/" + encodeURIComponent(c.id) + "?accountId=" + store.accountId, "DELETE"); toast("已删除", "ok"); load(); }) }, "删除") }], cons.items, { empty: "没有活动连接" }));
+  };
+  await load();
+}
+
+/* ============================================================== Cloudflare DNS */
+export async function dns(box) {
+  const st = await api("/api/dns/status");
+  if (!st.configured) { mount(box, h("h1", null, "Cloudflare DNS"), h("div", { class: "card empty" }, "尚未配置 Cloudflare API Token（需 Zone:DNS 编辑权限）。", h("div", null, h("a", { href: "#/settings" }, "前往系统设置")))); return; }
+  const zones = (await api("/api/dns/zones")).items; let zid = zones[0]?.id;
+  const load = async () => {
+    const d = await api("/api/dns/zones/" + zid + "/records");
+    const edit = async (r) => {
+      const v = await formDialog(r ? "编辑记录" : "添加记录", [{ name: "type", label: "类型", type: "select", options: ["A", "AAAA", "CNAME", "TXT", "MX", "NS", "SRV", "CAA"].map((x) => [x, x]), value: r?.type || "A" }, { name: "name", label: "名称", value: r?.name, required: true }, { name: "content", label: "内容", value: r?.content, required: true, full: true }, { name: "ttl", label: "TTL（1=自动）", type: "number", value: r?.ttl ?? 1 }, { name: "proxied", label: "Cloudflare 代理（橙云）", type: "checkbox", value: r?.proxied }]);
+      if (!v) return; const body = { type: v.type, name: v.name, content: v.content, ttl: v.ttl || 1, proxied: v.proxied };
+      if (r) await api("/api/dns/zones/" + zid + "/records/" + r.id, "PUT", body); else await api("/api/dns/zones/" + zid + "/records", "POST", body); toast("已保存", "ok"); load();
+    };
+    mount(box, h("h1", null, "Cloudflare DNS", h("select", { style: "width:auto", onchange: (e) => { zid = e.target.value; load(); } }, zones.map((z) => h("option", { value: z.id, selected: z.id === zid }, z.name))), h("button", { class: "btn pri", onclick: act(() => edit()) }, "＋ 记录")),
+      table([{ title: "类型", key: "type" }, { title: "名称", key: "name" }, { title: "内容", render: (r) => h("span", { class: "mono" }, r.content) }, { title: "代理", render: (r) => r.proxied ? badge("已代理", "warn") : "" }, { title: "TTL", render: (r) => r.ttl === 1 ? "自动" : r.ttl },
+        { title: "", render: (r) => h("div", { class: "row" }, h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "编辑"), h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除 " + r.name + "？")) { await api("/api/dns/zones/" + zid + "/records/" + r.id, "DELETE"); load(); } }) }, "删除")) }], d.items));
+  };
+  if (!zid) { mount(box, h("div", { class: "card empty" }, "该 Token 下没有可访问的 Zone")); return; }
+  await load();
+}
+
+/* ============================================================== 监控 */
+export async function monitor(box) {
+  const load = async () => {
+    const [r, d] = await Promise.all([api("/api/monitoring/rules"), api("/api/domains")]);
+    const names = Object.fromEntries(store.accounts.map((a) => [a.id, a.name]));
+    mount(box, h("h1", null, "监控"),
+      h("div", { class: "row sp" }, h("h2", null, "规则"), h("button", { class: "btn pri", onclick: act(async () => {
+        if (!store.accountId) return toast("请先选择账号", "err");
+        const v = await formDialog("添加监控规则（针对当前账号）", [{ name: "ruleType", label: "类型", type: "select", options: [["instance-health", "实例停机提醒 / 自动开机"], ["traffic-guard", "月流量超阈值提醒/关机"]] }, { name: "action", label: "动作", type: "select", options: [["notify", "仅通知"], ["restart", "停机时自动开机（health）"], ["stop", "超额时关机（traffic）"]] }, { name: "threshold", label: "流量阈值 GB（traffic 用）", type: "number", value: 9000 }]);
+        if (v) { await api("/api/monitoring/rules", "POST", { accountId: store.accountId, ruleType: v.ruleType, action: v.action, threshold: v.threshold }); load(); }
+      }) }, "＋ 规则")),
+      table([{ title: "账号", render: (x) => names[x.account_id] || short(x.account_id) }, { title: "类型", key: "rule_type" }, { title: "动作", key: "action" }, { title: "阈值", render: (x) => x.threshold || "-" },
+        { title: "启用", render: (x) => h("input", { type: "checkbox", checked: !!x.enabled, onchange: act(async (e) => { await api("/api/monitoring/rules/" + x.id, "PATCH", { enabled: e.target.checked }); }) }) },
+        { title: "", render: (x) => h("button", { class: "btn sm dan", onclick: act(async () => { await api("/api/monitoring/rules/" + x.id, "DELETE"); load(); }) }, "删除") }], r.items, { empty: "没有规则。通知需要先在「系统设置」配置 Telegram。" }),
+      h("div", { class: "row sp" }, h("h2", null, "域名 / 证书到期监控"), h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("添加域名", [{ name: "domain", label: "域名", required: true }]); if (v) { await api("/api/domains", "POST", v); load(); } }) }, "＋ 域名")),
+      table([{ title: "域名", key: "domain" }, { title: "域名到期", render: (x) => fmtTime(x.domain_expiry) }, { title: "证书到期", render: (x) => fmtTime(x.certificate_expiry) }, { title: "错误", render: (x) => x.last_error ? h("span", { class: "small", title: x.last_error }, short(x.last_error, 24)) : "" },
+        { title: "启用", render: (x) => h("input", { type: "checkbox", checked: !!x.enabled, onchange: act(async (e) => { await api("/api/domains/" + x.id, "PATCH", { enabled: e.target.checked }); }) }) },
+        { title: "", render: (x) => h("button", { class: "btn sm dan", onclick: act(async () => { await api("/api/domains/" + x.id, "DELETE"); load(); }) }, "删除") }], d.items, { empty: "没有监控的域名" }));
+  };
+  await load();
+}
+
+/* ============================================================== 日志 */
+export async function logs(box) {
+  const pre = h("div", { class: "logbox" }); let after = 0, stop = false, timer;
+  const audit = h("div");
+  const t = tabs([["live", "实时任务日志"], ["audit", "操作审计"]], "live", async (k) => {
+    pre.classList.toggle("hide", k !== "live"); audit.classList.toggle("hide", k !== "audit");
+    if (k === "audit") { const d = await api("/api/audit"); mount(audit, table([{ title: "时间", render: (r) => fmtTime(r.created_at) }, { title: "操作", key: "action" }, { title: "资源", render: (r) => short(r.resource_id || "-") }, { title: "详情", render: (r) => h("span", { class: "mono small" }, (r.detail || "").slice(0, 120)) }], d.items)); }
+  });
+  audit.classList.add("hide");
+  mount(box, h("h1", null, "日志"), t, pre, audit);
+  const tick = async () => {
+    if (stop) return;
+    try { const d = await api("/api/logs/tail?after=" + after); for (const l of d.items) { after = Math.max(after, l.id); pre.append(h("div", { class: l.level === "error" ? "e" : l.level === "warn" ? "w" : l.level === "success" ? "s" : "" }, fmtTime(l.created_at) + "  [" + l.level + "]  " + l.message)); } if (d.items.length) pre.scrollTop = pre.scrollHeight; } catch { /* */ }
+    timer = setTimeout(tick, 2500);
+  };
+  tick();
+  return () => { stop = true; clearTimeout(timer); };
+}
+
+/* ============================================================== 设置 */
+export async function settings(box) {
+  const [tp, sec, meta] = await Promise.all([api("/api/system/totp"), api("/api/system/secrets"), api("/api/meta")]);
+  const field = (label, name, ph) => h("label", { class: "f" }, h("span", null, label + (sec.items[name] ? "（已配置，留空不修改）" : "")), h("input", { id: "s-" + name, type: "password", placeholder: ph || "", autocomplete: "off" }));
+  const totp = async () => {
+    if (!tp.enabled) {
+      const g = await api("/api/system/totp/generate", "POST");
+      const qr = h("div", { class: "mono" }, g.otpauthUrl);
+      const v = await formDialog("启用 TOTP 二步验证", [{ name: "code", label: "在验证器 App 添加下方密钥后，输入 6 位验证码", required: true }], { extra: () => h("div", null, h("p", { class: "small muted" }, "密钥（手动添加到 Google Authenticator / Authy / 1Password）："), h("p", { class: "mono", style: "font-size:15px" }, g.secret), qr) });
+      if (v) { await api("/api/system/totp/enable", "POST", { code: v.code }); toast("TOTP 已启用", "ok"); settings(box); }
+    } else {
+      const v = await formDialog("关闭 TOTP", [{ name: "code", label: "输入当前验证码", required: true }]);
+      if (v) { await api("/api/system/totp/disable", "POST", { code: v.code }); toast("已关闭", "ok"); settings(box); }
+    }
+  };
+  mount(box, h("h1", null, "系统设置"),
+    h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "通知与集成"),
+      h("div", { class: "fgrid" }, field("Telegram Bot Token", "telegram.bot_token", "123456:ABC…"), field("Telegram Chat ID", "telegram.chat_id", "例如 123456789"), h("div", { class: "full" }, field("Cloudflare API Token（DNS 管理 / 换 IP 同步）", "cloudflare.api_token", "需 Zone.DNS 编辑权限"))),
+      h("div", { class: "row" }, h("button", { class: "btn pri", onclick: act(async () => { const b = {}; for (const k of Object.keys(sec.items)) { const v = document.getElementById("s-" + k).value.trim(); if (v) b[k] = v; } await api("/api/system/secrets", "PUT", b); toast("已保存", "ok"); settings(box); }) }, "保存"),
+        h("button", { class: "btn", onclick: act(async () => { await api("/api/notifications/test", "POST"); }, { ok: "测试消息已发送" }) }, "发送测试通知"))),
+    h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "登录二步验证（TOTP）"), h("p", null, tp.enabled ? badge("已启用", "ok") : badge("未启用", "warn")), h("button", { class: "btn", onclick: act(totp) }, tp.enabled ? "关闭 TOTP" : "启用 TOTP")),
+    h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "备份与恢复"),
+      h("p", { class: "small muted" }, "备份文件中的私钥/凭据是密文，恢复时必须使用与原部署相同的 KEY_ENCRYPTION_SECRET，否则无法解密。请妥善保管备份文件。"),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: act(async () => { const d = await api("/api/backup/export"); download("ounerk-backup-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(d, null, 2), "application/json"); }) }, "导出备份"),
+        h("button", { class: "btn", onclick: () => { const i = h("input", { type: "file", accept: ".json" }); i.onchange = act(async () => { const r = await api("/api/backup/import", "POST", JSON.parse(await i.files[0].text())); toast("恢复完成：" + JSON.stringify(r), "ok"); window.__reloadAccounts?.(); }); i.click(); } }, "导入备份"))),
+    h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "关于"), h("p", null, "Ounerk v" + meta.version, " · ", meta.tunnels ? badge("SSH/VNC 隧道可用", "ok") : badge("缺少 Durable Object 绑定", "err")),
+      h("p", { class: "small muted" }, "面板密码、会话密钥、加密密钥是 Worker Secret，不能在此修改。请到 Cloudflare 控制台 → Workers → ounerk → Settings → Variables and Secrets 修改（修改 KEY_ENCRYPTION_SECRET 会使已保存的 OCI 私钥无法解密）。")));
+}

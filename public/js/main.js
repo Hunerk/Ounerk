@@ -1,0 +1,87 @@
+import { api, h, mount, store, toast, fail, act } from "./core.js";
+import * as P1 from "./pages-core.js";
+import * as P2 from "./pages-infra.js";
+import * as P3 from "./pages-tools.js";
+
+const NAV = [
+  ["概览", [["dashboard", "🏠", "仪表盘", P1.dashboard], ["accounts", "🔑", "OCI 账号", P1.accounts]]],
+  ["计算", [["instances", "🖥️", "实例", P1.instances], ["tasks", "⏱️", "开机 / 换 IP 任务", P1.tasks]]],
+  ["资源", [["network", "🌐", "网络", P2.network], ["storage", "💾", "存储卷", P2.storage], ["ips", "📌", "预留 IP", P2.reservedIps], ["objects", "🪣", "对象存储", P2.objects]]],
+  ["运维", [["ssh", "⌨️", "SSH / SFTP", P3.ssh], ["console", "📺", "VNC / 串行控制台", P3.consolePage], ["dns", "☁️", "Cloudflare DNS", P3.dns]]],
+  ["统计", [["traffic", "📈", "流量统计", P2.traffic], ["cost", "💰", "费用分析", P2.cost], ["quotas", "📊", "配额", P2.quotas], ["tenant", "👥", "租户 / IAM", P2.tenant]]],
+  ["系统", [["monitor", "🔔", "监控", P3.monitor], ["logs", "📜", "日志", P3.logs], ["settings", "⚙️", "系统设置", P3.settings]]]
+];
+const ROUTES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, , l, fn]) => [k, { label: l, fn }])));
+
+const root = document.getElementById("root");
+let cleanup = null;
+
+function loginView() {
+  const pw = h("input", { type: "password", placeholder: "面板密码", autocomplete: "current-password", autofocus: true });
+  const code = h("input", { inputmode: "numeric", placeholder: "TOTP 验证码（未开启可留空）", autocomplete: "one-time-code", maxlength: "8" });
+  const submit = act(async () => {
+    await api("/api/auth/login", "POST", { password: pw.value, code: code.value.trim() });
+    boot();
+  });
+  const onEnter = (e) => { if (e.key === "Enter") submit({ currentTarget: null }); };
+  pw.addEventListener("keydown", onEnter); code.addEventListener("keydown", onEnter);
+  mount(root, h("div", { class: "login" }, h("div", { class: "card" },
+    h("div", { class: "brand" }, h("i", null, "O"), "Ounerk"),
+    h("p", { class: "muted small" }, "Oracle Cloud 管理面板 · Cloudflare Workers"),
+    h("label", { class: "f" }, h("span", null, "密码"), pw),
+    h("label", { class: "f" }, h("span", null, "二步验证"), code),
+    h("button", { class: "btn pri", style: "width:100%;justify-content:center", onclick: submit }, "登录"))));
+}
+
+async function loadAccounts() {
+  try { store.accounts = (await api("/api/accounts")).items || []; } catch { store.accounts = []; }
+  if (!store.accounts.find((a) => a.id === store.accountId)) store.accountId = store.accounts[0]?.id || "";
+}
+
+function layout() {
+  const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "O"), "Ounerk"),
+    NAV.map(([g, items]) => [h("div", { class: "grp" }, g), items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, onclick: () => side.classList.remove("open") }, h("span", null, ic), l))]));
+  const sel = h("select", { title: "当前 OCI 账号", onchange: (e) => { store.accountId = e.target.value; route(); } });
+  const fillSel = () => mount(sel, store.accounts.length ? store.accounts.map((a) => h("option", { value: a.id, selected: a.id === store.accountId }, a.name + " · " + a.region)) : h("option", { value: "" }, "（尚无账号）"));
+  fillSel();
+  const top = h("div", { class: "top" },
+    h("button", { class: "btn menu-btn", onclick: () => side.classList.toggle("open") }, "☰"), sel, h("span", { class: "sp" }),
+    h("button", { class: "btn sm", onclick: () => location.reload() }, "刷新"),
+    h("button", { class: "btn sm", onclick: act(async () => { await api("/api/auth/logout", "POST"); location.reload(); }) }, "退出"));
+  const page = h("div", { class: "page", id: "page" });
+  mount(root, h("div", { class: "layout" }, side, h("div", { class: "main" }, top, page)));
+  window.__refreshAccountSelect = () => fillSel();
+}
+
+async function route() {
+  if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
+  const key = (location.hash.replace(/^#\//, "").split("?")[0]) || "dashboard";
+  const r = ROUTES[key] || ROUTES.dashboard;
+  document.querySelectorAll(".side a").forEach((a) => a.classList.toggle("on", a.dataset.k === (ROUTES[key] ? key : "dashboard")));
+  const box = document.getElementById("page");
+  mount(box, h("div", { class: "empty" }, h("span", { class: "spin" })));
+  try { cleanup = (await r.fn(box)) || null; } catch (e) { mount(box, h("div", { class: "card" }, h("b", null, "加载失败"), h("p", null, e.message))); }
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+window.__route = route;
+
+async function boot() {
+  try {
+    const h0 = await fetch("/api/health").then((r) => r.json());
+    if (!h0.panelPasswordConfigured || !h0.sessionSecretReady || !h0.encryptionSecretReady || !h0.secretsDistinct) {
+      mount(root, h("div", { class: "login" }, h("div", { class: "card" }, h("h1", null, "需要配置 Secrets"),
+        h("p", null, "请在 Cloudflare 控制台 → Workers → ounerk → Settings → Variables and Secrets 中，以 Secret 类型设置："),
+        h("p", { class: "mono" }, "PANEL_PASSWORD\nSESSION_SECRET（≥32 位随机）\nKEY_ENCRYPTION_SECRET（≥32 位随机，且与 SESSION_SECRET 不同）"),
+        h("button", { class: "btn", onclick: () => location.reload() }, "已配置，重试"))));
+      return;
+    }
+    await api("/api/auth/me");
+  } catch { loginView(); return; }
+  await loadAccounts();
+  layout();
+  route();
+}
+boot();
+window.__reloadAccounts = async () => { await loadAccounts(); window.__refreshAccountSelect?.(); };
+export { toast, fail };

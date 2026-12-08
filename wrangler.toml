@@ -1,18 +1,43 @@
 name = "ounerk"
 main = "src/index.ts"
-compatibility_date = "2026-12-08"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 [observability]
 enabled = true
 
-# Dedicated Ounerk D1 database. Keep this ID when deploying this repository.
-# If you fork to another Cloudflare account, create a new D1 database and replace it.
+# 前端静态资源（public/）。只有 /api/* 先进入 Worker，其余路径直接由静态资源响应。
+[assets]
+directory = "public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# ssh2 内部引用了 __dirname（仅 Windows pagent 路径），Workers 中没有该变量。
+[define]
+__dirname = '"/"'
+
+# D1 数据库。表结构由 Worker 首次请求时自动创建（CREATE TABLE IF NOT EXISTS），无需手动执行迁移。
+# Fork 到其他 Cloudflare 账号时，请新建 D1 并替换 database_id（或留空让 Deploy 向导自动创建）。
 [[d1_databases]]
 binding = "DB"
 database_name = "Ounerk"
-database_id = "a8401e63-9c0f-41f9-8015-17ee260f7738"
+database_id = "cc4c710f-e771-4b95-8820-4ad23e029330"
 migrations_dir = "migrations"
+
+# 网页 SSH / SFTP / VNC 隧道。使用 Durable Object 以保持长连接（SQLite 后端，免费计划可用）。
+[[durable_objects.bindings]]
+name = "SSH_TUNNEL"
+class_name = "SshTunnel"
+
+[[durable_objects.bindings]]
+name = "VNC_TUNNEL"
+class_name = "VncTunnel"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SshTunnel", "VncTunnel"]
 
 [vars]
 APP_ENV = "production"

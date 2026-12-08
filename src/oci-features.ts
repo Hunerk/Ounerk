@@ -1,39 +1,40 @@
-type FeatureEnv = {
+import { buildLaunchBody, sealLaunchPayload } from "./launch";
+export type FeatureEnv = {
   DB: D1Database;
   KEY_ENCRYPTION_SECRET: string;
 };
 
-type AccountConfig = {
+export type AccountConfig = {
   id: string; name: string; tenancyOCID: string; userOCID: string;
   fingerprint: string; region: string; compartmentOCID: string; privateKey: string;
 };
 
 const te = new TextEncoder();
 const td = new TextDecoder();
-const fjson = (v: unknown, status = 200) => new Response(JSON.stringify(v), {
+export const fjson = (v: unknown, status = 200) => new Response(JSON.stringify(v), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
-const b64e = (v: Uint8Array) => {
+export const b64e = (v: Uint8Array) => {
   let s = ""; for (const n of v) s += String.fromCharCode(n); return btoa(s);
 };
-const b64d = (v: string) => Uint8Array.from(atob(v), c => c.charCodeAt(0));
-const hexid = (n = 16) => {
+export const b64d = (v: string) => Uint8Array.from(atob(v), c => c.charCodeAt(0));
+export const hexid = (n = 16) => {
   const a = crypto.getRandomValues(new Uint8Array(n));
   return Array.from(a, x => x.toString(16).padStart(2, "0")).join("");
 };
-const nowSec = () => Math.floor(Date.now() / 1000);
+export const nowSec = () => Math.floor(Date.now() / 1000);
 async function fkey(env: FeatureEnv) {
   const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({
     name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-feature-store")
   }, master, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
-async function seal(env: FeatureEnv, value: string) {
+export async function seal(env: FeatureEnv, value: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await fkey(env), te.encode(value));
   return { ciphertext: b64e(new Uint8Array(data)), iv: b64e(iv) };
 }
-async function unseal(env: FeatureEnv, ciphertext: string, iv: string) {
+export async function unseal(env: FeatureEnv, ciphertext: string, iv: string) {
   const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env), b64d(ciphertext));
   return td.decode(data);
 }
@@ -59,7 +60,7 @@ function pkcs8(pem: string) {
   }
   return raw;
 }
-async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas") {
+export async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas") {
   const host = service + "." + c.region + (service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
@@ -81,7 +82,7 @@ async function signedRequest(c: AccountConfig, method: string, path: string, bod
   const text = await response.text();
   return { response, text };
 }
-async function signedBinaryRequest(c: AccountConfig, method: string, path: string, body?: Uint8Array, service = "objectstorage", contentType = "application/octet-stream") {
+export async function signedBinaryRequest(c: AccountConfig, method: string, path: string, body?: Uint8Array, service = "objectstorage", contentType = "application/octet-stream") {
   const host = service + "." + c.region + (service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
@@ -103,7 +104,7 @@ async function signedBinaryRequest(c: AccountConfig, method: string, path: strin
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { response, bytes };
 }
-async function readAccount(env: FeatureEnv, id: string): Promise<AccountConfig | null> {
+export async function readAccount(env: FeatureEnv, id: string): Promise<AccountConfig | null> {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first<any>();
   if (!r) return null;
   return {
@@ -129,10 +130,10 @@ async function migrateLegacyAccount(env: FeatureEnv) {
     .bind(id, "默认 OCI 账号", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
 }
 async function accountRows(env: FeatureEnv) {
-  const r = await env.DB.prepare("SELECT id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,status,last_error,last_checked_at,created_at,updated_at FROM oci_accounts ORDER BY updated_at DESC").all();
+  const r = await env.DB.prepare("SELECT id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,plan_type,status,last_error,last_checked_at,created_at,updated_at FROM oci_accounts ORDER BY updated_at DESC").all();
   return r.results || [];
 }
-async function listAll(c: AccountConfig, path: string, service = "iaas") {
+export async function listAll(c: AccountConfig, path: string, service = "iaas") {
   let next = "";
   const out: any[] = [];
   for (let i = 0; i < 20; i++) {
@@ -147,15 +148,15 @@ async function listAll(c: AccountConfig, path: string, service = "iaas") {
   }
   return out;
 }
-async function writeTaskLog(env: FeatureEnv, taskId: string | null, accountId: string | null, level: string, message: string, detail?: string) {
+export async function writeTaskLog(env: FeatureEnv, taskId: string | null, accountId: string | null, level: string, message: string, detail?: string) {
   await env.DB.prepare("INSERT INTO task_logs(task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?)")
     .bind(taskId, accountId, level, message, detail || null, nowSec()).run();
 }
-async function secretGet(env: FeatureEnv, key: string) {
+export async function secretGet(env: FeatureEnv, key: string) {
   const r = await env.DB.prepare("SELECT ciphertext,iv FROM system_secrets WHERE key=?").bind(key).first<any>();
   return r ? unseal(env, r.ciphertext, r.iv) : null;
 }
-async function secretPut(env: FeatureEnv, key: string, value: string) {
+export async function secretPut(env: FeatureEnv, key: string, value: string) {
   const x = await seal(env, value);
   await env.DB.prepare("INSERT INTO system_secrets(key,ciphertext,iv,updated_at) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at=excluded.updated_at")
     .bind(key, x.ciphertext, x.iv, nowSec()).run();
@@ -199,7 +200,7 @@ export async function verifyTotp(env: FeatureEnv, code: string, pending = false)
 export async function isTotpEnabled(env: FeatureEnv) {
   return !!(await secretGet(env, "totp.active"));
 }
-async function notifyTelegram(env: FeatureEnv, text: string) {
+export async function notifyTelegram(env: FeatureEnv, text: string) {
   const token = await secretGet(env, "telegram.bot_token");
   const chat = await secretGet(env, "telegram.chat_id");
   if (!token || !chat) return false;
@@ -211,8 +212,8 @@ async function notifyTelegram(env: FeatureEnv, text: string) {
   if (!r.ok || d.ok === false) throw new Error(d.description || "Telegram API " + r.status);
   return true;
 }
-function errText(x: any) { return x instanceof Error ? x.message : String(x); }
-async function audit(env: FeatureEnv, action: string, id: string | null, detail: unknown) {
+export function errText(x: any) { return x instanceof Error ? x.message : String(x); }
+export async function audit(env: FeatureEnv, action: string, id: string | null, detail: unknown) {
   await env.DB.prepare("INSERT INTO audit_logs(action,resource_id,detail,created_at) VALUES(?,?,?,?)")
     .bind(action, id, JSON.stringify(detail ?? {}), nowSec()).run();
 }
@@ -243,7 +244,7 @@ function inCidrs(ip: string, cidrs?: string[]) {
     return (value & mask) >>> 0 === (n & mask) >>> 0;
   });
 }
-async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reservedId?: string, cidrs?: string[]) {
+export async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reservedId?: string, cidrs?: string[]) {
   const v = await getInstanceVnic(c, iid);
   const vnic = v.vnic || v;
   const privs = await listAll(c, "/20160918/privateIps?vnicId=" + encodeURIComponent(vnic.id));
@@ -272,7 +273,7 @@ async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reserv
   if (!inCidrs(item.ipAddress || "", cidrs)) { if (item.id) await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(item.id)); throw new Error("新分配 IPv4 不在指定 CIDR 范围内，稍后重试"); }
   return { ip: item.ipAddress || "", publicIpId: item.id, privateIpId: priv.id };
 }
-async function changeIPv6(c: AccountConfig, iid: string, enable: boolean) {
+export async function changeIPv6(c: AccountConfig, iid: string, enable: boolean) {
   const v = await getInstanceVnic(c, iid);
   const vnic = v.vnic || v;
   const old = await listAll(c, "/20160918/ipv6s?vnicId=" + encodeURIComponent(vnic.id));
@@ -339,7 +340,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       const name = String(b.name || "").trim();
       const region = String(b.region || "").trim();
       const privateKey = String(b.privateKey || "").trim();
-      if (!name || !b.tenancyOCID || !b.userOCID || !b.fingerprint || !b.compartmentOCID || !/^[a-z0-9-]+$/.test(region) || !privateKey.includes("-----BEGIN"))
+      if (!name || !b.tenancyOCID || !b.userOCID || !b.fingerprint || !/^[a-z0-9-]+$/.test(region) || !privateKey.includes("-----BEGIN"))
         return fjson({ error: "账号名称、OCI OCID、Fingerprint、Region、Compartment 和 PEM 私钥必须完整填写" }, 400);
       try { await crypto.subtle.importKey("pkcs8", pkcs8(privateKey) as unknown as BufferSource, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]); }
       catch { return fjson({ error: "OCI 私钥无法解析，请使用未加密 PKCS#8 或 RSA PEM" }, 400); }
@@ -347,7 +348,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       const encrypted = await seal(env, privateKey);
       const now = nowSec();
       await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID, encrypted.ciphertext, encrypted.iv, now, now).run();
+        .bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID || b.tenancyOCID, encrypted.ciphertext, encrypted.iv, now, now).run();
       await audit(env, "OCI_ACCOUNT_CREATE", id, { name, region });
       return fjson({ ok: true, id }, 201);
     }
@@ -367,8 +368,8 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       if (!action && req.method === "PATCH") {
         const b = await req.json() as any;
-        await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),updated_at=? WHERE id=?")
-          .bind(b.name || null, b.region || null, b.compartmentOCID || null, nowSec(), id).run();
+        await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),tenancy_ocid=COALESCE(?,tenancy_ocid),user_ocid=COALESCE(?,user_ocid),fingerprint=COALESCE(?,fingerprint),updated_at=? WHERE id=?")
+          .bind(b.name || null, b.region || null, b.compartmentOCID || null, b.tenancyOCID || null, b.userOCID || null, b.fingerprint || null, nowSec(), id).run();
         if (b.privateKey) {
           const x = await seal(env, String(b.privateKey));
           await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?")
@@ -399,7 +400,8 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         const count = Math.max(1, Math.min(20, Number(b.targetCount) || 1));
         if (!b.availabilityDomain || !b.shape || !b.imageId || !b.subnetId) return fjson({ error: "可用域、Shape、镜像和子网必填" }, 400);
         const taskId = hexid(), now = nowSec();
-        const payload = { availabilityDomain: b.availabilityDomain, shape: b.shape, imageId: b.imageId, subnetId: b.subnetId, displayName: b.displayName, ocpus: b.ocpus, memoryInGBs: b.memoryInGBs, bootVolumeSizeInGBs: b.bootVolumeSizeInGBs, sshPublicKey: b.sshPublicKey, assignPublicIp: b.assignPublicIp };
+        const payload = { availabilityDomain: b.availabilityDomain, shape: b.shape, imageId: b.imageId, subnetId: b.subnetId, displayName: b.displayName, ocpus: b.ocpus, memoryInGBs: b.memoryInGBs, bootVolumeSizeInGBs: b.bootVolumeSizeInGBs, sshPublicKey: b.sshPublicKey, assignPublicIp: b.assignPublicIp, assignIpv6: b.assignIpv6, rootPassword: b.rootPassword };
+        await sealLaunchPayload(env, payload);
         await env.DB.prepare("INSERT INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,interval_sec,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
           .bind(taskId, id, "launch", "running", "批量开机 " + count + " 台", JSON.stringify(payload), count, Math.max(30, Number(b.intervalSec) || 60), now, now, now).run();
         await writeTaskLog(env, taskId, id, "info", "批量开机任务已创建，目标数量 " + count);
@@ -413,16 +415,8 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       if (action === "instances" && req.method === "POST") {
         const b = await req.json() as any;
-        if (!b.availabilityDomain || !b.shape || !b.imageId || !b.subnetId || !b.displayName) return fjson({ error: "可用域、Shape、镜像、子网和名称必填" }, 400);
-        const ocpus = Number(b.ocpus || 1), memory = Number(b.memoryInGBs || 6), boot = Number(b.bootVolumeSizeInGBs || 50);
-        if (ocpus <= 0 || ocpus > 128 || memory < 1 || memory > 2048 || boot < 50 || boot > 32768) return fjson({ error: "CPU、内存或启动卷容量超出范围" }, 400);
-        const body: any = {
-          availabilityDomain: b.availabilityDomain, compartmentId: c.compartmentOCID, displayName: String(b.displayName).slice(0, 100),
-          shape: b.shape, shapeConfig: { ocpus, memoryInGBs: memory },
-          sourceDetails: { sourceType: "image", imageId: b.imageId, bootVolumeSizeInGBs: boot },
-          createVnicDetails: { subnetId: b.subnetId, assignPublicIp: b.assignPublicIp !== false }
-        };
-        if (b.sshPublicKey) body.metadata = { ssh_authorized_keys: String(b.sshPublicKey).trim() };
+        if (!b.displayName) return fjson({ error: "实例名称必填" }, 400);
+        const body = await buildLaunchBody(env, c, b, "Ounerk-instance");
         const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 700) }, 502);
         const item = JSON.parse(x.text); await audit(env, "INSTANCE_CREATE", item.id, { shape: b.shape, displayName: b.displayName });
@@ -989,7 +983,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       const id = hexid(), accountId = String(b.accountId || "");
       if (!await readAccount(env, accountId)) return fjson({ error: "OCI 配置不存在" }, 404);
       if (!["launch", "change-ip", "resize", "change-ipv6"].includes(b.taskType)) return fjson({ error: "不支持的任务类型" }, 400);
-      const payload = JSON.stringify(b.payload || {});
+      const payload = JSON.stringify(await sealLaunchPayload(env, { ...(b.payload || {}) }));
       const interval = Math.max(30, Math.min(3600, Number(b.intervalSec) || 60));
       await env.DB.prepare("INSERT INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,interval_sec,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .bind(id, accountId, b.taskType, "running", String(b.name || b.taskType), payload, Math.min(20, Math.max(1, Number(b.targetCount) || 1)), interval, nowSec(), nowSec(), nowSec()).run();
@@ -1206,14 +1200,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const p = JSON.parse(task.payload_json || "{}");
       let result: any = null;
       if (task.task_type === "launch") {
-        const body = {
-          availabilityDomain: p.availabilityDomain, compartmentId: c.compartmentOCID,
-          displayName: p.displayName || ("Ounerk-" + task.id.slice(0, 6)),
-          shape: p.shape, shapeConfig: { ocpus: Number(p.ocpus || 1), memoryInGBs: Number(p.memoryInGBs || 6) },
-          sourceDetails: { sourceType: "image", imageId: p.imageId, bootVolumeSizeInGBs: Number(p.bootVolumeSizeInGBs || 50) },
-          createVnicDetails: { subnetId: p.subnetId, assignPublicIp: p.assignPublicIp !== false },
-          ...(p.sshPublicKey ? { metadata: { ssh_authorized_keys: p.sshPublicKey } } : {})
-        };
+        const body = await buildLaunchBody(env, c, p, "Ounerk-" + task.id.slice(0, 6));
         const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
         if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
         result = JSON.parse(x.text);
@@ -1235,6 +1222,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       }
       const count = Number(task.success_count || 0) + 1;
       await writeTaskLog(env, task.id, task.account_id, "success", "任务执行成功", JSON.stringify(result));
+      if (task.task_type === "launch") await notifyTelegram(env, "Ounerk 开机成功：" + (result?.displayName || "") + "（" + (result?.shape || "") + "）").catch(() => false);
+      if (task.task_type === "change-ip" && result?.ip) await notifyTelegram(env, "Ounerk 换 IP 成功：" + result.ip).catch(() => false);
       if (count >= Number(task.target_count || 1)) {
         await env.DB.prepare("UPDATE tasks SET status='completed',success_count=?,last_message=?,last_error=NULL,locked_until=NULL,updated_at=? WHERE id=?")
           .bind(count, "任务完成", nowSec(), task.id).run();
@@ -1246,9 +1235,12 @@ export async function scheduledOciTasks(env: FeatureEnv) {
     } catch (e) {
       const message = errText(e);
       const attempts = Number(task.attempt_count || 0) + 1;
-      const backoff = Math.min(3600, Math.max(30, Number(task.interval_sec || 60)) * Math.pow(2, Math.min(attempts - 1, 5)));
+      const interval = Math.max(30, Number(task.interval_sec || 60));
       const capacity = /capacity|outofhost|insufficientcapacity|out of host/i.test(message);
-      const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|InvalidKey/i.test(message);
+      const throttled = /TooManyRequests|\b429\b|rate/i.test(message);
+      const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity;
+      // 容量不足按用户设定的间隔稳定重试（抢机场景）；限流和其他错误才指数退避
+      const backoff = capacity ? interval : Math.min(throttled ? 1800 : 600, interval * Math.pow(2, Math.min(attempts - 1, 4)));
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", message);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?")
         .bind(permanent ? "failed" : "running", attempts, nowSec()+backoff, message, capacity ? "容量不足，稍后自动重试" : "执行失败，稍后重试", nowSec(), task.id).run();
