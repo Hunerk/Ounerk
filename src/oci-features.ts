@@ -172,7 +172,7 @@ function base32Encode(data: Uint8Array) {
 }
 function base32Decode(text: string) {
   let bits = 0, value = 0; const out: number[] = [];
-  for (const ch of text.toUpperCase().replace(/=|\\s/g, "")) {
+  for (const ch of text.toUpperCase().replace(/=|\s/g, "")) {
     const n = b32chars.indexOf(ch); if (n < 0) continue;
     value = (value << 5) | n; bits += 5;
     if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
@@ -192,7 +192,7 @@ async function totpCode(secret: string, at = Date.now()) {
 }
 export async function verifyTotp(env: FeatureEnv, code: string, pending = false) {
   const secret = await secretGet(env, pending ? "totp.pending" : "totp.active");
-  if (!secret || !/^\\d{6}$/.test(code)) return false;
+  if (!secret || !/^\d{6}$/.test(code)) return false;
   for (const offset of [-30000, 0, 30000]) if (await totpCode(secret, Date.now() + offset) === code) return true;
   return false;
 }
