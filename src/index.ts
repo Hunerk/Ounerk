@@ -29,7 +29,7 @@ async function oci(c:OciConfig,method:string,path:string,body?:string){
  const lines=["(request-target): "+method.toLowerCase()+" "+path,"host: "+host,"date: "+date];
  const headers:Record<string,string>={date};
  if(body!==undefined){const bytes=enc.encode(body);const sum=b64(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)));headers["content-type"]="application/json";headers["x-content-sha256"]=sum;lines.push("content-type: application/json","content-length: "+bytes.length,"x-content-sha256: "+sum);}
- const k=await crypto.subtle.importKey("pkcs8",pem(c.privateKey),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
+ const k=await crypto.subtle.importKey("pkcs8",pem(c.privateKey) as unknown as BufferSource,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
  const sig=b64(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",k,enc.encode(lines.join("\n")))));
  const signed=body!==undefined?"(request-target) host date content-type content-length x-content-sha256":"(request-target) host date";
  headers.authorization='Signature version="1",keyId="'+c.tenancyOCID+"/"+c.userOCID+"/"+c.fingerprint+'",algorithm="rsa-sha256",headers="'+signed+'",signature="'+sig+'"';
@@ -85,7 +85,7 @@ async function handler(req:Request,e:Env):Promise<Response>{
   let b:Partial<OciConfig>;try{b=await req.json() as Partial<OciConfig>}catch{return json({error:"配置格式错误。"},400);}
   const old=await loadConfig(e),c={...b,privateKey:b.privateKey?.trim()||old?.privateKey||""} as OciConfig;
   if(!c.tenancyOCID||!c.userOCID||!c.fingerprint||!c.region||!/^[a-z0-9-]+$/.test(c.region)||!c.compartmentOCID||!c.privateKey.includes("-----BEGIN"))return json({error:"请完整填写 OCID、Fingerprint、Region、Compartment 和 PEM 私钥。"},400);
-  try{await crypto.subtle.importKey("pkcs8",pem(c.privateKey),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);}catch{return json({error:"私钥无法解析。请使用与 OCI Fingerprint 对应的未加密 PKCS#8 PEM 私钥。"},400);}
+  try{await crypto.subtle.importKey("pkcs8",pem(c.privateKey) as unknown as BufferSource,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);}catch{return json({error:"私钥无法解析。请使用与 OCI Fingerprint 对应的未加密 PKCS#8 PEM 私钥。"},400);}
   await saveEncrypted(c,e);return json({ok:true});
  }
  if(req.method==="POST"&&u.pathname==="/api/oci/test"||req.method==="GET"&&u.pathname==="/api/instances"||req.method==="POST"&&u.pathname==="/api/instances/action"){
