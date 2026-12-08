@@ -250,9 +250,13 @@ async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reserv
   const priv = privs.find((x: any) => x.isPrimary) || privs[0];
   if (!priv?.id) throw new Error("找不到 VNIC 私网 IP");
   if (reservedId) {
+    const current = await signedRequest(c, "GET", "/20160918/publicIps/" + encodeURIComponent(reservedId));
+    if (!current.response.ok) throw new Error("读取预留 IP 失败：" + current.text.slice(0, 400));
+    const existing = JSON.parse(current.text), ip = existing.ipAddress || "";
+    if (!inCidrs(ip, cidrs)) throw new Error("预留 IPv4 不在指定 CIDR 范围内，未执行绑定");
     const put = await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(reservedId), JSON.stringify({ privateIpId: priv.id }));
     if (!put.response.ok) throw new Error("绑定预留 IP 失败：" + put.text.slice(0, 500));
-    const attached = JSON.parse(put.text), ip = attached.ipAddress || ""; if (!inCidrs(ip, cidrs)) { await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(reservedId), JSON.stringify({ privateIpId: null })); throw new Error("预留 IPv4 不在指定 CIDR 范围内"); } return { ip, privateIpId: priv.id };
+    return { ip, privateIpId: priv.id };
   }
   const old = await listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID));
   for (const ip of old) {
@@ -987,7 +991,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       const payload = JSON.stringify(b.payload || {});
       const interval = Math.max(30, Math.min(3600, Number(b.intervalSec) || 60));
       await env.DB.prepare("INSERT INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,interval_sec,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, accountId, b.taskType, "running", String(b.name || b.taskType), payload, Math.max(1, Number(b.targetCount) || 1), interval, nowSec(), nowSec(), nowSec()).run();
+        .bind(id, accountId, b.taskType, "running", String(b.name || b.taskType), payload, Math.min(20, Math.max(1, Number(b.targetCount) || 1)), interval, nowSec(), nowSec(), nowSec()).run();
       await writeTaskLog(env, id, accountId, "info", "任务已创建");
       return fjson({ ok: true, id }, 201);
     }
