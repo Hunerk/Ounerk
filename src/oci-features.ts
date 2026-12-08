@@ -185,7 +185,25 @@ async function getInstanceVnic(c: AccountConfig, iid: string) {
   if (!v.response.ok) throw new Error("读取 VNIC 失败：" + v.response.status);
   return JSON.parse(v.text);
 }
-async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reservedId?: string) {
+function ipv4ToInt(ip: string): number | null {
+  const p = ip.split(".");
+  if (p.length !== 4 || p.some(x => !/^\d{1,3}$/.test(x) || Number(x) > 255)) return null;
+  return p.reduce((n, x) => (n * 256 + Number(x)) >>> 0, 0);
+}
+function inCidrs(ip: string, cidrs?: string[]) {
+  if (!cidrs || !cidrs.length) return true;
+  const value = ipv4ToInt(ip);
+  if (value === null) return false;
+  return cidrs.some(c => {
+    const [base, bitsRaw] = String(c).split("/");
+    const n = ipv4ToInt(base);
+    const bits = Number(bitsRaw);
+    if (n === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+    return (value & mask) >>> 0 === (n & mask) >>> 0;
+  });
+}
+async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reservedId?: string, cidrs?: string[]) {
   const v = await getInstanceVnic(c, iid);
   const vnic = v.vnic || v;
   const privs = await listAll(c, "/20160918/privateIps?vnicId=" + encodeURIComponent(vnic.id));
@@ -194,7 +212,7 @@ async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reserv
   if (reservedId) {
     const put = await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(reservedId), JSON.stringify({ privateIpId: priv.id }));
     if (!put.response.ok) throw new Error("绑定预留 IP 失败：" + put.text.slice(0, 500));
-    return { ip: JSON.parse(put.text).ipAddress || "", privateIpId: priv.id };
+    const attached = JSON.parse(put.text), ip = attached.ipAddress || ""; if (!inCidrs(ip, cidrs)) { await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(reservedId), JSON.stringify({ privateIpId: null })); throw new Error("预留 IPv4 不在指定 CIDR 范围内"); } return { ip, privateIpId: priv.id };
   }
   const old = await listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID));
   for (const ip of old) {
@@ -207,6 +225,7 @@ async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reserv
   }));
   if (!made.response.ok) throw new Error("创建 IPv4 失败：" + made.text.slice(0, 500));
   const item = JSON.parse(made.text);
+  if (!inCidrs(item.ipAddress || "", cidrs)) { if (item.id) await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(item.id)); throw new Error("新分配 IPv4 不在指定 CIDR 范围内，稍后重试"); }
   return { ip: item.ipAddress || "", publicIpId: item.id, privateIpId: priv.id };
 }
 async function changeIPv6(c: AccountConfig, iid: string, enable: boolean) {
@@ -575,7 +594,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         }
         if (sub === "change-ip" && req.method === "POST") {
           const b = await req.json() as any;
-          const r = await changeIPv4(env, c, instanceId, b.reservedIpId);
+          const r = await changeIPv4(env, c, instanceId, b.reservedIpId, b.cidrList);
           await audit(env, "INSTANCE_CHANGE_IPV4", instanceId, r);
           if (b.dnsRecord) {
             const token = await secretGet(env, "cloudflare.api_token");
@@ -653,6 +672,14 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         return fjson({ ok: true });
       }
       return fjson({ error: "账号资源接口不存在" }, 404);
+    }
+    if (u.pathname === "/api/oci-cidrs" && req.method === "GET") {
+      const region = u.searchParams.get("region") || "";
+      const r = await fetch("https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json", { cf: { cacheTtl: 3600, cacheEverything: true } } as any);
+      if (!r.ok) return fjson({ error: "获取 OCI 官方 IP 段失败：" + r.status }, 502);
+      const d = await r.json() as any;
+      const items = (d.regions || []).filter((x: any) => !region || x.region === region).flatMap((x: any) => (x.cidr ?? []).map((cidr: any) => ({ region: x.region, cidr: typeof cidr === "string" ? cidr : cidr.cidr })));
+      return fjson({ items });
     }
     if (u.pathname === "/api/monitoring/rules" && req.method === "GET") {
       const r = await env.DB.prepare("SELECT * FROM monitoring_rules ORDER BY created_at DESC").all();
@@ -1068,7 +1095,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
         result = JSON.parse(x.text);
       } else if (task.task_type === "change-ip") {
-        result = await changeIPv4(env, c, p.instanceId, p.reservedIpId);
+        result = await changeIPv4(env, c, p.instanceId, p.reservedIpId, p.cidrList);
         if (p.dnsRecord) {
           const token = await secretGet(env, "cloudflare.api_token");
           if (token) await syncDnsFromWorker(token, p.dnsRecord, result.ip, p.zoneId, !!p.proxied);
