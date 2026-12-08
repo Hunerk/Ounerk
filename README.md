@@ -38,7 +38,7 @@
 - Worker：`ounerk`
 - 访问地址：<https://ounerk.njinji007.workers.dev>
 - D1：`Ounerk`
-- D1 ID：`a8401e63-9c0f-41f9-8015-17ee260f7738>
+- D1 ID：`a8401e63-9c0f-41f9-8015-17ee260f7738`
 - Cron：每分钟执行任务调度与监控检查。
 
 本仓库已经绑定专用 D1。不要在当前 Cloudflare 账号重复创建数据库，也不要修改 `wrangler.toml` 中的数据库 ID。将仓库 Fork 到另一个 Cloudflare 账号时，才需要新建 D1 并替换 ID。
