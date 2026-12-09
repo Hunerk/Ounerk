@@ -34,7 +34,7 @@ const REGION_CITY = {
   "sa-saopaulo-1": "圣保罗", "sa-vinhedo-1": "维涅杜", "sa-santiago-1": "圣地亚哥", "sa-bogota-1": "波哥大",
   "mx-queretaro-1": "克雷塔罗", "af-johannesburg-1": "约翰内斯堡"
 };
-const regionLabel = (id) => REGION_CITY[String(id || "").trim().toLowerCase()] || String(id || "").trim();
+const regionLabel = (id) => { const value = String(id || "").trim().toLowerCase(); if (!/^[a-z]{2}-[a-z0-9-]+-\\d+$/.test(value)) return ""; return REGION_CITY[value] || value; };
 const ACCOUNT_TYPE = { PERSONAL: "个人", CORPORATE: "公司", CORPORATE_SUBMITTED: "公司审核中" };
 const daysSince = (iso) => { const t = Date.parse(iso || ""); return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 86400000)); };
 const planTried = new Set();
@@ -145,7 +145,7 @@ export async function accounts(box) {
         { title: "名称", render: (r) => h("b", null, r.name) }, { title: "活跃/区域", render: (r) => {
           const d = daysSince(r.plan_time_start);
           const firstLine = d !== null ? "已开通 " + d + " 天" : "";
-          const secondLine = regionLabel(r.home_region || r.region);
+          const secondLine = regionLabel(r.home_region) || regionLabel(r.region);
           const err = planErr.get(r.id);
           return h("div", { class: "small muted", style: "white-space:normal;min-width:0;text-align:left" },
             firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null),
