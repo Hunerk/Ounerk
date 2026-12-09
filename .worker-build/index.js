@@ -23166,7 +23166,6 @@ export async function accounts(box) {
             h("span", { class: "muted" }, label), h("span", { style: "text-align:right;overflow-wrap:anywhere" }, value || "\u672A\u83B7\u53D6"));
           return h("button", { class: "btn sm", style: "white-space:nowrap", onclick: () => modal({
             title: "\u8D26\u53F7\u8BE6\u60C5",
-            size: "wide",
             body: h("div", null,
               h("h3", null, (r.name || "OCI \u8D26\u53F7") + " \xB7 " + regionLabel(r.region)),
               detail("\u8D26\u53F7\u7C7B\u578B\u4E0E\u65B9\u6848", typeLabel + "\xB7" + planLabel),
@@ -23189,7 +23188,6 @@ export async function accounts(box) {
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "\u7F16\u8F91"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "\u514B\u9686\u5230\u5176\u4ED6\u533A\u57DF"),
-          h("span", { style: "flex-basis:100%;height:0" }),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "\u9009\u62E9\u533A\u95F4"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
