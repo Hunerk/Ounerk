@@ -4204,10 +4204,6 @@ var require_constants = __commonJS({
     "use strict";
     var crypto2 = require_crypto();
     var cpuInfo;
-    try {
-      cpuInfo = __require("cpu-features")();
-    } catch {
-    }
     var { bindingAvailable, CIPHER_INFO, MAC_INFO } = require_crypto2();
     var eddsaSupported = (() => {
       if (typeof crypto2.sign === "function" && typeof crypto2.verify === "function") {
@@ -4913,449 +4909,6 @@ var require_utils = __commonJS({
   }
 });
 
-// node_modules/ssh2/lib/protocol/crypto/poly1305.js
-var require_poly1305 = __commonJS({
-  "node_modules/ssh2/lib/protocol/crypto/poly1305.js"(exports, module) {
-    var createPoly1305 = (function() {
-      var _scriptDir = typeof document !== "undefined" && document.currentScript ? document.currentScript.src : void 0;
-      if (typeof __filename !== "undefined") _scriptDir = _scriptDir || __filename;
-      return (function(createPoly13052) {
-        createPoly13052 = createPoly13052 || {};
-        var b;
-        b || (b = typeof createPoly13052 !== "undefined" ? createPoly13052 : {});
-        var q, r;
-        b.ready = new Promise(function(a, c) {
-          q = a;
-          r = c;
-        });
-        var u = {}, w;
-        for (w in b) b.hasOwnProperty(w) && (u[w] = b[w]);
-        var x = "object" === typeof window, y = "function" === typeof importScripts, z = "object" === typeof process && "object" === typeof process.versions && "string" === typeof process.versions.node, B = "", C, D, E, F, G;
-        if (z) B = y ? require_path().dirname(B) + "/" : "//", C = /* @__PURE__ */ __name(function(a, c) {
-          var d = H(a);
-          if (d) return c ? d : d.toString();
-          F || (F = require_fs());
-          G || (G = require_path());
-          a = G.normalize(a);
-          return F.readFileSync(a, c ? null : "utf8");
-        }, "C"), E = /* @__PURE__ */ __name(function(a) {
-          a = C(a, true);
-          a.buffer || (a = new Uint8Array(a));
-          assert(a.buffer);
-          return a;
-        }, "E"), D = /* @__PURE__ */ __name(function(a, c, d) {
-          var e = H(a);
-          e && c(e);
-          F || (F = require_fs());
-          G || (G = require_path());
-          a = G.normalize(a);
-          F.readFile(a, function(f, l) {
-            f ? d(f) : c(l.buffer);
-          });
-        }, "D"), 1 < process.argv.length && process.argv[1].replace(/\\/g, "/"), process.argv.slice(2), b.inspect = function() {
-          return "[Emscripten Module object]";
-        };
-        else if (x || y) y ? B = self.location.href : "undefined" !== typeof document && document.currentScript && (B = document.currentScript.src), _scriptDir && (B = _scriptDir), 0 !== B.indexOf("blob:") ? B = B.substr(0, B.lastIndexOf("/") + 1) : B = "", C = /* @__PURE__ */ __name(function(a) {
-          try {
-            var c = new XMLHttpRequest();
-            c.open("GET", a, false);
-            c.send(null);
-            return c.responseText;
-          } catch (f) {
-            if (a = H(a)) {
-              c = [];
-              for (var d = 0; d < a.length; d++) {
-                var e = a[d];
-                255 < e && (ba && assert(false, "Character code " + e + " (" + String.fromCharCode(e) + ")  at offset " + d + " not in 0x00-0xFF."), e &= 255);
-                c.push(String.fromCharCode(e));
-              }
-              return c.join("");
-            }
-            throw f;
-          }
-        }, "C"), y && (E = /* @__PURE__ */ __name(function(a) {
-          try {
-            var c = new XMLHttpRequest();
-            c.open("GET", a, false);
-            c.responseType = "arraybuffer";
-            c.send(null);
-            return new Uint8Array(c.response);
-          } catch (d) {
-            if (a = H(a)) return a;
-            throw d;
-          }
-        }, "E")), D = /* @__PURE__ */ __name(function(a, c, d) {
-          var e = new XMLHttpRequest();
-          e.open("GET", a, true);
-          e.responseType = "arraybuffer";
-          e.onload = function() {
-            if (200 == e.status || 0 == e.status && e.response) c(e.response);
-            else {
-              var f = H(a);
-              f ? c(f.buffer) : d();
-            }
-          };
-          e.onerror = d;
-          e.send(null);
-        }, "D");
-        b.print || console.log.bind(console);
-        var I = b.printErr || console.warn.bind(console);
-        for (w in u) u.hasOwnProperty(w) && (b[w] = u[w]);
-        u = null;
-        var J;
-        b.wasmBinary && (J = b.wasmBinary);
-        var noExitRuntime = b.noExitRuntime || true;
-        "object" !== typeof WebAssembly && K("no native wasm support detected");
-        var L, M = false;
-        function assert(a, c) {
-          a || K("Assertion failed: " + c);
-        }
-        __name(assert, "assert");
-        function N(a) {
-          var c = b["_" + a];
-          assert(c, "Cannot call unknown function " + a + ", make sure it is exported");
-          return c;
-        }
-        __name(N, "N");
-        function ca(a, c, d, e) {
-          var f = { string: /* @__PURE__ */ __name(function(g) {
-            var p2 = 0;
-            if (null !== g && void 0 !== g && 0 !== g) {
-              var n = (g.length << 2) + 1;
-              p2 = O(n);
-              var k = p2, h = P;
-              if (0 < n) {
-                n = k + n - 1;
-                for (var v = 0; v < g.length; ++v) {
-                  var m = g.charCodeAt(v);
-                  if (55296 <= m && 57343 >= m) {
-                    var oa = g.charCodeAt(++v);
-                    m = 65536 + ((m & 1023) << 10) | oa & 1023;
-                  }
-                  if (127 >= m) {
-                    if (k >= n) break;
-                    h[k++] = m;
-                  } else {
-                    if (2047 >= m) {
-                      if (k + 1 >= n) break;
-                      h[k++] = 192 | m >> 6;
-                    } else {
-                      if (65535 >= m) {
-                        if (k + 2 >= n) break;
-                        h[k++] = 224 | m >> 12;
-                      } else {
-                        if (k + 3 >= n) break;
-                        h[k++] = 240 | m >> 18;
-                        h[k++] = 128 | m >> 12 & 63;
-                      }
-                      h[k++] = 128 | m >> 6 & 63;
-                    }
-                    h[k++] = 128 | m & 63;
-                  }
-                }
-                h[k] = 0;
-              }
-            }
-            return p2;
-          }, "string"), array: /* @__PURE__ */ __name(function(g) {
-            var p2 = O(g.length);
-            Q.set(g, p2);
-            return p2;
-          }, "array") }, l = N(a), A = [];
-          a = 0;
-          if (e) for (var t = 0; t < e.length; t++) {
-            var aa = f[d[t]];
-            aa ? (0 === a && (a = da()), A[t] = aa(e[t])) : A[t] = e[t];
-          }
-          d = l.apply(null, A);
-          d = (function(g) {
-            if ("string" === c) if (g) {
-              for (var p2 = P, n = g + NaN, k = g; p2[k] && !(k >= n); ) ++k;
-              if (16 < k - g && p2.subarray && ea) g = ea.decode(p2.subarray(g, k));
-              else {
-                for (n = ""; g < k; ) {
-                  var h = p2[g++];
-                  if (h & 128) {
-                    var v = p2[g++] & 63;
-                    if (192 == (h & 224)) n += String.fromCharCode((h & 31) << 6 | v);
-                    else {
-                      var m = p2[g++] & 63;
-                      h = 224 == (h & 240) ? (h & 15) << 12 | v << 6 | m : (h & 7) << 18 | v << 12 | m << 6 | p2[g++] & 63;
-                      65536 > h ? n += String.fromCharCode(h) : (h -= 65536, n += String.fromCharCode(55296 | h >> 10, 56320 | h & 1023));
-                    }
-                  } else n += String.fromCharCode(h);
-                }
-                g = n;
-              }
-            } else g = "";
-            else g = "boolean" === c ? !!g : g;
-            return g;
-          })(d);
-          0 !== a && fa(a);
-          return d;
-        }
-        __name(ca, "ca");
-        var ea = "undefined" !== typeof TextDecoder ? new TextDecoder("utf8") : void 0, ha, Q, P;
-        function ia() {
-          var a = L.buffer;
-          ha = a;
-          b.HEAP8 = Q = new Int8Array(a);
-          b.HEAP16 = new Int16Array(a);
-          b.HEAP32 = new Int32Array(a);
-          b.HEAPU8 = P = new Uint8Array(a);
-          b.HEAPU16 = new Uint16Array(a);
-          b.HEAPU32 = new Uint32Array(a);
-          b.HEAPF32 = new Float32Array(a);
-          b.HEAPF64 = new Float64Array(a);
-        }
-        __name(ia, "ia");
-        var R, ja = [], ka = [], la = [];
-        function ma() {
-          var a = b.preRun.shift();
-          ja.unshift(a);
-        }
-        __name(ma, "ma");
-        var S = 0, T = null, U = null;
-        b.preloadedImages = {};
-        b.preloadedAudios = {};
-        function K(a) {
-          if (b.onAbort) b.onAbort(a);
-          I(a);
-          M = true;
-          a = new WebAssembly.RuntimeError("abort(" + a + "). Build with -s ASSERTIONS=1 for more info.");
-          r(a);
-          throw a;
-        }
-        __name(K, "K");
-        var V = "data:application/octet-stream;base64,", W;
-        W = "data:application/octet-stream;base64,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";
-        if (!W.startsWith(V)) {
-          var na = W;
-          W = b.locateFile ? b.locateFile(na, B) : B + na;
-        }
-        function pa() {
-          var a = W;
-          try {
-            if (a == W && J) return new Uint8Array(J);
-            var c = H(a);
-            if (c) return c;
-            if (E) return E(a);
-            throw "both async and sync fetching of the wasm failed";
-          } catch (d) {
-            K(d);
-          }
-        }
-        __name(pa, "pa");
-        function qa() {
-          if (!J && (x || y)) {
-            if ("function" === typeof fetch && !W.startsWith("file://")) return fetch(W, { credentials: "same-origin" }).then(function(a) {
-              if (!a.ok) throw "failed to load wasm binary file at '" + W + "'";
-              return a.arrayBuffer();
-            }).catch(function() {
-              return pa();
-            });
-            if (D) return new Promise(function(a, c) {
-              D(W, function(d) {
-                a(new Uint8Array(d));
-              }, c);
-            });
-          }
-          return Promise.resolve().then(function() {
-            return pa();
-          });
-        }
-        __name(qa, "qa");
-        function X(a) {
-          for (; 0 < a.length; ) {
-            var c = a.shift();
-            if ("function" == typeof c) c(b);
-            else {
-              var d = c.m;
-              "number" === typeof d ? void 0 === c.l ? R.get(d)() : R.get(d)(c.l) : d(void 0 === c.l ? null : c.l);
-            }
-          }
-        }
-        __name(X, "X");
-        var ba = false, ra = "function" === typeof atob ? atob : function(a) {
-          var c = "", d = 0;
-          a = a.replace(/[^A-Za-z0-9\+\/=]/g, "");
-          do {
-            var e = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=".indexOf(a.charAt(d++));
-            var f = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=".indexOf(a.charAt(d++));
-            var l = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=".indexOf(a.charAt(d++));
-            var A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=".indexOf(a.charAt(d++));
-            e = e << 2 | f >> 4;
-            f = (f & 15) << 4 | l >> 2;
-            var t = (l & 3) << 6 | A;
-            c += String.fromCharCode(e);
-            64 !== l && (c += String.fromCharCode(f));
-            64 !== A && (c += String.fromCharCode(t));
-          } while (d < a.length);
-          return c;
-        };
-        function H(a) {
-          if (a.startsWith(V)) {
-            a = a.slice(V.length);
-            if ("boolean" === typeof z && z) {
-              var c = Buffer.from(a, "base64");
-              c = new Uint8Array(c.buffer, c.byteOffset, c.byteLength);
-            } else try {
-              var d = ra(a), e = new Uint8Array(d.length);
-              for (a = 0; a < d.length; ++a) e[a] = d.charCodeAt(a);
-              c = e;
-            } catch (f) {
-              throw Error("Converting base64 string to bytes failed.");
-            }
-            return c;
-          }
-        }
-        __name(H, "H");
-        var sa = { a: /* @__PURE__ */ __name(function(a) {
-          var c = P.length;
-          a >>>= 0;
-          if (2147483648 < a) return false;
-          for (var d = 1; 4 >= d; d *= 2) {
-            var e = c * (1 + 0.2 / d);
-            e = Math.min(e, a + 100663296);
-            e = Math.max(a, e);
-            0 < e % 65536 && (e += 65536 - e % 65536);
-            a: {
-              try {
-                L.grow(Math.min(2147483648, e) - ha.byteLength + 65535 >>> 16);
-                ia();
-                var f = 1;
-                break a;
-              } catch (l) {
-              }
-              f = void 0;
-            }
-            if (f) return true;
-          }
-          return false;
-        }, "a") };
-        (function() {
-          function a(f) {
-            b.asm = f.exports;
-            L = b.asm.b;
-            ia();
-            R = b.asm.j;
-            ka.unshift(b.asm.c);
-            S--;
-            b.monitorRunDependencies && b.monitorRunDependencies(S);
-            0 == S && (null !== T && (clearInterval(T), T = null), U && (f = U, U = null, f()));
-          }
-          __name(a, "a");
-          function c(f) {
-            a(f.instance);
-          }
-          __name(c, "c");
-          function d(f) {
-            return qa().then(function(l) {
-              return WebAssembly.instantiate(l, e);
-            }).then(f, function(l) {
-              I("failed to asynchronously prepare wasm: " + l);
-              K(l);
-            });
-          }
-          __name(d, "d");
-          var e = { a: sa };
-          S++;
-          b.monitorRunDependencies && b.monitorRunDependencies(S);
-          if (b.instantiateWasm) try {
-            return b.instantiateWasm(
-              e,
-              a
-            );
-          } catch (f) {
-            return I("Module.instantiateWasm callback failed with error: " + f), false;
-          }
-          (function() {
-            return J || "function" !== typeof WebAssembly.instantiateStreaming || W.startsWith(V) || W.startsWith("file://") || "function" !== typeof fetch ? d(c) : fetch(W, { credentials: "same-origin" }).then(function(f) {
-              return WebAssembly.instantiateStreaming(f, e).then(c, function(l) {
-                I("wasm streaming compile failed: " + l);
-                I("falling back to ArrayBuffer instantiation");
-                return d(c);
-              });
-            });
-          })().catch(r);
-          return {};
-        })();
-        b.___wasm_call_ctors = function() {
-          return (b.___wasm_call_ctors = b.asm.c).apply(null, arguments);
-        };
-        b._poly1305_auth = function() {
-          return (b._poly1305_auth = b.asm.d).apply(null, arguments);
-        };
-        var da = b.stackSave = function() {
-          return (da = b.stackSave = b.asm.e).apply(null, arguments);
-        }, fa = b.stackRestore = function() {
-          return (fa = b.stackRestore = b.asm.f).apply(null, arguments);
-        }, O = b.stackAlloc = function() {
-          return (O = b.stackAlloc = b.asm.g).apply(null, arguments);
-        };
-        b._malloc = function() {
-          return (b._malloc = b.asm.h).apply(null, arguments);
-        };
-        b._free = function() {
-          return (b._free = b.asm.i).apply(null, arguments);
-        };
-        b.cwrap = function(a, c, d, e) {
-          d = d || [];
-          var f = d.every(function(l) {
-            return "number" === l;
-          });
-          return "string" !== c && f && !e ? N(a) : function() {
-            return ca(a, c, d, arguments);
-          };
-        };
-        var Y;
-        U = /* @__PURE__ */ __name(function ta() {
-          Y || Z();
-          Y || (U = ta);
-        }, "ta");
-        function Z() {
-          function a() {
-            if (!Y && (Y = true, b.calledRun = true, !M)) {
-              X(ka);
-              q(b);
-              if (b.onRuntimeInitialized) b.onRuntimeInitialized();
-              if (b.postRun) for ("function" == typeof b.postRun && (b.postRun = [b.postRun]); b.postRun.length; ) {
-                var c = b.postRun.shift();
-                la.unshift(c);
-              }
-              X(la);
-            }
-          }
-          __name(a, "a");
-          if (!(0 < S)) {
-            if (b.preRun) for ("function" == typeof b.preRun && (b.preRun = [b.preRun]); b.preRun.length; ) ma();
-            X(ja);
-            0 < S || (b.setStatus ? (b.setStatus("Running..."), setTimeout(function() {
-              setTimeout(function() {
-                b.setStatus("");
-              }, 1);
-              a();
-            }, 1)) : a());
-          }
-        }
-        __name(Z, "Z");
-        b.run = Z;
-        if (b.preInit) for ("function" == typeof b.preInit && (b.preInit = [b.preInit]); 0 < b.preInit.length; ) b.preInit.pop()();
-        Z();
-        return createPoly13052.ready;
-      });
-    })();
-    if (typeof exports === "object" && typeof module === "object")
-      module.exports = createPoly1305;
-    else if (typeof define === "function" && define["amd"])
-      define([], function() {
-        return createPoly1305;
-      });
-    else if (typeof exports === "object")
-      exports["createPoly1305"] = createPoly1305;
-  }
-});
-
 // node_modules/ssh2/lib/protocol/crypto.js
 var require_crypto2 = __commonJS({
   "node_modules/ssh2/lib/protocol/crypto.js"(exports, module) {
@@ -5381,18 +4934,6 @@ var require_crypto2 = __commonJS({
     var AESGCMDecipher;
     var ChaChaPolyDecipher;
     var GenericDecipher;
-    try {
-      binding = __require("./crypto/build/Release/sshcrypto.node");
-      ({
-        AESGCMCipher,
-        ChaChaPolyCipher,
-        GenericCipher,
-        AESGCMDecipher,
-        ChaChaPolyDecipher,
-        GenericDecipher
-      } = binding);
-    } catch {
-    }
     var CIPHER_STREAM = 1 << 0;
     var CIPHER_INFO = (() => {
       function info(sslName, blockLen, keyLen, ivLen, authLen, discardLen, flags) {
@@ -6704,22 +6245,8 @@ var require_crypto2 = __commonJS({
       CIPHER_INFO,
       MAC_INFO,
       bindingAvailable: !!binding,
-      init: (() => {
-        return new Promise(async (resolve, reject) => {
-          try {
-            POLY1305_WASM_MODULE = await require_poly1305()();
-            POLY1305_RESULT_MALLOC = POLY1305_WASM_MODULE._malloc(16);
-            poly1305_auth = POLY1305_WASM_MODULE.cwrap(
-              "poly1305_auth",
-              null,
-              ["number", "array", "number", "array", "number", "array"]
-            );
-          } catch (ex) {
-            return reject(ex);
-          }
-          resolve();
-        });
-      })(),
+      init: Promise.resolve(),
+      // OUNERK_WASM_INIT_PATCHED: chacha20 is disabled in this Worker
       NullCipher,
       createCipher,
       NullDecipher,
@@ -9664,7 +9191,7 @@ var require_handlers_misc = __commonJS({
         bufferParser.init(payload, 1);
         const type = bufferParser.readString(true);
         const sender = bufferParser.readUInt32BE();
-        const window2 = bufferParser.readUInt32BE();
+        const window = bufferParser.readUInt32BE();
         const packetSize = bufferParser.readUInt32BE();
         let channelInfo;
         switch (type) {
@@ -9679,7 +9206,7 @@ var require_handlers_misc = __commonJS({
               channelInfo = {
                 type,
                 sender,
-                window: window2,
+                window,
                 packetSize,
                 data: { destIP, destPort, srcIP, srcPort }
               };
@@ -9694,7 +9221,7 @@ var require_handlers_misc = __commonJS({
               channelInfo = {
                 type,
                 sender,
-                window: window2,
+                window,
                 packetSize,
                 data: { socketPath }
               };
@@ -9708,7 +9235,7 @@ var require_handlers_misc = __commonJS({
               channelInfo = {
                 type,
                 sender,
-                window: window2,
+                window,
                 packetSize,
                 data: { srcIP, srcPort }
               };
@@ -9719,7 +9246,7 @@ var require_handlers_misc = __commonJS({
             channelInfo = {
               type,
               sender,
-              window: window2,
+              window,
               packetSize,
               data: {}
             };
@@ -9748,7 +9275,7 @@ var require_handlers_misc = __commonJS({
         bufferParser.init(payload, 1);
         const recipient = bufferParser.readUInt32BE();
         const sender = bufferParser.readUInt32BE();
-        const window2 = bufferParser.readUInt32BE();
+        const window = bufferParser.readUInt32BE();
         const packetSize = bufferParser.readUInt32BE();
         const data = bufferParser.avail() ? bufferParser.readRaw() : void 0;
         bufferParser.clear();
@@ -9763,7 +9290,7 @@ var require_handlers_misc = __commonJS({
         );
         const handler2 = self2._handlers.CHANNEL_OPEN_CONFIRMATION;
         if (handler2)
-          handler2(self2, { recipient, sender, window: window2, packetSize, data });
+          handler2(self2, { recipient, sender, window, packetSize, data });
       },
       [MESSAGE.CHANNEL_OPEN_FAILURE]: (self2, payload) => {
         bufferParser.init(payload, 1);
@@ -16577,15 +16104,15 @@ var require_Channel = __commonJS({
         const outgoing = channel.outgoing;
         const packetSize = outgoing.packetSize;
         const id = outgoing.id;
-        let window2 = outgoing.window;
+        let window = outgoing.window;
         const len = data.length;
         let p2 = 0;
         if (outgoing.state !== "open")
           return;
-        while (len - p2 > 0 && window2 > 0) {
+        while (len - p2 > 0 && window > 0) {
           let sliceLen = len - p2;
-          if (sliceLen > window2)
-            sliceLen = window2;
+          if (sliceLen > window)
+            sliceLen = window;
           if (sliceLen > packetSize)
             sliceLen = packetSize;
           if (p2 === 0 && sliceLen === len)
@@ -16593,11 +16120,11 @@ var require_Channel = __commonJS({
           else
             protocol.channelExtData(id, bufferSlice(data, p2, p2 + sliceLen), STDERR);
           p2 += sliceLen;
-          window2 -= sliceLen;
+          window -= sliceLen;
         }
-        outgoing.window = window2;
+        outgoing.window = window;
         if (len - p2 > 0) {
-          if (window2 === 0)
+          if (window === 0)
             channel._waitWindow = true;
           if (p2 > 0)
             channel._chunkErr = bufferSlice(data, p2, len);
@@ -16662,15 +16189,15 @@ var require_Channel = __commonJS({
         const outgoing = this.outgoing;
         const packetSize = outgoing.packetSize;
         const id = outgoing.id;
-        let window2 = outgoing.window;
+        let window = outgoing.window;
         const len = data.length;
         let p2 = 0;
         if (outgoing.state !== "open")
           return;
-        while (len - p2 > 0 && window2 > 0) {
+        while (len - p2 > 0 && window > 0) {
           let sliceLen = len - p2;
-          if (sliceLen > window2)
-            sliceLen = window2;
+          if (sliceLen > window)
+            sliceLen = window;
           if (sliceLen > packetSize)
             sliceLen = packetSize;
           if (p2 === 0 && sliceLen === len)
@@ -16678,11 +16205,11 @@ var require_Channel = __commonJS({
           else
             protocol.channelData(id, bufferSlice(data, p2, p2 + sliceLen));
           p2 += sliceLen;
-          window2 -= sliceLen;
+          window -= sliceLen;
         }
-        outgoing.window = window2;
+        outgoing.window = window;
         if (len - p2 > 0) {
-          if (window2 === 0)
+          if (window === 0)
             this._waitWindow = true;
           if (p2 > 0)
             this._chunk = bufferSlice(data, p2, len);
@@ -23253,9 +22780,22 @@ function join(parts) {
   return out;
 }
 __name(join, "join");
-function pem(s) {
-  const label = (s.match(/-----BEGIN ([^-]+)-----/) || [])[1] || "";
-  const raw = unb64(s.replace(/-----BEGIN [^-]+-----|-----END [^-]+-----|\s/g, ""));
+function pem(input) {
+  const s = input.replace(/^\uFEFF/, "").replace(/\r/g, "").trim();
+  if (/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\s*4,ENCRYPTED/i.test(s)) throw new Error("\u68C0\u6D4B\u5230\u52A0\u5BC6\u79C1\u94A5\u3002\u8BF7\u5728\u672C\u5730\u89E3\u5BC6\u540E\u5BFC\u5165\u672A\u52A0\u5BC6 PEM \u79C1\u94A5\u3002");
+  const m = s.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\s\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
+  if (!m) throw new Error("\u672A\u627E\u5230\u6709\u6548 PEM \u79C1\u94A5\u5757\u3002\u652F\u6301 RSA PRIVATE KEY\uFF08PKCS#1\uFF09\u548C PRIVATE KEY\uFF08PKCS#8\uFF09\u3002");
+  if (m[1] !== m[3]) throw new Error("PEM \u8D77\u6B62\u6807\u8BB0\u4E0D\u5339\u914D\u3002");
+  const label = m[1], body = m[2].replace(/\s/g, "");
+  if (label !== "RSA PRIVATE KEY" && label !== "PRIVATE KEY") throw new Error("\u4E0D\u652F\u6301 " + label + " \u683C\u5F0F\uFF1B\u8BF7\u4F7F\u7528 RSA PKCS#1 \u6216 PKCS#8 PEM \u79C1\u94A5\u3002");
+  if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 === 1) throw new Error("PEM \u5185\u5BB9\u4E0D\u662F\u6709\u6548\u7684 Base64 \u7F16\u7801\u3002");
+  let raw;
+  try {
+    raw = unb64(body);
+  } catch {
+    throw new Error("PEM Base64 \u89E3\u7801\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u79C1\u94A5\u6587\u4EF6\u662F\u5426\u5B8C\u6574\u3002");
+  }
+  if (raw.length < 64) throw new Error("\u79C1\u94A5\u5185\u5BB9\u4E0D\u5B8C\u6574\u6216\u4E0D\u662F\u6709\u6548 RSA \u79C1\u94A5\u3002");
   if (label === "RSA PRIVATE KEY") {
     const oid = Uint8Array.from([6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 1, 5, 0]);
     return der2(48, join([Uint8Array.from([2, 1, 0]), der2(48, oid), der2(4, raw)]));
@@ -23354,8 +22894,8 @@ async function handler(req, e) {
     if (!c.tenancyOCID || !c.userOCID || !c.fingerprint || !c.region || !/^[a-z0-9-]+$/.test(c.region) || !c.compartmentOCID || !c.privateKey.includes("-----BEGIN")) return json({ error: "\u8BF7\u5B8C\u6574\u586B\u5199 OCID\u3001Fingerprint\u3001Region\u3001Compartment \u548C PEM \u79C1\u94A5\u3002" }, 400);
     try {
       await crypto.subtle.importKey("pkcs8", pem(c.privateKey), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-    } catch {
-      return json({ error: "\u79C1\u94A5\u65E0\u6CD5\u89E3\u6790\u3002\u8BF7\u4F7F\u7528\u4E0E OCI Fingerprint \u5BF9\u5E94\u7684\u672A\u52A0\u5BC6 PKCS#8 PEM \u79C1\u94A5\u3002" }, 400);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : "RSA \u79C1\u94A5\u89E3\u6790\u5931\u8D25\u3002\u8BF7\u68C0\u67E5 PEM \u683C\u5F0F\u53CA\u5BC6\u94A5\u5B8C\u6574\u6027\u3002" }, 400);
     }
     await saveEncrypted(c, e);
     return json({ ok: true });
