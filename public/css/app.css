@@ -76,3 +76,10 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .side.collapsed a .nav-icon{font-size:19px}
 .sidebar-toggle{display:inline-flex}
 @media(max-width:860px){.sidebar-toggle{display:none}}
+
+@media(max-width:860px){
+  .side.collapsed{width:216px;padding:14px 10px}
+  .side.collapsed .brand-label,.side.collapsed .grp,.side.collapsed .nav-label{display:block}
+  .side.collapsed a{justify-content:flex-start;padding:8px 10px}
+  .side.collapsed a .nav-icon{font-size:inherit}
+}
