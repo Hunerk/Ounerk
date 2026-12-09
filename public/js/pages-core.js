@@ -31,7 +31,7 @@ function accountForm(edit) {
     { name: "privateKey", label: edit ? "私钥 PEM（留空则不修改）" : "API 私钥 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- 或 -----BEGIN PRIVATE KEY-----", full: true }
   ];
   const parseImport = (raw, inputs) => {
-    const text = String(raw || "").replace(/^\\uFEFF/, "").replace(/\\r/g, "");
+    const text = String(raw || "").replace(/^\uFEFF/, "").replace(/\r/g, "");
     const values = {};
     const aliases = {
       name: ["name", "accountname", "账号名称"], region: ["region", "regionidentifier", "区域"],
@@ -48,10 +48,10 @@ function accountForm(edit) {
       if (obj.config && typeof obj.config === "object") sources.push(obj.config);
       if (obj.credentials && typeof obj.credentials === "object") sources.push(obj.credentials);
     }
-    for (const line of text.split("\\n")) {
-      const m = line.match(/^\\s*([\\w.-]+)\\s*=\\s*(.*?)\\s*$/);
+    for (const line of text.split("\n")) {
+      const m = line.match(/^\s*([\w.-]+)\s*=\s*(.*?)\s*$/);
       if (m && !m[1].startsWith("#")) values[m[1].toLowerCase().replace(/[.-]/g, "")] = m[2].replace(/^["']|["']$/g, "");
-      const c = line.match(/^\\s*(?:export\\s+)?([\\w.-]+)\\s*:\\s*(.*?)\\s*$/);
+      const c = line.match(/^\s*(?:export\s+)?([\w.-]+)\s*:\s*(.*?)\s*$/);
       if (c) values[c[1].toLowerCase().replace(/[.-]/g, "")] = c[2].replace(/^["']|["']$/g, "");
     }
     for (const source of sources) for (const [k,v] of Object.entries(source)) values[k.toLowerCase().replace(/[_.-]/g, "")] = typeof v === "string" ? v : String(v ?? "");
@@ -59,7 +59,7 @@ function accountForm(edit) {
       const hit = keys.map(k => values[k.toLowerCase().replace(/[_.-]/g, "")]).find(v => v && v.trim());
       if (hit) inputs[field].value = hit.trim();
     }
-    const key = text.match(/-----BEGIN (?:RSA )?PRIVATE KEY-----[\\s\\S]+?-----END (?:RSA )?PRIVATE KEY-----|-----BEGIN ENCRYPTED PRIVATE KEY-----[\\s\\S]+?-----END ENCRYPTED PRIVATE KEY-----/);
+    const key = text.match(/-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA )?PRIVATE KEY-----|-----BEGIN ENCRYPTED PRIVATE KEY-----[\s\S]+?-----END ENCRYPTED PRIVATE KEY-----/);
     if (key) inputs.privateKey.value = key[0].trim();
     const count = Object.values(aliases).filter(keys => keys.some(k => values[k.toLowerCase().replace(/[_.-]/g, "")])).length + (key ? 1 : 0);
     if (!count) throw new Error("未识别到 OCI 配置字段。请粘贴 config 内容或同时选择 config 与 PEM 私钥文件。");
@@ -68,7 +68,6 @@ function accountForm(edit) {
   return formDialog(edit ? "编辑账号" : "添加 OCI 账号", f, {
     size: "wide",
     extra: (inputs) => {
-      const file = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
       const smart = h("button", { class: "btn pri sm", onclick: () => {
         const source = h("textarea", { placeholder: "粘贴 OCI config 文件内容、控制台配置片段或包含 PEM 私钥的完整文本", style: "min-height:220px;width:100%" });
         const picker = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
@@ -80,8 +79,8 @@ function accountForm(edit) {
             let raw = source.value;
             for (const f of Array.from(picker.files || [])) {
               const content = await f.text();
-              if (/\\.(?:pem|key)$/i.test(f.name) || content.includes("-----BEGIN")) raw += "\\n" + content;
-              else raw += "\\n" + content;
+              if (/\.(?:pem|key)$/i.test(f.name) || content.includes("-----BEGIN")) raw += "\n" + content;
+              else raw += "\n" + content;
             }
             const n = parseImport(raw, inputs);
             toast("已识别并填入 " + n + " 项配置", "ok");
