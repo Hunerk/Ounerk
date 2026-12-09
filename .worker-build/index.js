@@ -23292,35 +23292,51 @@ export async function launchDialog(prefill = {}) {
       const selectedOs = String(S.os.value || "").trim();
       const isUbuntu = /ubuntu/i.test(selectedOs);
       const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-      const byVersion = new Map();
-      for (const image of [...(d.items || [])].sort((a, b) =>
+      const latest = new Map();
+      const candidates = [...(d.items || [])].sort((a, b) =>
         new Date(b.timeCreated || 0).getTime() - new Date(a.timeCreated || 0).getTime()
-      )) {
-        const name = String(image.displayName || "").trim();
-        if (!name || /GPU|OKE|Cloud-Developer/i.test(name)) continue;
-        const rawOs = String(image.operatingSystem || "").trim();
-        if (selectedOs && !(isUbuntu ? /ubuntu/i.test(rawOs + " " + name) :
-          selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs + " " + name) :
-          selectedOs === "CentOS" ? /centos/i.test(rawOs + " " + name) :
-          rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
-        const version = String(image.operatingSystemVersion || name.match(/\\b\\d{2}\\.\\d{2}\\b/)?.[0] || "").trim();
-        if (!version) continue;
-        if (isUbuntu) {
-          const match = version.match(/^(\\d{2})\\.(\\d{2})$/);
-          const major = match ? Number(match[1]) : 0;
-          if (!match || major < 20 || major > 26) continue;
-        }
-        if (!byVersion.has(version)) byVersion.set(version, []);
-        const list = byVersion.get(version);
-        // OCI \u6309\u521B\u5EFA\u65F6\u95F4\u5012\u5E8F\uFF1B\u6BCF\u4E2A\u7CFB\u7EDF\u7248\u672C\u53EA\u4FDD\u7559\u6700\u65B0\u4E24\u4E2A\u5B98\u65B9\u955C\u50CF\u3002
-        if (list.length < 2) list.push(image);
-      }
-      const versions = [...byVersion.keys()].sort((a, b) => collator.compare(a, b));
-      const images = versions.flatMap(version => byVersion.get(version));
-      const options = images.map(image =>
-        h("option", { value: image.id }, String(image.displayName))
       );
-      mount(S.image, options.length ? options : h("option", { value: "" }, isUbuntu ? "OCI \u5F53\u524D Shape \u65E0\u53EF\u7528\u7684 Ubuntu 20.04\u201326.04 \u955C\u50CF" : "\u6CA1\u6709\u517C\u5BB9\u955C\u50CF"));
+      for (const image of candidates) {
+        const officialName = String(image.displayName || "").trim();
+        if (!officialName || /GPU|OKE|Cloud-Developer/i.test(officialName)) continue;
+        const rawOs = String(image.operatingSystem || "").trim();
+        if (selectedOs && !(isUbuntu ? /ubuntu/i.test(rawOs + " " + officialName) :
+          selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs + " " + officialName) :
+          selectedOs === "CentOS" ? /centos/i.test(rawOs + " " + officialName) :
+          rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
+
+        if (isUbuntu) {
+          // OCI \u539F\u59CB\u540D\u79F0\u793A\u4F8B\uFF1ACanonical-Ubuntu-22.04-aarch64-2026.11.05-0
+          // \u4E0B\u62C9\u6846\u6309\u5B98\u65B9\u540D\u79F0\u5C55\u793A\uFF0C\u4E0D\u663E\u793A\u67B6\u6784\u6784\u5EFA\u65E5\u671F\u548C\u6784\u5EFA\u5E8F\u53F7\u3002
+          const version = officialName.match(/Ubuntu[-_ ](\\d{2}\\.\\d{2})/i)?.[1]
+            || String(image.operatingSystemVersion || "").match(/^(\\d{2}\\.\\d{2})$/)?.[1];
+          if (!version || Number(version.slice(0, 2)) < 20 || Number(version.slice(0, 2)) > 26) continue;
+          const minimal = /minimal/i.test(officialName);
+          const armMinimal = minimal && /aarch64|arm64/i.test(officialName);
+          const flavor = armMinimal ? "minimal-arm64" : minimal ? "minimal" : "standard";
+          const key = version + "|" + flavor;
+          if (!latest.has(key)) {
+            const label = "Canonical Ubuntu " + version +
+              (flavor === "minimal-arm64" ? " Minimal aarch64" : flavor === "minimal" ? " Minimal" : "");
+            latest.set(key, { image, version, flavor, label });
+          }
+        } else {
+          const version = String(image.operatingSystemVersion || "").trim();
+          const key = version + "|" + officialName.replace(/-\\d{4}\\.\\d{2}\\.\\d{2}-\\d+$/, "");
+          if (!latest.has(key)) latest.set(key, { image, version, flavor: "standard", label: officialName });
+        }
+      }
+      const flavorOrder = { standard: 0, minimal: 1, "minimal-arm64": 2 };
+      const items = [...latest.values()].sort((a, b) =>
+        collator.compare(a.version, b.version) ||
+        (flavorOrder[a.flavor] ?? 9) - (flavorOrder[b.flavor] ?? 9) ||
+        collator.compare(a.label, b.label)
+      );
+      const options = items.map(({ image, label }) =>
+        h("option", { value: image.id }, label)
+      );
+      mount(S.image, options.length ? options :
+        h("option", { value: "" }, isUbuntu ? "\u5F53\u524D Shape \u6CA1\u6709\u517C\u5BB9\u7684 Ubuntu 20.04\u201326.04 \u5B98\u65B9\u955C\u50CF" : "\u6CA1\u6709\u517C\u5BB9\u955C\u50CF"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "\u52A0\u8F7D\u5931\u8D25\uFF1A" + e.message)); }
   };
   const refreshShape = () => { const flex = /\\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
