@@ -23213,7 +23213,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "\u8FD8\u6CA1\u6709 OCI \u8D26\u53F7\u3002\u70B9\u51FB\u300C\u6DFB\u52A0\u300D\uFF0C\u586B\u5199\u79DF\u6237 OCID\u3001\u7528\u6237 OCID\u3001\u6307\u7EB9\u3001Region \u4E0E\u79C1\u94A5\u3002" }));
-    const pending = items.filter((r) => !r.plan_checked_at && !planTried.has(r.id)).slice(0, 4);
+    const pending = items.filter((r) => (!r.plan_checked_at || !r.subscription_plan_number || !r.email_address || !r.registration_address) && !planTried.has(r.id)).slice(0, 4);
     if (pending.length) {
       pending.forEach((r) => planTried.add(r.id));
       Promise.all(pending.map((r) => api("/api/accounts/" + r.id + "/detect-plan", "POST").then((x) => x, (e) => { planErr.set(r.id, e?.message || String(e)); return null; })))
