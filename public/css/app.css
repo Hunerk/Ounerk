@@ -72,8 +72,11 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .layout.sidebar-collapsed .side{padding-left:8px;padding-right:8px;overflow-x:hidden}
 .layout.sidebar-collapsed .side .brand{justify-content:center;padding-left:4px;padding-right:4px}
 .layout.sidebar-collapsed .side .brand-label,
-.layout.sidebar-collapsed .side .grp,
+.layout.sidebar-collapsed .side .nav-group-label,
 .layout.sidebar-collapsed .side .nav-label{display:none}
+.layout.sidebar-collapsed .side .grp{justify-content:center;padding:9px 0}
+.layout.sidebar-collapsed .side .nav-group-left{justify-content:center;width:100%}
+.layout.sidebar-collapsed .side .nav-group-icon{width:100%;flex-basis:100%;font-size:22px}
 .layout.sidebar-collapsed .side a{justify-content:center;padding:10px 6px}
 .layout.sidebar-collapsed .side a .nav-icon{font-size:20px;width:28px;text-align:center}
 .side .nav-section{margin:2px 0}
