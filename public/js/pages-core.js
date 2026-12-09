@@ -139,12 +139,11 @@ function accountForm(edit) {
 
 export async function accounts(box) {
   const load = async () => {
-    const [{ items }] = await Promise.all([api("/api/accounts")]);
+    const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
     mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份")),
       table([
         { title: "名称", render: (r) => h("b", null, r.name) }, { title: "区域", key: "region" },
-        { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) },
-        { title: "套餐", render: (r) => {
+        { title: "注册时长/区域", render: (r) => {
           const sel = h("select", { title: "添加/测试账号时会通过 OCI 订阅接口自动识别；识别不到时可手动选择", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "套餐已更新" }) },
             [["unknown","未识别"],["free","Free Tier 免费账号"],["trial","Trial 试用"],["paid","PAYG 升级账号"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l)));
           const info = [];
@@ -153,17 +152,27 @@ export async function accounts(box) {
           const d = daysSince(r.plan_time_start); if (d !== null) info.push("已开通 " + d + " 天");
           if (r.home_region) info.push("主区 " + regionLabel(r.home_region));
           const err = planErr.get(r.id);
-          return h("div", null, sel,
-            info.length ? h("div", { class: "small muted", style: "margin-top:3px" }, info.join(" · ")) : null,
-            !info.length && !r.plan_checked_at ? h("div", { class: "small muted", style: "margin-top:3px" }, err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null);
+          return h("div", null,
+            info.length ? h("div", { class: "small muted" }, info.join(" · ")) : null,
+            !info.length && !r.plan_checked_at ? h("div", { class: "small muted" }, err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null);
+        } },
+        { title: "套餐", render: (r) => {
+          const sel = h("select", { title: "添加/测试账号时会通过 OCI 订阅接口自动识别；识别不到时可手动选择", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "套餐已更新" }) },
+            [["unknown","未识别"],["free","Free Tier 免费账号"],["trial","Trial 试用"],["paid","PAYG 升级账号"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l)));
+          return sel;
         } },
         { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
+        { title: "开机任务", render: (r) => {
+          const active = taskItems.filter((t) => t.account_id === r.id && t.task_type === "launch" && ["running", "paused"].includes(t.status));
+          return active.length ? h("div", null, active.map((t) => h("div", { class: "small", title: t.name }, h("span", null, short(t.name, 28)), h("span", { class: "muted" }, " · " + (t.status === "running" ? "运行中" : "已暂停"))))) : h("span", { class: "small muted" }, "无");
+        } },
         { title: "操作", render: (r) => h("div", { class: "row" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆到其他区域"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "选择区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) }
+        { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
     const pending = items.filter((r) => !r.plan_checked_at && !planTried.has(r.id)).slice(0, 4);
     if (pending.length) {
