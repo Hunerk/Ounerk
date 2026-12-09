@@ -23289,34 +23289,38 @@ export async function launchDialog(prefill = {}) {
       if (S.os.value) q.set("operatingSystem", S.os.value);
       q.set("shape", S.shape.value);
       const d = await api(acc() + "/images?" + q);
+      const selectedOs = String(S.os.value || "").trim();
+      const isUbuntu = /ubuntu/i.test(selectedOs);
       const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-      const latestByName = new Map();
+      const byVersion = new Map();
       for (const image of [...(d.items || [])].sort((a, b) =>
         new Date(b.timeCreated || 0).getTime() - new Date(a.timeCreated || 0).getTime()
       )) {
         const name = String(image.displayName || "").trim();
         if (!name || /GPU|OKE|Cloud-Developer/i.test(name)) continue;
         const rawOs = String(image.operatingSystem || "").trim();
-        const selectedOs = String(S.os.value || "").trim();
-        if (selectedOs && !(/ubuntu/i.test(selectedOs) ? /ubuntu/i.test(rawOs + " " + name) : selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs + " " + name) : selectedOs === "CentOS" ? /centos/i.test(rawOs + " " + name) : rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
-        const versionText = String(image.operatingSystemVersion || name.match(/\\b\\d{2}\\.\\d{2}\\b/)?.[0] || "").trim();
-        if (!versionText) continue;
-        if (/ubuntu/i.test(selectedOs || rawOs + " " + name)) {
-          const major = Number(versionText.match(/^\\d{2}/)?.[0]);
-          if (!Number.isFinite(major) || major < 20 || major > 26) continue;
+        if (selectedOs && !(isUbuntu ? /ubuntu/i.test(rawOs + " " + name) :
+          selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs + " " + name) :
+          selectedOs === "CentOS" ? /centos/i.test(rawOs + " " + name) :
+          rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
+        const version = String(image.operatingSystemVersion || name.match(/\\b\\d{2}\\.\\d{2}\\b/)?.[0] || "").trim();
+        if (!version) continue;
+        if (isUbuntu) {
+          const match = version.match(/^(\\d{2})\\.(\\d{2})$/);
+          const major = match ? Number(match[1]) : 0;
+          if (!match || major < 20 || major > 26) continue;
         }
-        // \u6309 OCI \u5B98\u65B9 displayName \u53BB\u91CD\uFF0C\u4E0D\u5408\u5E76 Minimal / Minimal aarch64 \u7B49\u4E0D\u540C\u955C\u50CF\u3002
-        if (!latestByName.has(name)) latestByName.set(name, image);
+        if (!byVersion.has(version)) byVersion.set(version, []);
+        const list = byVersion.get(version);
+        // OCI \u6309\u521B\u5EFA\u65F6\u95F4\u5012\u5E8F\uFF1B\u6BCF\u4E2A\u7CFB\u7EDF\u7248\u672C\u53EA\u4FDD\u7559\u6700\u65B0\u4E24\u4E2A\u5B98\u65B9\u955C\u50CF\u3002
+        if (list.length < 2) list.push(image);
       }
-      const images = [...latestByName.values()].sort((a, b) => {
-        const av = String(a.operatingSystemVersion || a.displayName.match(/\\b\\d{2}\\.\\d{2}\\b/)?.[0] || "");
-        const bv = String(b.operatingSystemVersion || b.displayName.match(/\\b\\d{2}\\.\\d{2}\\b/)?.[0] || "");
-        return collator.compare(av, bv) || collator.compare(a.displayName, b.displayName);
-      });
-      const options = images.map((image) =>
+      const versions = [...byVersion.keys()].sort((a, b) => collator.compare(a, b));
+      const images = versions.flatMap(version => byVersion.get(version));
+      const options = images.map(image =>
         h("option", { value: image.id }, String(image.displayName))
       );
-      mount(S.image, options.length ? options : h("option", { value: "" }, "\u6CA1\u6709\u517C\u5BB9\u955C\u50CF\uFF08\u5F53\u524D Shape \u4E0B OCI \u672A\u8FD4\u56DE 20\u201326 \u7248\u672C\uFF09"));
+      mount(S.image, options.length ? options : h("option", { value: "" }, isUbuntu ? "OCI \u5F53\u524D Shape \u65E0\u53EF\u7528\u7684 Ubuntu 20.04\u201326.04 \u955C\u50CF" : "\u6CA1\u6709\u517C\u5BB9\u955C\u50CF"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "\u52A0\u8F7D\u5931\u8D25\uFF1A" + e.message)); }
   };
   const refreshShape = () => { const flex = /\\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
