@@ -39,12 +39,12 @@ function derLength(n:number):number[]{if(n<128)return [n];const a:number[]=[];wh
 function der(tag:number,body:Uint8Array):Uint8Array{const head=Uint8Array.from([tag,...derLength(body.length)]);const out=new Uint8Array(head.length+body.length);out.set(head);out.set(body,head.length);return out;}
 function join(parts:Uint8Array[]):Uint8Array{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
 function pem(input:string):Uint8Array{
- const s=input.replace(/^\\uFEFF/,"").replace(/\\r/g,"").trim();
- if(/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\\s*4,ENCRYPTED/i.test(s))throw new Error("检测到加密私钥。请在本地解密后导入未加密 PEM 私钥。");
- const m=s.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\\s\\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
+ const s=input.replace(/^\uFEFF/,"").replace(/\r/g,"").trim();
+ if(/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\s*4,ENCRYPTED/i.test(s))throw new Error("检测到加密私钥。请在本地解密后导入未加密 PEM 私钥。");
+ const m=s.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\s\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
  if(!m)throw new Error("未找到有效 PEM 私钥块。支持 RSA PRIVATE KEY（PKCS#1）和 PRIVATE KEY（PKCS#8）。");
- if(m[1]!==m[3])throw new Error("PEM 起止标记不匹配。");
- const label=m[1],body=m[2].replace(/\\s/g,"");
+ if(m[1]!==m[3]!)throw new Error("PEM 起止标记不匹配。");
+ const label=m[1]!,body=m[2]!.replace(/\s/g,"");
  if(label!=="RSA PRIVATE KEY"&&label!=="PRIVATE KEY")throw new Error("不支持 "+label+" 格式；请使用 RSA PKCS#1 或 PKCS#8 PEM 私钥。");
  if(!body||!/^[A-Za-z0-9+/]+={0,2}$/.test(body)||body.length%4===1)throw new Error("PEM 内容不是有效的 Base64 编码。");
  let raw:Uint8Array;try{raw=unb64(body);}catch{throw new Error("PEM Base64 解码失败，请检查私钥文件是否完整。");}
