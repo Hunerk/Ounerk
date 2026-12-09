@@ -154,14 +154,32 @@ export async function accounts(box) {
         } },
         { title: "账号类型", render: (r) => {
           const type = String(r.account_type || "").toUpperCase();
-          return h("span", { class: "small", style: "white-space:nowrap" }, ACCOUNT_TYPE[type] || (type ? type : "未识别"));
+          const typeLabel = ACCOUNT_TYPE[type] || (type ? type : "未识别");
+          const planLabel = ({ free: "免费账号", paid: "付费账号", trial: "试用账号", unknown: "方案未识别" })[r.plan_type || "unknown"];
+          const detail = (label, value) => h("div", { class: "row", style: "justify-content:space-between;gap:18px;padding:8px 0;border-bottom:1px solid var(--line)" },
+            h("span", { class: "muted" }, label), h("span", { style: "text-align:right;overflow-wrap:anywhere" }, value || "未获取"));
+          return h("button", { class: "btn sm", style: "white-space:nowrap", onclick: () => modal({
+            title: "账号详情",
+            size: "wide",
+            body: h("div", null,
+              h("h3", null, (r.name || "OCI 账号") + " · " + regionLabel(r.region)),
+              detail("账号类型与方案", typeLabel + "·" + planLabel),
+              detail("主区域", regionLabel(r.home_region || r.region)),
+              detail("注册时间", r.plan_time_start ? new Date(r.plan_time_start).toLocaleString("sv-SE") : "未获取"),
+              detail("订阅编号", r.subscription_id || r.subscription_number),
+              detail("电子邮箱", r.email || r.email_address),
+              detail("注册地址", r.registration_address || r.address || "未获取"),
+              h("p", { class: "small muted" }, "订阅编号、邮箱及注册地址仅在 OCI 返回相应资料时显示；当前未获取的字段不会使用猜测值。"))
+          }) }, typeLabel + "·" + planLabel);
         } },
         { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "开机任务", render: (r) => {
           const active = taskItems.filter((t) => t.account_id === r.id && t.task_type === "launch" && ["running", "paused"].includes(t.status));
-          return active.length ? h("div", null, active.map((t) => h("div", { class: "small", title: t.name }, h("span", null, short(t.name, 28)), h("span", { class: "muted" }, " · " + (t.status === "running" ? "运行中" : "已暂停"))))) : h("span", { class: "small muted" }, "无");
+          return active.length ? h("div", null, active.map((t) => h("div", { class: "small", title: t.name },
+            h("a", { href: "#/tasks?taskId=" + encodeURIComponent(t.id), style: "text-decoration:none" }, short(t.name, 28)),
+            h("span", { class: "muted" }, " · " + (t.status === "running" ? "运行中" : "已暂停"))))) : h("span", { class: "small muted" }, "无");
         } },
-        { title: "操作", render: (r) => h("div", { class: "row", style: "max-width:260px;column-gap:6px;row-gap:6px" },
+        { title: "操作", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆到其他区域"),
@@ -496,8 +514,8 @@ export async function tasks(box) {
     const names = Object.fromEntries(store.accounts.map((a) => [a.id, a.name]));
     mount(box, h("h1", null, "任务", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先选择账号", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "＋ 新建抢机任务"), h("button", { class: "btn", onclick: load }, "刷新")),
       h("p", { class: "muted small" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"),
-      table([{ title: "任务", render: (r) => h("div", null, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " · " + (names[r.account_id] || short(r.account_id)))) },
-        { title: "状态", render: (r) => ociStatusBadge(r.status) }, { title: "进度", render: (r) => r.success_count + " / " + r.target_count + "（尝试 " + r.attempt_count + "）" },
+      table([{ title: "任务", render: (r) => h("div", { id: "task-target-" + r.id }, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " · " + (names[r.account_id] || short(r.account_id)))) },
+        { title: "创建时间", render: (r) => r.created_at ? new Date(Number(r.created_at) * 1000).toLocaleString("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-" }, { title: "状态", render: (r) => ociStatusBadge(r.status) }, { title: "进度", render: (r) => r.success_count + " / " + r.target_count + "（尝试 " + r.attempt_count + "）" },
         { title: "间隔", render: (r) => r.interval_sec + "s" }, { title: "下次", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
         { title: "最近消息", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
         { title: "操作", render: (r) => h("div", { class: "row" },
@@ -506,6 +524,11 @@ export async function tasks(box) {
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("已排队，下一轮 Cron 执行", "ok"); load(); }) }, "立即执行"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除任务？")) { await api("/api/tasks/" + r.id, "DELETE"); load(); } }) }, "删除")) }],
         t.items, { empty: "暂无任务。" }));
+    const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
+    if (targetId) {
+      const target = document.getElementById("task-target-" + targetId);
+      if (target) { target.scrollIntoView({ behavior: "smooth", block: "center" }); target.style.outline = "2px solid var(--accent)"; target.style.outlineOffset = "5px"; }
+    }
     timer = setTimeout(load, 15000);
   };
   const logs = (r) => {
