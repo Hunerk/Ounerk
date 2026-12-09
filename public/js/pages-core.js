@@ -209,25 +209,57 @@ export async function launchDialog(prefill = {}) {
     download("ounerk_" + S.name.value + "_" + k.type + ".pem", k.privateKey, "text/plain"); toast("私钥已下载，请妥善保存（服务器不保留）", "ok");
   }) }, "生成密钥对并下载私钥");
   const pwBtn = h("button", { class: "btn sm", onclick: act(async () => { S.pw.value = (await api("/api/tools/random-password")).password; }) }, "随机密码");
-  const body = h("div", null,
-    h("div", { class: "fgrid" }, lab("模式", S.mode, "full"), lab("实例名称", S.name), lab("可用域", S.ad), lab("Shape", S.shape), lab("启动卷 GB（≥47）", S.boot), flexRows,
-      lab("系统", S.os), lab("镜像", S.image, "full"), lab("子网", S.subnet, "full"), h("div", { class: "full row", style: "margin:-4px 0 10px" }, netBtn),
-      lab("SSH 公钥", S.key, "full"), h("div", { class: "full row", style: "margin:-4px 0 10px" }, keyBtn),
-      lab("root 密码", S.pw, "full"), h("div", { class: "full row", style: "margin:-4px 0 10px" }, pwBtn, h("span", { class: "small muted" }, "通过 cloud-init 启用 root 密码登录")),
-      h("label", { class: "f" }, h("div", { class: "row" }, S.pub, "分配公网 IPv4")), h("label", { class: "f" }, h("div", { class: "row" }, S.ipv6, "分配 IPv6")), taskRows));
+  const section = (title, hint, content) => h("section", { class: "launch-section" },
+    h("div", { class: "launch-section-head" }, h("strong", null, title), hint ? h("span", { class: "small muted" }, hint) : null), content);
+  const quickSpecs = h("div", { class: "launch-presets" },
+    ...[[1,6],[2,12],[4,24],[8,48]].map(([cpu,mem]) => h("button", { type:"button", class:"btn sm", onclick: () => { S.ocpus.value=cpu; S.mem.value=mem; } }, cpu + " OCPU · " + mem + " GB")));
+  const body = h("div", { class: "launch-form" },
+    section("任务设置", "选择立即创建或持续重试", h("div", { class: "fgrid" },
+      lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count))),
+    section("实例规格", "选择 Shape 与 CPU / 内存配置", h("div", { class: "fgrid" },
+      lab("Shape", S.shape), lab("启动卷容量（GB，47–32768）", S.boot),
+      h("div", { class: "full launch-spec-presets" }, quickSpecs), flexRows)),
+    section("操作系统与网络", "镜像必须与所选 Shape 兼容", h("div", { class: "fgrid" },
+      lab("操作系统", S.os), lab("镜像版本", S.image), lab("子网", S.subnet, "full"),
+      h("div", { class: "full row launch-tools" }, netBtn),
+      h("label", { class: "f" }, h("div", { class: "row" }, S.pub, "分配公网 IPv4")),
+      h("label", { class: "f" }, h("div", { class: "row" }, S.ipv6, "分配 IPv6")))),
+    section("登录配置", "SSH 公钥或 root 密码至少配置一种", h("div", { class: "fgrid" },
+      lab("SSH 公钥", S.key, "full"),
+      h("div", { class: "full row launch-tools" }, keyBtn),
+      lab("root 密码（可选）", S.pw, "full"),
+      h("div", { class: "full row launch-tools" }, pwBtn, h("span", { class: "small muted" }, "通过 cloud-init 开启 root 密码登录")))));
+  
   refreshShape(); refreshMode();
   return new Promise((resolve) => {
     let done = false;
-    modal({ title: "创建实例", size: "wide", body, onClose: () => { if (!done) resolve(false); },
-      actions: [{ label: "取消", run: (c) => { done = true; resolve(false); c(); } }, { label: "提交", cls: "pri", run: async (c) => {
+    modal({ title: prefill.mode === "task" ? "新建抢机任务" : "创建 OCI 实例", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
+      actions: [{ label: "取消", run: (c) => { done = true; resolve(false); c(); } }, { label: S.mode.value === "task" ? "创建抢机任务" : "提交创建", cls: "pri", run: async (c) => {
         const flex = /\.Flex$/i.test(S.shape.value);
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
           bootVolumeSizeInGBs: Number(S.boot.value), sshPublicKey: S.key.value.trim() || undefined, rootPassword: S.pw.value || undefined,
           assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked };
-        if (flex) { payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value); }
+        if (!payload.displayName) throw new Error("请输入实例名称");
+        if (!payload.availabilityDomain || !payload.shape) throw new Error("请选择可用域和 Shape");
         if (!payload.imageId || !payload.subnetId) throw new Error("请选择镜像与子网");
-        if (S.mode.value === "now") { await api(acc() + "/instances", "POST", payload); toast("创建请求已提交", "ok"); }
-        else { await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "开机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Number(S.interval.value) || 60 }); toast("抢机任务已创建，可在「任务」页查看日志", "ok"); }
+        if (Number(payload.bootVolumeSizeInGBs) < 47 || Number(payload.bootVolumeSizeInGBs) > 32768) throw new Error("启动卷容量需在 47–32768 GB 之间");
+        if (flex) { payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value); }
+        const createRetryTask = async () => api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
+        if (S.mode.value === "now") {
+          try {
+            await api(acc() + "/instances", "POST", payload);
+            toast("OCI 已接受创建请求", "ok");
+          } catch (e) {
+            if (!/out of host capacity|outofhostcapacity|insufficientcapacity|capacity/i.test(e?.message || String(e))) throw e;
+            await createRetryTask();
+            toast("当前 OCI 主机容量不足，已自动转为抢机任务，稍后按间隔重试", "ok");
+          }
+        } else {
+          if (!Number.isInteger(Number(S.count.value)) || Number(S.count.value) < 1 || Number(S.count.value) > 100) throw new Error("目标数量需为 1–100");
+          if (!Number.isInteger(Number(S.interval.value)) || Number(S.interval.value) < 30) throw new Error("重试间隔不能少于 30 秒");
+          await createRetryTask();
+          toast("抢机任务已创建：容量不足时会自动重试，可在任务页查看日志", "ok");
+        }
         done = true; resolve(true); c();
       } }] });
   });
