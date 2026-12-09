@@ -14,13 +14,30 @@ export type SubscriptionInfo = {
 
 const enc = encodeURIComponent;
 
-export async function detectSubscription(c: AccountConfig): Promise<SubscriptionInfo> {
-  const regs = await signedRequest(c, "GET", "/20160918/regionSubscriptions?tenancyId=" + enc(c.tenancyOCID), undefined, "identity");
-  if (!regs.response.ok) throw new Error("读取区域订阅失败 " + regs.response.status + ": " + regs.text.slice(0, 200));
-  const list = JSON.parse(regs.text) as Array<{ regionName: string; isHomeRegion?: boolean }>;
-  const home = list.find((r) => r.isHomeRegion)?.regionName;
-  if (!home) throw new Error("未找到主区域（Home Region）");
+/** 主区域：优先读区域订阅列表；没有权限时回退到“租户信息的 homeRegionKey + 区域目录”。 */
+async function findHomeRegion(c: AccountConfig): Promise<string> {
+  const regs = await signedRequest(c, "GET", "/20160918/tenancies/" + enc(c.tenancyOCID) + "/regionSubscriptions", undefined, "identity");
+  if (regs.response.ok) {
+    const list = JSON.parse(regs.text) as Array<{ regionName: string; isHomeRegion?: boolean }>;
+    const home = list.find((r) => r.isHomeRegion)?.regionName;
+    if (home) return home;
+  }
+  const ten = await signedRequest(c, "GET", "/20160918/tenancies/" + enc(c.tenancyOCID), undefined, "identity");
+  if (ten.response.ok) {
+    const key = (JSON.parse(ten.text) as { homeRegionKey?: string }).homeRegionKey;
+    if (key) {
+      const rs = await signedRequest(c, "GET", "/20160918/regions", undefined, "identity");
+      if (rs.response.ok) {
+        const hit = (JSON.parse(rs.text) as Array<{ key: string; name: string }>).find((r) => r.key.toUpperCase() === key.toUpperCase());
+        if (hit) return hit.name;
+      }
+    }
+  }
+  throw new Error("无法确定主区域（Home Region）：" + (regs.response.ok ? "区域订阅里没有主区域" : "读取区域订阅失败 " + regs.response.status + "，请确认 API 用户有读取租户/区域的权限"));
+}
 
+export async function detectSubscription(c: AccountConfig): Promise<SubscriptionInfo> {
+  const home = await findHomeRegion(c);
   const host = "osp-oci-integ.osp." + home + ".oci.oraclecloud.com";
   const q = "ospHomeRegion=" + enc(home) + "&compartmentId=" + enc(c.tenancyOCID);
   const ls = await signedRequest(c, "GET", "/20191001/subscriptions?" + q, undefined, "osp", host);

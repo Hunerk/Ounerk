@@ -144,7 +144,7 @@ async function migrateLegacyAccount(env: FeatureEnv) {
     .bind(id, "默认 OCI 账号", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
 }
 async function accountRows(env: FeatureEnv) {
-  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.time_start AS plan_time_start,m.upgrade_state,m.home_region FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
+  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
   return r.results || [];
 }
 export async function listAll(c: AccountConfig, path: string, service = "iaas") {
@@ -405,7 +405,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         return fjson({ items: JSON.parse(x.text) });
       }
       if (action === "regions" && req.method === "GET") {
-        const x = await signedRequest(c, "GET", "/20160918/regionSubscriptions?tenancyId=" + encodeURIComponent(c.tenancyOCID), undefined, "identity");
+        const x = await signedRequest(c, "GET", "/20160918/tenancies/" + encodeURIComponent(c.tenancyOCID) + "/regionSubscriptions", undefined, "identity");
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
         return fjson({ items: JSON.parse(x.text) });
       }
@@ -738,7 +738,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       if (action === "tenant" && req.method === "GET") {
         const [tenant, regions, users] = await Promise.all([
           signedRequest(c, "GET", "/20160918/tenancies/" + encodeURIComponent(c.tenancyOCID), undefined, "identity"),
-          signedRequest(c, "GET", "/20160918/regionSubscriptions?tenancyId=" + encodeURIComponent(c.tenancyOCID), undefined, "identity"),
+          signedRequest(c, "GET", "/20160918/tenancies/" + encodeURIComponent(c.tenancyOCID) + "/regionSubscriptions", undefined, "identity"),
           signedRequest(c, "GET", "/20160918/users?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&limit=100", undefined, "identity")
         ]);
         return fjson({

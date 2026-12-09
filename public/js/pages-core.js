@@ -38,6 +38,7 @@ const regionLabel = (id) => REGION_CITY[String(id || "").trim().toLowerCase()] |
 const ACCOUNT_TYPE = { PERSONAL: "个人", CORPORATE: "公司", CORPORATE_SUBMITTED: "公司审核中" };
 const daysSince = (iso) => { const t = Date.parse(iso || ""); return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 86400000)); };
 const planTried = new Set();
+const planErr = new Map();
 
 function accountForm(edit) {
   let lastAutoName = "";
@@ -148,23 +149,27 @@ export async function accounts(box) {
             [["unknown","未识别"],["free","Free Tier 免费账号"],["trial","Trial 试用"],["paid","PAYG 升级账号"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l)));
           const info = [];
           if (r.account_type) info.push(ACCOUNT_TYPE[r.account_type] || r.account_type);
+          else if (r.plan_checked_at) info.push("未知类型");
           const d = daysSince(r.plan_time_start); if (d !== null) info.push("已开通 " + d + " 天");
-          return h("div", null, sel, info.length ? h("div", { class: "small muted", style: "margin-top:3px" }, info.join(" · ")) : null);
+          if (r.home_region) info.push("主区 " + regionLabel(r.home_region));
+          const err = planErr.get(r.id);
+          return h("div", null, sel,
+            info.length ? h("div", { class: "small muted", style: "margin-top:3px" }, info.join(" · ")) : null,
+            !info.length && !r.plan_checked_at ? h("div", { class: "small muted", style: "margin-top:3px" }, err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null);
         } },
         { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "操作", render: (r) => h("div", { class: "row" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
-          h("button", { class: "btn sm", onclick: act(async () => { const d = await api("/api/accounts/" + r.id + "/detect-plan", "POST"); toast("识别结果：" + ({ free: "免费账号", paid: "升级账号" }[d.planType] || "未知") + (d.accountType ? "（" + (ACCOUNT_TYPE[d.accountType] || d.accountType) + "）" : ""), "ok"); await load(); }) }, "识别套餐"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆到其他区域"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "选择区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
-    const pending = items.filter((r) => (!r.plan_type || r.plan_type === "unknown") && !r.account_type && !planTried.has(r.id)).slice(0, 4);
+    const pending = items.filter((r) => !r.plan_checked_at && !planTried.has(r.id)).slice(0, 4);
     if (pending.length) {
       pending.forEach((r) => planTried.add(r.id));
-      Promise.all(pending.map((r) => api("/api/accounts/" + r.id + "/detect-plan", "POST").catch(() => null)))
-        .then((res) => { if (res.some((x) => x && x.ok)) load(); });
+      Promise.all(pending.map((r) => api("/api/accounts/" + r.id + "/detect-plan", "POST").then((x) => x, (e) => { planErr.set(r.id, e?.message || String(e)); return null; })))
+        .then(() => load());
     }
   };
   const add = async () => {
