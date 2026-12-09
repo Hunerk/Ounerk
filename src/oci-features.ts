@@ -152,7 +152,7 @@ export async function listAll(c: AccountConfig, path: string, service = "iaas") 
   for (let i = 0; i < 20; i++) {
     const sep = path.includes("?") ? "&" : "?";
     const x = await signedRequest(c, "GET", path + (next ? sep + "page=" + encodeURIComponent(next) : ""), undefined, service);
-    if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 700));
+    if (!x.response.ok) throw new Error("OCI " + x.response.status + " [" + service + "." + c.region + ".oraclecloud.com" + path + "]: " + x.text.slice(0, 700));
     const page = JSON.parse(x.text);
     out.push(...(Array.isArray(page) ? page : []));
     const h = x.response.headers.get("opc-next-page");
