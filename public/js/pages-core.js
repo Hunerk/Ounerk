@@ -227,7 +227,16 @@ export async function launchDialog(prefill = {}) {
     try {
       const q = new URLSearchParams(); if (S.os.value) q.set("operatingSystem", S.os.value); q.set("shape", S.shape.value);
       const d = await api(acc() + "/images?" + q);
-      mount(S.image, (d.items || []).length ? d.items.map((i) => h("option", { value: i.id }, (i.operatingSystemVersion ? i.operatingSystemVersion + " · " : "") + i.displayName)) : h("option", { value: "" }, "没有兼容镜像"));
+      const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+      const items = [...(d.items || [])].sort((a, b) =>
+        collator.compare(String(b.operatingSystemVersion || ""), String(a.operatingSystemVersion || "")) ||
+        collator.compare(String(b.displayName || ""), String(a.displayName || "")));
+      const options = items.map((i) => {
+        const version = String(i.operatingSystemVersion || "").trim();
+        const osName = String(i.operatingSystem || S.os.value || "").trim();
+        return h("option", { value: i.id }, version ? (osName ? osName + " " : "") + version : String(i.displayName || "自定义镜像"));
+      });
+      mount(S.image, options.length ? options : h("option", { value: "" }, "没有兼容镜像"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
   };
   const refreshShape = () => { const flex = /\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
