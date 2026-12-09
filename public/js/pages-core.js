@@ -308,7 +308,7 @@ export async function launchDialog(prefill = {}) {
         return collator.compare(av, bv) || collator.compare(a.displayName, b.displayName);
       });
       const options = images.map((image) =>
-        h("option", { value: image.id }, String(image.displayName).replace(/^Canonical\s+/i, ""))
+        h("option", { value: image.id }, String(image.displayName))
       );
       mount(S.image, options.length ? options : h("option", { value: "" }, "没有兼容镜像（当前 Shape 下 OCI 未返回 20–26 版本）"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
