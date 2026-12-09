@@ -10,6 +10,9 @@ export type SubscriptionInfo = {
   timeStart: string | null;
   upgradeState: string | null;
   homeRegion: string;
+  subscriptionPlanNumber: string | null;
+  emailAddress: string | null;
+  registrationAddress: string | null;
 };
 
 const enc = encodeURIComponent;
@@ -56,7 +59,15 @@ export async function detectSubscription(c: AccountConfig): Promise<Subscription
     accountType: typeof s.accountType === "string" ? s.accountType : null,
     timeStart: typeof s.timeStart === "string" ? s.timeStart : null,
     upgradeState: typeof s.upgradeState === "string" ? s.upgradeState : null,
-    homeRegion: home
+    homeRegion: home,
+    subscriptionPlanNumber: typeof s.subscriptionPlanNumber === "string" ? s.subscriptionPlanNumber : null,
+    emailAddress: typeof s.billingAddress?.emailAddress === "string" ? s.billingAddress.emailAddress : null,
+    registrationAddress: s.billingAddress ? [
+      s.billingAddress.firstName, s.billingAddress.lastName,
+      s.billingAddress.line1, s.billingAddress.line2, s.billingAddress.line3,
+      s.billingAddress.city, s.billingAddress.state, s.billingAddress.postalCode,
+      s.billingAddress.country
+    ].filter((v: unknown) => typeof v === "string" && v.trim()).join(", ") || null : null
   };
 }
 
@@ -64,8 +75,8 @@ export async function detectSubscription(c: AccountConfig): Promise<Subscription
 export async function detectAndStore(env: FeatureEnv, id: string, c: AccountConfig, currentPlan: string | null) {
   const info = await detectSubscription(c);
   const now = Math.floor(Date.now() / 1000);
-  await env.DB.prepare("INSERT INTO oci_account_meta(account_id,account_type,plan_raw,time_start,upgrade_state,home_region,checked_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET account_type=excluded.account_type,plan_raw=excluded.plan_raw,time_start=excluded.time_start,upgrade_state=excluded.upgrade_state,home_region=excluded.home_region,checked_at=excluded.checked_at")
-    .bind(id, info.accountType, info.planRaw, info.timeStart, info.upgradeState, info.homeRegion, now).run();
+  await env.DB.prepare("INSERT INTO oci_account_meta(account_id,account_type,plan_raw,time_start,upgrade_state,home_region,subscription_plan_number,email_address,registration_address,checked_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET account_type=excluded.account_type,plan_raw=excluded.plan_raw,time_start=excluded.time_start,upgrade_state=excluded.upgrade_state,home_region=excluded.home_region,subscription_plan_number=excluded.subscription_plan_number,email_address=excluded.email_address,registration_address=excluded.registration_address,checked_at=excluded.checked_at")
+    .bind(id, info.accountType, info.planRaw, info.timeStart, info.upgradeState, info.homeRegion, info.subscriptionPlanNumber, info.emailAddress, info.registrationAddress, now).run();
   let plan = info.planType;
   if (plan === "free" && currentPlan === "trial") plan = "unknown"; // 不覆盖手动设置的 trial
   if (plan !== "unknown") await env.DB.prepare("UPDATE oci_accounts SET plan_type=?,updated_at=? WHERE id=?").bind(plan, now, id).run();
