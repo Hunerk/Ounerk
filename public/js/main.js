@@ -47,15 +47,32 @@ function layout() {
   const sel = h("select", { title: "当前 OCI 账号", onchange: (e) => { store.accountId = e.target.value; route(); } });
   const fillSel = () => mount(sel, store.accounts.length ? store.accounts.map((a) => h("option", { value: a.id, selected: a.id === store.accountId }, a.name + " · " + a.region)) : h("option", { value: "" }, "（尚无账号）"));
   fillSel();
+  let toggle;
   const applySidebarState = (value) => {
-    layoutRoot.classList.toggle("sidebar-collapsed", !!value);
-    side.classList.toggle("collapsed", !!value);
-    localStorage.setItem("ounerk.sidebar.collapsed", value ? "1" : "0");
-    toggle.textContent = value ? "展开菜单" : "收起菜单";
-    toggle.title = value ? "展开侧栏" : "折叠侧栏";
-    toggle.setAttribute("aria-expanded", String(!value));
+    const isCollapsed = !!value;
+    layoutRoot.classList.toggle("sidebar-collapsed", isCollapsed);
+    side.classList.toggle("collapsed", isCollapsed);
+    side.style.width = isCollapsed ? "68px" : "216px";
+    side.style.minWidth = isCollapsed ? "68px" : "216px";
+    side.style.flexBasis = isCollapsed ? "68px" : "216px";
+    side.style.paddingLeft = isCollapsed ? "8px" : "10px";
+    side.style.paddingRight = isCollapsed ? "8px" : "10px";
+    side.querySelectorAll(".brand-label,.grp,.nav-label").forEach((el) => { el.style.display = isCollapsed ? "none" : ""; });
+    side.querySelectorAll("a").forEach((el) => {
+      el.style.justifyContent = isCollapsed ? "center" : "";
+      el.style.padding = isCollapsed ? "10px 6px" : "";
+      el.title = el.querySelector(".nav-label")?.textContent || el.title;
+    });
+    side.querySelectorAll(".nav-icon").forEach((el) => { el.style.width = isCollapsed ? "100%" : ""; el.style.textAlign = isCollapsed ? "center" : ""; });
+    localStorage.setItem("ounerk.sidebar.collapsed", isCollapsed ? "1" : "0");
+    if (toggle) {
+      toggle.textContent = isCollapsed ? "展开菜单" : "收起菜单";
+      toggle.title = isCollapsed ? "展开侧栏" : "折叠侧栏";
+      toggle.setAttribute("aria-expanded", String(!isCollapsed));
+    }
   };
-  const toggle = h("button", { type: "button", class: "btn sidebar-toggle", title: collapsed ? "展开侧栏" : "折叠侧栏", "aria-expanded": String(!collapsed), onclick: () => applySidebarState(!layoutRoot.classList.contains("sidebar-collapsed")) }, collapsed ? "展开菜单" : "收起菜单");
+  toggle = h("button", { type: "button", class: "btn sidebar-toggle", style: "display:inline-flex!important;visibility:visible!important;min-width:92px;justify-content:center", title: collapsed ? "展开侧栏" : "折叠侧栏", "aria-expanded": String(!collapsed), onclick: () => applySidebarState(!layoutRoot.classList.contains("sidebar-collapsed")) }, collapsed ? "展开菜单" : "收起菜单");
+  applySidebarState(collapsed);
   const top = h("div", { class: "top" },
     h("button", { class: "btn menu-btn", onclick: () => side.classList.toggle("open") }, "☰"),
     toggle, sel, h("span", { class: "sp" }),
