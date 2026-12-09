@@ -52,14 +52,14 @@ function cat(parts: Uint8Array[]) {
   let i = 0; for (const p of parts) { o.set(p, i); i += p.length; } return o;
 }
 function pkcs8(input: string) {
-  const pem = input.replace(/^\\uFEFF/, "").replace(/\\r/g, "").trim();
-  if (/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\\s*4,ENCRYPTED/i.test(pem))
+  const pem = input.replace(/^\uFEFF/, "").replace(/\r/g, "").trim();
+  if (/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\s*4,ENCRYPTED/i.test(pem))
     throw new Error("检测到加密私钥。请先在本地解密，再导入未加密 PEM 私钥。");
-  const match = pem.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\\s\\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
+  const match = pem.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\s\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
   if (!match) throw new Error("未找到有效 PEM 私钥块。支持 RSA PRIVATE KEY（PKCS#1）和 PRIVATE KEY（PKCS#8）。");
   if (match[1] !== match[3]) throw new Error("PEM 起止标记不匹配。");
   const label = match[1]!;
-  const body = match[2]!.replace(/\\s/g, "");
+  const body = match[2]!.replace(/\s/g, "");
   if (label !== "RSA PRIVATE KEY" && label !== "PRIVATE KEY")
     throw new Error("不支持 " + label + " 格式；请使用 RSA PKCS#1 或 PKCS#8 PEM 私钥。");
   if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 === 1)
