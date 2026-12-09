@@ -19,6 +19,8 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npm run typecheck
+      - name: Check frontend JavaScript syntax
+        run: for file in public/js/*.js; do node --check "$file"; done
       - name: Build deployable Worker bundle
         run: npx wrangler deploy --dry-run --outdir .worker-build
       - name: Save generated Worker bundle
