@@ -124,9 +124,15 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
     const am = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/(.+)$/);
     if (!am) return null;
     const id = am[1]!, sub = am[2]!;
-    const needsAccount = ["overview", "images", "ensure-network", "clone"].includes(sub) || /^security-lists\/[^/]+\/open-all$/.test(sub) || /^iam\/users\/[^/]+\/action$/.test(sub) || sub === "availability-domains";
+    const needsAccount = ["overview", "images", "ensure-network", "clone", "boot-volume-quota"].includes(sub) || /^security-lists\/[^/]+\/open-all$/.test(sub) || /^iam\/users\/[^/]+\/action$/.test(sub) || sub === "availability-domains";
     if (!needsAccount) return null;
 
+    if (sub === "boot-volume-quota" && req.method === "GET") {
+      const volumes = await listAll(c, "/20160918/bootVolumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100");
+      const active = volumes.filter((v: any) => v.lifecycleState !== "TERMINATED");
+      const usedBootVolumeGb = active.reduce((sum: number, v: any) => sum + Math.max(0, Number(v.sizeInGBs) || 0), 0);
+      return fjson({ source:"cloud", cloudChecked:true, usedBootVolumeGb, freeTierReferenceGb:200, remainingFreeGb:Math.max(0,200-usedBootVolumeGb), activeVolumeCount:active.length });
+    }
     if (sub === "clone" && req.method === "POST") {
       const b = await req.json() as any;
       const region = String(b.region || "").trim();
