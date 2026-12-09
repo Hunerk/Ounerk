@@ -160,3 +160,8 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 
 /* Enlarge green valid-status pills */
 .badge.ok{font-size:13px;padding:3px 12px;line-height:1.35}
+
+/* 账号详情：内容宽度自适应，字段和值统一左对齐 */
+.dlg.compact{width:fit-content;max-width:calc(100vw - 28px)}
+.dlg.compact .bd{width:fit-content;max-width:calc(100vw - 60px);box-sizing:border-box}
+.account-detail-content{width:fit-content;max-width:min(520px,calc(100vw - 64px));}
