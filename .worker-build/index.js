@@ -20313,14 +20313,14 @@ function cat(parts) {
 }
 __name(cat, "cat");
 function pkcs8(input) {
-  const pem2 = input.replace(/^\\uFEFF/, "").replace(/\\r/g, "").trim();
-  if (/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\\s*4,ENCRYPTED/i.test(pem2))
+  const pem2 = input.replace(/^\uFEFF/, "").replace(/\r/g, "").trim();
+  if (/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\s*4,ENCRYPTED/i.test(pem2))
     throw new Error("\u68C0\u6D4B\u5230\u52A0\u5BC6\u79C1\u94A5\u3002\u8BF7\u5148\u5728\u672C\u5730\u89E3\u5BC6\uFF0C\u518D\u5BFC\u5165\u672A\u52A0\u5BC6 PEM \u79C1\u94A5\u3002");
-  const match = pem2.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\\s\\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
+  const match = pem2.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\s\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
   if (!match) throw new Error("\u672A\u627E\u5230\u6709\u6548 PEM \u79C1\u94A5\u5757\u3002\u652F\u6301 RSA PRIVATE KEY\uFF08PKCS#1\uFF09\u548C PRIVATE KEY\uFF08PKCS#8\uFF09\u3002");
   if (match[1] !== match[3]) throw new Error("PEM \u8D77\u6B62\u6807\u8BB0\u4E0D\u5339\u914D\u3002");
   const label = match[1];
-  const body = match[2].replace(/\\s/g, "");
+  const body = match[2].replace(/\s/g, "");
   if (label !== "RSA PRIVATE KEY" && label !== "PRIVATE KEY")
     throw new Error("\u4E0D\u652F\u6301 " + label + " \u683C\u5F0F\uFF1B\u8BF7\u4F7F\u7528 RSA PKCS#1 \u6216 PKCS#8 PEM \u79C1\u94A5\u3002");
   if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 === 1)
