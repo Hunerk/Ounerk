@@ -23160,14 +23160,32 @@ export async function accounts(box) {
         } },
         { title: "\u8D26\u53F7\u7C7B\u578B", render: (r) => {
           const type = String(r.account_type || "").toUpperCase();
-          return h("span", { class: "small", style: "white-space:nowrap" }, ACCOUNT_TYPE[type] || (type ? type : "\u672A\u8BC6\u522B"));
+          const typeLabel = ACCOUNT_TYPE[type] || (type ? type : "\u672A\u8BC6\u522B");
+          const planLabel = ({ free: "\u514D\u8D39\u8D26\u53F7", paid: "\u4ED8\u8D39\u8D26\u53F7", trial: "\u8BD5\u7528\u8D26\u53F7", unknown: "\u65B9\u6848\u672A\u8BC6\u522B" })[r.plan_type || "unknown"];
+          const detail = (label, value) => h("div", { class: "row", style: "justify-content:space-between;gap:18px;padding:8px 0;border-bottom:1px solid var(--line)" },
+            h("span", { class: "muted" }, label), h("span", { style: "text-align:right;overflow-wrap:anywhere" }, value || "\u672A\u83B7\u53D6"));
+          return h("button", { class: "btn sm", style: "white-space:nowrap", onclick: () => modal({
+            title: "\u8D26\u53F7\u8BE6\u60C5",
+            size: "wide",
+            body: h("div", null,
+              h("h3", null, (r.name || "OCI \u8D26\u53F7") + " \xB7 " + regionLabel(r.region)),
+              detail("\u8D26\u53F7\u7C7B\u578B\u4E0E\u65B9\u6848", typeLabel + "\xB7" + planLabel),
+              detail("\u4E3B\u533A\u57DF", regionLabel(r.home_region || r.region)),
+              detail("\u6CE8\u518C\u65F6\u95F4", r.plan_time_start ? new Date(r.plan_time_start).toLocaleString("sv-SE") : "\u672A\u83B7\u53D6"),
+              detail("\u8BA2\u9605\u7F16\u53F7", r.subscription_id || r.subscription_number),
+              detail("\u7535\u5B50\u90AE\u7BB1", r.email || r.email_address),
+              detail("\u6CE8\u518C\u5730\u5740", r.registration_address || r.address || "\u672A\u83B7\u53D6"),
+              h("p", { class: "small muted" }, "\u8BA2\u9605\u7F16\u53F7\u3001\u90AE\u7BB1\u53CA\u6CE8\u518C\u5730\u5740\u4EC5\u5728 OCI \u8FD4\u56DE\u76F8\u5E94\u8D44\u6599\u65F6\u663E\u793A\uFF1B\u5F53\u524D\u672A\u83B7\u53D6\u7684\u5B57\u6BB5\u4E0D\u4F1A\u4F7F\u7528\u731C\u6D4B\u503C\u3002"))
+          }) }, typeLabel + "\xB7" + planLabel);
         } },
         { title: "\u72B6\u6001", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "\u5F00\u673A\u4EFB\u52A1", render: (r) => {
           const active = taskItems.filter((t) => t.account_id === r.id && t.task_type === "launch" && ["running", "paused"].includes(t.status));
-          return active.length ? h("div", null, active.map((t) => h("div", { class: "small", title: t.name }, h("span", null, short(t.name, 28)), h("span", { class: "muted" }, " \xB7 " + (t.status === "running" ? "\u8FD0\u884C\u4E2D" : "\u5DF2\u6682\u505C"))))) : h("span", { class: "small muted" }, "\u65E0");
+          return active.length ? h("div", null, active.map((t) => h("div", { class: "small", title: t.name },
+            h("a", { href: "#/tasks?taskId=" + encodeURIComponent(t.id), style: "text-decoration:none" }, short(t.name, 28)),
+            h("span", { class: "muted" }, " \xB7 " + (t.status === "running" ? "\u8FD0\u884C\u4E2D" : "\u5DF2\u6682\u505C"))))) : h("span", { class: "small muted" }, "\u65E0");
         } },
-        { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row", style: "max-width:260px;column-gap:6px;row-gap:6px" },
+        { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "\u7F16\u8F91"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "\u514B\u9686\u5230\u5176\u4ED6\u533A\u57DF"),
@@ -23502,8 +23520,8 @@ export async function tasks(box) {
     const names = Object.fromEntries(store.accounts.map((a) => [a.id, a.name]));
     mount(box, h("h1", null, "\u4EFB\u52A1", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("\u8BF7\u5148\u9009\u62E9\u8D26\u53F7", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "\uFF0B \u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1"), h("button", { class: "btn", onclick: load }, "\u5237\u65B0")),
       h("p", { class: "muted small" }, "\u4EFB\u52A1\u7531 Worker \u7684 Cron \u6BCF\u5206\u949F\u8C03\u5EA6\uFF08\u95F4\u9694 \u226430 \u79D2\u7684\u4EFB\u52A1\u6BCF\u5206\u949F\u5C1D\u8BD5 2 \u6B21\uFF09\u3002\u5BB9\u91CF\u4E0D\u8DB3\uFF08Out of host capacity\uFF09\u65F6\u4F1A\u6309\u8BBE\u5B9A\u95F4\u9694\u6301\u7EED\u91CD\u8BD5\uFF0C\u76F4\u5230\u6210\u529F\u6216\u624B\u52A8\u505C\u6B62\u3002"),
-      table([{ title: "\u4EFB\u52A1", render: (r) => h("div", null, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " \xB7 " + (names[r.account_id] || short(r.account_id)))) },
-        { title: "\u72B6\u6001", render: (r) => ociStatusBadge(r.status) }, { title: "\u8FDB\u5EA6", render: (r) => r.success_count + " / " + r.target_count + "\uFF08\u5C1D\u8BD5 " + r.attempt_count + "\uFF09" },
+      table([{ title: "\u4EFB\u52A1", render: (r) => h("div", { id: "task-target-" + r.id }, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " \xB7 " + (names[r.account_id] || short(r.account_id)))) },
+        { title: "\u521B\u5EFA\u65F6\u95F4", render: (r) => r.created_at ? new Date(Number(r.created_at) * 1000).toLocaleString("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-" }, { title: "\u72B6\u6001", render: (r) => ociStatusBadge(r.status) }, { title: "\u8FDB\u5EA6", render: (r) => r.success_count + " / " + r.target_count + "\uFF08\u5C1D\u8BD5 " + r.attempt_count + "\uFF09" },
         { title: "\u95F4\u9694", render: (r) => r.interval_sec + "s" }, { title: "\u4E0B\u6B21", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
         { title: "\u6700\u8FD1\u6D88\u606F", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
@@ -23512,6 +23530,11 @@ export async function tasks(box) {
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load(); }) }, "\u7ACB\u5373\u6267\u884C"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u4EFB\u52A1\uFF1F")) { await api("/api/tasks/" + r.id, "DELETE"); load(); } }) }, "\u5220\u9664")) }],
         t.items, { empty: "\u6682\u65E0\u4EFB\u52A1\u3002" }));
+    const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
+    if (targetId) {
+      const target = document.getElementById("task-target-" + targetId);
+      if (target) { target.scrollIntoView({ behavior: "smooth", block: "center" }); target.style.outline = "2px solid var(--accent)"; target.style.outlineOffset = "5px"; }
+    }
     timer = setTimeout(load, 15000);
   };
   const logs = (r) => {
