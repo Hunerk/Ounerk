@@ -142,17 +142,15 @@ export async function accounts(box) {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
     mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份")),
       table([
-        { title: "名称", render: (r) => h("b", null, r.name) }, { title: "区域", key: "region" },
-        { title: "注册时长/区域", render: (r) => {
-          const info = [];
-          if (r.account_type) info.push(ACCOUNT_TYPE[r.account_type] || r.account_type);
-          else if (r.plan_checked_at) info.push("未知类型");
-          const d = daysSince(r.plan_time_start); if (d !== null) info.push("已开通 " + d + " 天");
-          if (r.home_region) info.push("主区 " + regionLabel(r.home_region));
+        { title: "名称", render: (r) => h("b", null, r.name) }, { title: "注册时长/区域", render: (r) => {
+          const type = r.account_type ? (ACCOUNT_TYPE[r.account_type] || r.account_type) : (r.plan_checked_at ? "未知类型" : "");
+          const d = daysSince(r.plan_time_start);
+          const firstLine = [type, d !== null ? "已开通 " + d + " 天" : ""].filter(Boolean).join(" · ");
+          const secondLine = r.home_region ? "主区 " + regionLabel(r.home_region) : "";
           const err = planErr.get(r.id);
-          return h("div", null,
-            info.length ? h("div", { class: "small muted" }, info.join(" · ")) : null,
-            !info.length && !r.plan_checked_at ? h("div", { class: "small muted" }, err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null);
+          return h("div", { class: "small muted", style: "white-space:normal;min-width:112px" },
+            firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null),
+            secondLine ? h("div", { style: "white-space:nowrap" }, secondLine) : null);
         } },
         { title: "套餐", render: (r) => {
           const sel = h("select", { title: "添加/测试账号时会通过 OCI 订阅接口自动识别；识别不到时可手动选择", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "套餐已更新" }) },
