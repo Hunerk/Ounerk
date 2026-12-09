@@ -144,10 +144,14 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
     if (!c) return fjson({ error: "OCI 配置不存在" }, 404);
 
     if (sub === "boot-volume-quota" && req.method === "GET") {
-      const volumes = await listAll(c, "/20160918/bootVolumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100");
-      const active = volumes.filter((v: any) => v.lifecycleState !== "TERMINATED");
-      const usedBootVolumeGb = active.reduce((sum: number, v: any) => sum + Math.max(0, Number(v.sizeInGBs) || 0), 0);
-      return fjson({ source:"cloud", cloudChecked:true, usedBootVolumeGb, freeTierReferenceGb:200, remainingFreeGb:Math.max(0,200-usedBootVolumeGb), activeVolumeCount:active.length });
+      const [bootVolumes, blockVolumes] = await Promise.all([
+        listAll(c, "/20160918/bootVolumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100"),
+        listAll(c, "/20160918/volumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100")
+      ]);
+      const activeBoot = bootVolumes.filter((v: any) => v.lifecycleState !== "TERMINATED");
+      const activeBlock = blockVolumes.filter((v: any) => v.lifecycleState !== "TERMINATED");
+      const usedStorageGb = [...activeBoot, ...activeBlock].reduce((sum: number, v: any) => sum + Math.max(0, Number(v.sizeInGBs) || 0), 0);
+      return fjson({ source:"cloud", cloudChecked:true, usedStorageGb, freeTierReferenceGb:200, remainingFreeGb:Math.max(0,200-usedStorageGb), activeVolumeCount:activeBoot.length+activeBlock.length });
     }
 
     if (sub === "overview" && req.method === "GET") return fjson({ items: await overview(c) });
