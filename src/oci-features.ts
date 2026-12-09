@@ -1216,7 +1216,11 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       if (task.task_type === "launch") {
         const body = await buildLaunchBody(env, c, p, "Ounerk-" + task.id.slice(0, 6));
         const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
-        if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
+        if (!x.response.ok) {
+        let detail = x.text;
+        try { const parsed = JSON.parse(x.text); detail = parsed.message ? parsed.message + " [" + (parsed.code || "OCI") + "]" : x.text; } catch { /* keep raw OCI response */ }
+        throw new Error("OCI " + x.response.status + ": " + detail.slice(0, 500));
+      }
         result = JSON.parse(x.text);
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p.instanceId, p.reservedIpId, p.cidrList);
@@ -1231,7 +1235,11 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         if (p.shape) body.shape = p.shape;
         if (p.ocpus || p.memoryInGBs) body.shapeConfig = { ocpus: Number(p.ocpus), memoryInGBs: Number(p.memoryInGBs) };
         const x = await signedRequest(c, "PUT", "/20160918/instances/" + encodeURIComponent(p.instanceId), JSON.stringify(body));
-        if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
+      if (!x.response.ok) {
+        let detail = x.text;
+        try { const parsed = JSON.parse(x.text); detail = parsed.message ? parsed.message + " [" + (parsed.code || "OCI") + "]" : x.text; } catch { /* keep raw OCI response */ }
+        throw new Error("OCI " + x.response.status + ": " + detail.slice(0, 500));
+      }
         result = JSON.parse(x.text);
       }
       const count = Number(task.success_count || 0) + 1;
