@@ -243,12 +243,12 @@ export async function launchDialog(prefill = {}) {
         .sort((a, b) => collator.compare(b.version, a.version) || collator.compare(a.osName, b.osName) || variants.indexOf(a.variant) - variants.indexOf(b.variant))
         .map((group) => {
           const builds = group.items.sort((a, b) => {
-            const date = (x) => String(x.displayName || "").match(/20\\d{2}\\.\\d{2}\\.\\d{2}/)?.[0] || "";
+            const date = (x) => String(x.displayName || "").match(/20\d{2}\.\d{2}\.\d{2}/)?.[0] || "";
             return collator.compare(date(b), date(a)) || collator.compare(String(b.displayName || ""), String(a.displayName || ""));
           }).slice(0, 3);
           return h("optgroup", { label: [group.osName, group.version, group.variant].filter(Boolean).join(" · ") },
             ...builds.map((image) => {
-              const date = String(image.displayName || "").match(/20\\d{2}\\.\\d{2}\\.\\d{2}/)?.[0] || "";
+              const date = String(image.displayName || "").match(/20\d{2}\.\d{2}\.\d{2}/)?.[0] || "";
               return h("option", { value: image.id }, date ? "构建日期 " + date : String(image.displayName || image.id));
             }));
         });
