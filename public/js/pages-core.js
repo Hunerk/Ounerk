@@ -234,9 +234,11 @@ export async function launchDialog(prefill = {}) {
       );
       for (const image of images) {
         const name = String(image.displayName || "");
-        if (/GPU|OKE|Cloud-Developer|Autonomous/i.test(name)) continue;
-        const rawOs = String(image.operatingSystem || S.os.value || "").trim();
+        if (/GPU|OKE|Cloud-Developer/i.test(name)) continue;
+        const rawOs = String(image.operatingSystem || "").trim();
         const osName = /ubuntu/i.test(rawOs) ? "Ubuntu" : rawOs.replace(/^Canonical\s+/i, "");
+        const selectedOs = String(S.os.value || "").trim();
+        if (selectedOs && !(/ubuntu/i.test(selectedOs) ? /ubuntu/i.test(rawOs) : selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs) : selectedOs === "CentOS" ? /centos/i.test(rawOs) : rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
         const version = String(image.operatingSystemVersion || name.match(/\d{2}\.\d{2}/)?.[0] || "").trim();
         if (!version) continue;
         const variant = /minimal/i.test(name) ? "minimal" : "full";
@@ -254,7 +256,7 @@ export async function launchDialog(prefill = {}) {
         .sort((a, b) => collator.compare(a.osName, b.osName) || collator.compare(a.version, b.version))
         .flatMap((group) => [
           group.full ? h("option", { value: group.full.id }, group.osName + " " + group.version) : null,
-          group.minimal ? h("option", { value: group.minimal.id }, group.osName + " " + group.version + " Minimal") : null
+          group.minimal ? h("option", { value: group.minimal.id }, group.osName + " " + group.version.replace(/\s*(?:aarch64\s*)?minimal\s*$/i, "").trim() + (group.version.toLowerCase().includes("minimal") ? "" : " Minimal")) : null
         ].filter(Boolean));
       mount(S.image, options.length ? options : h("option", { value: "" }, "没有兼容镜像"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
