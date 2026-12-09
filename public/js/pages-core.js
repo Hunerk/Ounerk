@@ -186,6 +186,8 @@ export async function launchDialog(prefill = {}) {
   S.interval = inp(60, "number"); S.count = inp(1, "number");
   const flexRows = h("div", { class: "fgrid full" });
   const taskRows = h("div", { class: "fgrid full" });
+  const quickSpecs = h("div", { class: "launch-presets" },
+    ...[[1,6],[2,12],[4,24],[8,48]].map(([cpu,mem]) => h("button", { type:"button", class:"btn sm", onclick: () => { S.ocpus.value=cpu; S.mem.value=mem; } }, cpu + " OCPU · " + mem + " GB")));
   const lab = (t, el, cls = "") => h("label", { class: "f " + cls }, h("span", null, t), el);
   const refreshImages = async () => {
     mount(S.image, h("option", { value: "" }, "加载中…"));
@@ -211,8 +213,6 @@ export async function launchDialog(prefill = {}) {
   const pwBtn = h("button", { class: "btn sm", onclick: act(async () => { S.pw.value = (await api("/api/tools/random-password")).password; }) }, "随机密码");
   const section = (title, hint, content) => h("section", { class: "launch-section" },
     h("div", { class: "launch-section-head" }, h("strong", null, title), hint ? h("span", { class: "small muted" }, hint) : null), content);
-  const quickSpecs = h("div", { class: "launch-presets" },
-    ...[[1,6],[2,12],[4,24],[8,48]].map(([cpu,mem]) => h("button", { type:"button", class:"btn sm", onclick: () => { S.ocpus.value=cpu; S.mem.value=mem; } }, cpu + " OCPU · " + mem + " GB")));
   const body = h("div", { class: "launch-form" },
     section("任务设置", "选择立即创建或持续重试", h("div", { class: "fgrid" },
       lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count))),
