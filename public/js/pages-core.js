@@ -1,6 +1,7 @@
 import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";
 
 const reloadAccounts = () => window.__reloadAccounts?.();
+const ociStatusBadge = (status) => status === "valid" ? badge("有效", "ok") : stateBadge(status);
 
 /* ============================================================== 仪表盘 */
 export async function dashboard(box) {
@@ -14,7 +15,7 @@ export async function dashboard(box) {
       stat(tasks.filter((x) => x.status === "completed").length, "已完成任务", "#/tasks"), stat(tasks.filter((x) => x.status === "failed").length, "失败任务", "#/tasks")),
     h("h2", null, "账号状态"),
     table([{ title: "名称", key: "name" }, { title: "区域", key: "region" }, { title: "套餐", render: (r) => ({ free: "Free Tier", trial: "Trial", paid: "Pay As You Go / Paid", unknown: "需手动设置" }[r.plan_type || "unknown"] || "需手动设置") },
-      { title: "状态", render: (r) => stateBadge(r.status) }, { title: "最近检测", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "尚未添加 OCI 账号，点击左侧「OCI 账号」开始。" }),
+      { title: "状态", render: (r) => ociStatusBadge(r.status) }, { title: "最近检测", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "尚未添加 OCI 账号，点击左侧「OCI 账号」开始。" }),
     h("h2", null, "最近日志"),
     table([{ title: "时间", render: (r) => fmtTime(r.created_at) }, { title: "级别", render: (r) => stateBadge(r.level) }, { title: "内容", key: "message" }], (l.items || []).slice(-10).reverse(), { empty: "暂无日志" }));
 }
@@ -115,7 +116,7 @@ export async function accounts(box) {
         { title: "名称", render: (r) => h("b", null, r.name) }, { title: "区域", key: "region" },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) },
         { title: "套餐", render: (r) => h("select", { title: "OCI API 不提供可可靠识别 Free Tier / Trial / Paid 的套餐字段，请按控制台“升级和管理付款”页面选择", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "套餐已更新" }) }, [["unknown","未识别（手动选择）"],["free","Free Tier"],["trial","Trial"],["paid","Pay As You Go / Paid"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l))) },
-        { title: "状态", render: (r) => h("span", null, stateBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
+        { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "操作", render: (r) => h("div", { class: "row" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
@@ -425,7 +426,7 @@ export async function tasks(box) {
     mount(box, h("h1", null, "任务", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先选择账号", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "＋ 新建抢机任务"), h("button", { class: "btn", onclick: load }, "刷新")),
       h("p", { class: "muted small" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"),
       table([{ title: "任务", render: (r) => h("div", null, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " · " + (names[r.account_id] || short(r.account_id)))) },
-        { title: "状态", render: (r) => stateBadge(r.status) }, { title: "进度", render: (r) => r.success_count + " / " + r.target_count + "（尝试 " + r.attempt_count + "）" },
+        { title: "状态", render: (r) => ociStatusBadge(r.status) }, { title: "进度", render: (r) => r.success_count + " / " + r.target_count + "（尝试 " + r.attempt_count + "）" },
         { title: "间隔", render: (r) => r.interval_sec + "s" }, { title: "下次", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
         { title: "最近消息", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
         { title: "操作", render: (r) => h("div", { class: "row" },
