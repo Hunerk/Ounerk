@@ -997,10 +997,12 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       const id = hexid(), accountId = String(b.accountId || "");
       if (!await readAccount(env, accountId)) return fjson({ error: "OCI 配置不存在" }, 404);
       if (!["launch", "change-ip", "resize", "change-ipv6"].includes(b.taskType)) return fjson({ error: "不支持的任务类型" }, 400);
-      const payload = JSON.stringify(await sealLaunchPayload(env, { ...(b.payload || {}) }));
+      const taskPayload = { ...(b.payload || {}) };
+      if (taskPayload.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(String(taskPayload.dayGap))) return fjson({ error:"每日开机时段格式无效，应为 1-8 或留空" },400);
+      const payload = JSON.stringify(await sealLaunchPayload(env, taskPayload));
       const interval = Math.max(30, Math.min(3600, Number(b.intervalSec) || 60));
       await env.DB.prepare("INSERT INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,interval_sec,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, accountId, b.taskType, "running", String(b.name || b.taskType), payload, Math.min(20, Math.max(1, Number(b.targetCount) || 1)), interval, nowSec(), nowSec(), nowSec()).run();
+        .bind(id, accountId, b.taskType, "running", String(b.name || b.taskType), payload, Math.min(100, Math.max(1, Number(b.targetCount) || 1)), interval, nowSec(), nowSec(), nowSec()).run();
       await writeTaskLog(env, id, accountId, "info", "任务已创建");
       return fjson({ ok: true, id }, 201);
     }
@@ -1205,6 +1207,23 @@ export async function scheduledOciTasks(env: FeatureEnv) {
   const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5")
     .bind(nowSec(), nowSec()).all<any>();
   for (const task of due.results || []) {
+    try {
+      const schedule = JSON.parse(task.payload_json || "{}").dayGap;
+      const match = typeof schedule === "string" ? /^(\d{1,2})-(\d{1,2})$/.exec(schedule) : null;
+      if (match) {
+        const startHour = Number(match[1]), endHour = Number(match[2]);
+        const now = new Date();
+        const hour = now.getUTCHours() + now.getUTCMinutes()/60;
+        if (hour < startHour || hour >= endHour) {
+          const next = new Date(now);
+          if (hour >= endHour) next.setUTCDate(next.getUTCDate()+1);
+          next.setUTCHours(startHour,0,0,0);
+          await env.DB.prepare("UPDATE tasks SET next_run_at=?,updated_at=? WHERE id=?")
+            .bind(Math.floor(next.getTime()/1000), nowSec(), task.id).run();
+          continue;
+        }
+      }
+    } catch { /* malformed legacy schedule is ignored */ }
     const lock = await env.DB.prepare("UPDATE tasks SET locked_until=?,updated_at=? WHERE id=? AND (locked_until IS NULL OR locked_until<?)")
       .bind(nowSec()+110, nowSec(), task.id, nowSec()).run();
     if (!lock.meta.changes) continue;
