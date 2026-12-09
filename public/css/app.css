@@ -90,8 +90,10 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .side .nav-items{display:grid;gap:3px;padding:2px 0 6px}
 .side .nav-items[hidden]{display:none}
 .layout.sidebar-collapsed .side .nav-group-chevron{display:none}
+.side .nav-items{width:max-content;max-width:100%}
+.side .nav-items a{padding-top:7px;padding-bottom:7px}
 .side .nav-items a .nav-label{font-size:14px}
-.side .nav-items a.on{width:fit-content;max-width:100%}
+.side .nav-items a.on{width:100%;max-width:100%;box-sizing:border-box}
 .object-storage-icon{display:inline-grid;place-items:center;width:28px;height:28px;font-size:22px;line-height:1;vertical-align:middle}
 .launch-dialog{width:min(920px,calc(100vw - 28px));max-height:94vh}
 .launch-dialog .bd{padding:16px;background:var(--bg);overflow:auto}
