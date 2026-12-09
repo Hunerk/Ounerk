@@ -74,7 +74,7 @@ function pkcs8(input: string) {
   return raw;
 }
 export async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas") {
-  const host = service + "." + c.region + (service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
+  const host = service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers: Record<string, string> = { date };
@@ -96,7 +96,7 @@ export async function signedRequest(c: AccountConfig, method: string, path: stri
   return { response, text };
 }
 export async function signedBinaryRequest(c: AccountConfig, method: string, path: string, body?: Uint8Array, service = "objectstorage", contentType = "application/octet-stream") {
-  const host = service + "." + c.region + (service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
+  const host = service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers: Record<string, string> = { date };
