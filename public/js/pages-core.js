@@ -189,6 +189,8 @@ export async function launchDialog(prefill = {}) {
   };
 
   const subnets = opt.subnets || [];
+  let bootQuota = null;
+  try { bootQuota = await api(acc() + "/boot-volume-quota"); } catch { /* optional live quota */ }
   const S = {};
   const sel = (opts, val) => h("select", null, opts.map(([v, l]) => h("option", { value: v, selected: v === val }, l)));
   const inp = (v = "", type = "text", ph = "") => h("input", { type, value: v, placeholder: ph });
@@ -204,8 +206,10 @@ export async function launchDialog(prefill = {}) {
   S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
   S.key = h("textarea", { placeholder: "ssh-ed25519 AAAA…（可留空，仅用密码登录时）" }); S.key.value = prefill.sshPublicKey || "";
   S.pw = inp(prefill.rootPassword || "", "text", "可选：设置 root 密码（8-64 位）");
+  if (!prefill.rootPassword) { try { S.pw.value = (await api("/api/tools/random-password")).password; } catch { /* allow manual password entry */ } }
   S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = true;
   S.interval = inp(60, "number"); S.count = inp(1, "number");
+  S.dayGap = inp("", "text", "例如 1-8，留空全天");
   const flexRows = h("div", { class: "fgrid full" });
   const taskRows = h("div", { class: "fgrid full" });
   const templateCards = h("div", { class:"boot-template-grid" });
@@ -230,7 +234,7 @@ export async function launchDialog(prefill = {}) {
   const refreshMode = () => { taskRows.style.display = S.mode.value === "task" ? "" : "none"; };
   S.shape.onchange = refreshShape; S.os.onchange = refreshImages; S.mode.onchange = refreshMode;
   mount(flexRows, lab("OCPU 数量", S.ocpus), lab("内存 GB", S.mem), h("div", { class: "launch-spec-presets" }, quickSpecs));
-  mount(taskRows, lab("重试间隔（秒，≥30）", S.interval), lab("需要开出的数量", S.count));
+  mount(taskRows, lab("重试间隔（秒，≥30）", S.interval), lab("需要开出的数量", S.count), lab("每日开机时段（UTC 服务器时间）", S.dayGap, "full"));
   const netBtn = h("button", { class: "btn sm", onclick: act(async () => {
     const r = await api(acc() + "/ensure-network", "POST");
     const sn = r.subnet; mount(S.subnet, h("option", { value: sn.id }, sn.displayName + " (" + sn.cidrBlock + ")")); toast(r.created ? "已自动创建 VCN 与子网" : "已有可用公网子网", "ok");
@@ -246,18 +250,18 @@ export async function launchDialog(prefill = {}) {
     section("任务设置", "选择立即创建或持续重试", h("div", { class: "fgrid" },
       lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count), lab("每日开机时段（服务器时间）", S.dayGap, "full")),
     section("选择实例模板", "可按需自定义 CPU、内存与引导卷容量，再设置系统镜像、数量和开机时间。", h("div", null,
-      templateCards, h("div", { class:"fgrid boot-custom-shape" }, lab("Shape（可手动选择）", S.shape), lab("启动卷容量（GB，最低 47）", S.boot), flexRows))),
+      templateCards, h("div", { class:"fgrid boot-custom-shape" }, lab("Shape（可手动选择）", S.shape), h("div", { class:"full boot-disk-presets" }, h("div", { class:"small muted" }, "引导卷容量（GB） · 免费账号 200 GB 参考额度"), bootQuota ? h("div", { class:"small muted" }, "云端实时已用 "+bootQuota.usedBootVolumeGb+" GB · 参考剩余 "+bootQuota.remainingFreeGb+" GB / 200 GB") : h("div", { class:"small muted" }, "暂时无法读取云端引导卷用量"), h("div", { class:"launch-presets" }, ...[47,50,100,150,200].map(v=>h("button",{type:"button",class:"btn sm",onclick:()=>{S.boot.value=v;renderTemplateCards();}},v+" GB"))), lab("自定义容量",S.boot)), flexRows))),
     section("抢机策略", "仅在抢机任务模式下生效；容量不足时按间隔自动重试", taskRows),
     section("操作系统与网络", "镜像必须与所选 Shape 兼容", h("div", { class: "fgrid" },
       lab("操作系统", S.os), lab("镜像版本", S.image), lab("子网", S.subnet, "full"),
       h("div", { class: "full row launch-tools" }, netBtn),
       h("label", { class: "f" }, h("div", { class: "row" }, S.pub, "分配公网 IPv4")),
       h("label", { class: "f" }, h("div", { class: "row" }, S.ipv6, "分配 IPv6")))),
-    section("登录配置", "SSH 公钥或 root 密码至少配置一种", h("div", { class: "fgrid" },
+    section("登录配置", "已自动生成初始密码，可查看并复制；也可手动修改。", h("div", { class: "fgrid" },
       lab("SSH 公钥", S.key, "full"),
       h("div", { class: "full row launch-tools" }, keyBtn),
-      lab("root 密码（可选）", S.pw, "full"),
-      h("div", { class: "full row launch-tools" }, pwBtn, h("span", { class: "small muted" }, "通过 cloud-init 开启 root 密码登录")))));
+      lab("自动生成的初始密码", S.pw, "full"),
+      h("div", { class: "full row launch-tools" }, pwBtn, h("span", { class: "small muted" }, "密码通过 cloud-init 配置，请妥善保存")))));
   
   renderTemplateCards(); refreshShape(); refreshMode();
   return new Promise((resolve) => {
