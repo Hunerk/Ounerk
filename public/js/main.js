@@ -70,6 +70,20 @@ function layout() {
     });
   };
   setNavGroup(activeNavGroup);
+  // Measure every submenu group while visible, then apply the longest group's width globally.
+  const navWidths = [...navSections.values()].map(({ links }) => {
+    const wasHidden = links.hidden;
+    links.hidden = false;
+    links.style.position = "absolute";
+    links.style.visibility = "hidden";
+    const width = links.scrollWidth;
+    links.style.position = "";
+    links.style.visibility = "";
+    links.hidden = wasHidden;
+    return width;
+  });
+  const submenuWidth = Math.max(0, ...navWidths);
+  side.style.setProperty("--submenu-width", submenuWidth + "px");
   const collapsed = localStorage.getItem("ounerk.sidebar.collapsed") === "1";
   const layoutRoot = h("div", { class: "layout" + (collapsed ? " sidebar-collapsed" : "") });
   const sel = h("select", { title: "当前 OCI 账号", onchange: (e) => { store.accountId = e.target.value; route(); } });
