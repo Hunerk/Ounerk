@@ -22704,6 +22704,337 @@ function ensureSchema(db) {
 __name(ensureSchema, "ensureSchema");
 
 // src/index.ts
+var INLINE_UI = { "js/main.js": { "body": 'import { api, h, mount, store, toast, fail, act } from "./core.js";\nimport * as P1 from "./pages-core.js";\nimport * as P2 from "./pages-infra.js";\nimport * as P3 from "./pages-tools.js";\n\nconst NAV = [\n  ["\u6982\u89C8", [["dashboard", "\u{1F3E0}", "\u4EEA\u8868\u76D8", P1.dashboard], ["accounts", "\u{1F511}", "OCI \u8D26\u53F7", P1.accounts]]],\n  ["\u8BA1\u7B97", [["instances", "\u{1F5A5}\uFE0F", "\u5B9E\u4F8B", P1.instances], ["tasks", "\u23F1\uFE0F", "\u5F00\u673A / \u6362 IP \u4EFB\u52A1", P1.tasks]]],\n  ["\u8D44\u6E90", [["network", "\u{1F310}", "\u7F51\u7EDC", P2.network], ["storage", "\u{1F4BE}", "\u5B58\u50A8\u5377", P2.storage], ["ips", "\u{1F4CC}", "\u9884\u7559 IP", P2.reservedIps], ["objects", "\u{1FAA3}", "\u5BF9\u8C61\u5B58\u50A8", P2.objects]]],\n  ["\u8FD0\u7EF4", [["ssh", "\u2328\uFE0F", "SSH / SFTP", P3.ssh], ["console", "\u{1F4FA}", "VNC / \u4E32\u884C\u63A7\u5236\u53F0", P3.consolePage], ["dns", "\u2601\uFE0F", "Cloudflare DNS", P3.dns]]],\n  ["\u7EDF\u8BA1", [["traffic", "\u{1F4C8}", "\u6D41\u91CF\u7EDF\u8BA1", P2.traffic], ["cost", "\u{1F4B0}", "\u8D39\u7528\u5206\u6790", P2.cost], ["quotas", "\u{1F4CA}", "\u914D\u989D", P2.quotas], ["tenant", "\u{1F465}", "\u79DF\u6237 / IAM", P2.tenant]]],\n  ["\u7CFB\u7EDF", [["monitor", "\u{1F514}", "\u76D1\u63A7", P3.monitor], ["logs", "\u{1F4DC}", "\u65E5\u5FD7", P3.logs], ["settings", "\u2699\uFE0F", "\u7CFB\u7EDF\u8BBE\u7F6E", P3.settings]]]\n];\nconst ROUTES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, , l, fn]) => [k, { label: l, fn }])));\n\nconst root = document.getElementById("root");\nlet cleanup = null;\n\nfunction loginView() {\n  const pw = h("input", { type: "password", placeholder: "\u9762\u677F\u5BC6\u7801", autocomplete: "current-password", autofocus: true });\n  const code = h("input", { inputmode: "numeric", placeholder: "TOTP \u9A8C\u8BC1\u7801\uFF08\u672A\u5F00\u542F\u53EF\u7559\u7A7A\uFF09", autocomplete: "one-time-code", maxlength: "8" });\n  const submit = act(async () => {\n    await api("/api/auth/login", "POST", { password: pw.value, code: code.value.trim() });\n    boot();\n  });\n  const onEnter = (e) => { if (e.key === "Enter") submit({ currentTarget: null }); };\n  pw.addEventListener("keydown", onEnter); code.addEventListener("keydown", onEnter);\n  mount(root, h("div", { class: "login" }, h("div", { class: "card" },\n    h("div", { class: "brand" }, h("i", null, "O"), "Ounerk"),\n    h("p", { class: "muted small" }, "Oracle Cloud \u7BA1\u7406\u9762\u677F \xB7 Cloudflare Workers"),\n    h("label", { class: "f" }, h("span", null, "\u5BC6\u7801"), pw),\n    h("label", { class: "f" }, h("span", null, "\u4E8C\u6B65\u9A8C\u8BC1"), code),\n    h("button", { class: "btn pri", style: "width:100%;justify-content:center", onclick: submit }, "\u767B\u5F55"))));\n}\n\nasync function loadAccounts() {\n  try { store.accounts = (await api("/api/accounts")).items || []; } catch { store.accounts = []; }\n  if (!store.accounts.find((a) => a.id === store.accountId)) store.accountId = store.accounts[0]?.id || "";\n}\n\nfunction layout() {\n  const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "O"), h("span", { class: "brand-label" }, "Ounerk")),\n    NAV.map(([g, items]) => [h("div", { class: "grp" }, g), items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, k === "objects" ? "\u{1F5C4}\uFE0F" : ic), h("span", { class: "nav-label" }, l)))]));\n  if (localStorage.getItem("ounerk.sidebar.collapsed") === "1") side.classList.add("collapsed");\n  const sel = h("select", { title: "\u5F53\u524D OCI \u8D26\u53F7", onchange: (e) => { store.accountId = e.target.value; route(); } });\n  const fillSel = () => mount(sel, store.accounts.length ? store.accounts.map((a) => h("option", { value: a.id, selected: a.id === store.accountId }, a.name + " \xB7 " + a.region)) : h("option", { value: "" }, "\uFF08\u5C1A\u65E0\u8D26\u53F7\uFF09"));\n  fillSel();\n  const top = h("div", { class: "top" },\n    h("button", { class: "btn menu-btn", onclick: () => side.classList.toggle("open") }, "\u2630"),\n    h("button", { class: "btn sidebar-toggle", title: "\u6298\u53E0/\u5C55\u5F00\u4FA7\u680F", onclick: () => { side.classList.toggle("collapsed"); localStorage.setItem("ounerk.sidebar.collapsed", side.classList.contains("collapsed") ? "1" : "0"); } }, "\u2630"),\n    sel, h("span", { class: "sp" }),\n    h("button", { class: "btn sm", onclick: () => location.reload() }, "\u5237\u65B0"),\n    h("button", { class: "btn sm", onclick: act(async () => { await api("/api/auth/logout", "POST"); location.reload(); }) }, "\u9000\u51FA"));\n  const page = h("div", { class: "page", id: "page" });\n  mount(root, h("div", { class: "layout" }, side, h("div", { class: "main" }, top, page)));\n  window.__refreshAccountSelect = () => fillSel();\n}\n\nasync function route() {\n  if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }\n  const key = (location.hash.replace(/^#\\//, "").split("?")[0]) || "dashboard";\n  const r = ROUTES[key] || ROUTES.dashboard;\n  document.querySelectorAll(".side a").forEach((a) => a.classList.toggle("on", a.dataset.k === (ROUTES[key] ? key : "dashboard")));\n  const box = document.getElementById("page");\n  mount(box, h("div", { class: "empty" }, h("span", { class: "spin" })));\n  try { cleanup = (await r.fn(box)) || null; } catch (e) { mount(box, h("div", { class: "card" }, h("b", null, "\u52A0\u8F7D\u5931\u8D25"), h("p", null, e.message))); }\n  window.scrollTo(0, 0);\n}\nwindow.addEventListener("hashchange", route);\nwindow.__route = route;\n\nasync function boot() {\n  try {\n    const h0 = await fetch("/api/health").then((r) => r.json());\n    if (!h0.panelPasswordConfigured || !h0.sessionSecretReady || !h0.encryptionSecretReady || !h0.secretsDistinct) {\n      mount(root, h("div", { class: "login" }, h("div", { class: "card" }, h("h1", null, "\u9700\u8981\u914D\u7F6E Secrets"),\n        h("p", null, "\u8BF7\u5728 Cloudflare \u63A7\u5236\u53F0 \u2192 Workers \u2192 ounerk \u2192 Settings \u2192 Variables and Secrets \u4E2D\uFF0C\u4EE5 Secret \u7C7B\u578B\u8BBE\u7F6E\uFF1A"),\n        h("p", { class: "mono" }, "PANEL_PASSWORD\\nSESSION_SECRET\uFF08\u226532 \u4F4D\u968F\u673A\uFF09\\nKEY_ENCRYPTION_SECRET\uFF08\u226532 \u4F4D\u968F\u673A\uFF0C\u4E14\u4E0E SESSION_SECRET \u4E0D\u540C\uFF09"),\n        h("button", { class: "btn", onclick: () => location.reload() }, "\u5DF2\u914D\u7F6E\uFF0C\u91CD\u8BD5"))));\n      return;\n    }\n    await api("/api/auth/me");\n  } catch { loginView(); return; }\n  await loadAccounts();\n  layout();\n  route();\n}\nboot();\nwindow.__reloadAccounts = async () => { await loadAccounts(); window.__refreshAccountSelect?.(); };\nexport { toast, fail };\n', "type": "text/javascript; charset=utf-8" }, "js/pages-core.js": { "body": `import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";
+
+const reloadAccounts = () => window.__reloadAccounts?.();
+
+/* ============================================================== \u4EEA\u8868\u76D8 */
+export async function dashboard(box) {
+  const [a, t, l] = await Promise.all([api("/api/accounts"), api("/api/tasks"), api("/api/logs/tail")]);
+  const tasks = t.items || [], accounts = a.items || [];
+  const running = tasks.filter((x) => x.status === "running").length;
+  const stat = (n, label, href) => h("a", { href, class: "card", style: "text-decoration:none;color:inherit" }, h("div", { class: "stat" }, n), h("div", { class: "muted" }, label));
+  mount(box, h("h1", null, "\u4EEA\u8868\u76D8"),
+    h("div", { class: "grid" },
+      stat(accounts.length, "OCI \u8D26\u53F7", "#/accounts"), stat(running, "\u8FD0\u884C\u4E2D\u7684\u4EFB\u52A1", "#/tasks"),
+      stat(tasks.filter((x) => x.status === "completed").length, "\u5DF2\u5B8C\u6210\u4EFB\u52A1", "#/tasks"), stat(tasks.filter((x) => x.status === "failed").length, "\u5931\u8D25\u4EFB\u52A1", "#/tasks")),
+    h("h2", null, "\u8D26\u53F7\u72B6\u6001"),
+    table([{ title: "\u540D\u79F0", key: "name" }, { title: "\u533A\u57DF", key: "region" }, { title: "\u5957\u9910", render: (r) => r.plan_type || "unknown" },
+      { title: "\u72B6\u6001", render: (r) => stateBadge(r.status) }, { title: "\u6700\u8FD1\u68C0\u6D4B", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "\u5C1A\u672A\u6DFB\u52A0 OCI \u8D26\u53F7\uFF0C\u70B9\u51FB\u5DE6\u4FA7\u300COCI \u8D26\u53F7\u300D\u5F00\u59CB\u3002" }),
+    h("h2", null, "\u6700\u8FD1\u65E5\u5FD7"),
+    table([{ title: "\u65F6\u95F4", render: (r) => fmtTime(r.created_at) }, { title: "\u7EA7\u522B", render: (r) => stateBadge(r.level) }, { title: "\u5185\u5BB9", key: "message" }], (l.items || []).slice(-10).reverse(), { empty: "\u6682\u65E0\u65E5\u5FD7" }));
+}
+
+/* ============================================================== OCI \u8D26\u53F7 */
+function accountForm(edit) {
+  const f = [
+    { name: "name", label: "\u8D26\u53F7\u540D\u79F0", value: edit?.name, required: true },
+    { name: "region", label: "Region\uFF08\u5982 ap-tokyo-1\uFF09", value: edit?.region, required: true },
+    { name: "tenancyOCID", label: "Tenancy OCID", value: edit?.tenancy_ocid, required: !edit, full: true },
+    { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true },
+    { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true },
+    { name: "compartmentOCID", label: "Compartment OCID\uFF08\u7559\u7A7A = Tenancy \u6839\u533A\u95F4\uFF09", value: edit?.compartment_ocid, full: true },
+    { name: "privateKey", label: edit ? "\u79C1\u94A5 PEM\uFF08\u7559\u7A7A\u5219\u4E0D\u4FEE\u6539\uFF09" : "API \u79C1\u94A5 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- \u6216 -----BEGIN PRIVATE KEY-----", full: true }
+  ];
+  const parseImport = (raw, inputs) => {
+    const text = String(raw || "").replace(/^\\uFEFF/, "").replace(/\\r/g, "");
+    const values = {};
+    const aliases = {
+      name: ["name", "accountname", "\u8D26\u53F7\u540D\u79F0"], region: ["region", "regionidentifier", "\u533A\u57DF"],
+      tenancyOCID: ["tenancy", "tenancyocid", "tenancy_ocid", "\u79DF\u6237ocid"],
+      userOCID: ["user", "userocid", "user_ocid", "\u7528\u6237ocid"],
+      fingerprint: ["fingerprint", "keyfingerprint", "api_key_fingerprint", "\u6307\u7EB9"],
+      compartmentOCID: ["compartment", "compartmentocid", "compartment_ocid", "\u533A\u95F4ocid"]
+    };
+    let obj = null;
+    try { obj = JSON.parse(text); } catch {}
+    const sources = [];
+    if (obj && typeof obj === "object") {
+      sources.push(obj);
+      if (obj.config && typeof obj.config === "object") sources.push(obj.config);
+      if (obj.credentials && typeof obj.credentials === "object") sources.push(obj.credentials);
+    }
+    for (const line of text.split("\\n")) {
+      const m = line.match(/^\\s*([\\w.-]+)\\s*=\\s*(.*?)\\s*$/);
+      if (m && !m[1].startsWith("#")) values[m[1].toLowerCase().replace(/[.-]/g, "")] = m[2].replace(/^["']|["']$/g, "");
+      const c = line.match(/^\\s*(?:export\\s+)?([\\w.-]+)\\s*:\\s*(.*?)\\s*$/);
+      if (c) values[c[1].toLowerCase().replace(/[.-]/g, "")] = c[2].replace(/^["']|["']$/g, "");
+    }
+    for (const source of sources) for (const [k,v] of Object.entries(source)) values[k.toLowerCase().replace(/[_.-]/g, "")] = typeof v === "string" ? v : String(v ?? "");
+    for (const [field, keys] of Object.entries(aliases)) {
+      const hit = keys.map(k => values[k.toLowerCase().replace(/[_.-]/g, "")]).find(v => v && v.trim());
+      if (hit) inputs[field].value = hit.trim();
+    }
+    const key = text.match(/-----BEGIN (?:RSA )?PRIVATE KEY-----[\\s\\S]+?-----END (?:RSA )?PRIVATE KEY-----|-----BEGIN ENCRYPTED PRIVATE KEY-----[\\s\\S]+?-----END ENCRYPTED PRIVATE KEY-----/);
+    if (key) inputs.privateKey.value = key[0].trim();
+    const count = Object.values(aliases).filter(keys => keys.some(k => values[k.toLowerCase().replace(/[_.-]/g, "")])).length + (key ? 1 : 0);
+    if (!count) throw new Error("\u672A\u8BC6\u522B\u5230 OCI \u914D\u7F6E\u5B57\u6BB5\u3002\u8BF7\u7C98\u8D34 config \u5185\u5BB9\u6216\u540C\u65F6\u9009\u62E9 config \u4E0E PEM \u79C1\u94A5\u6587\u4EF6\u3002");
+    return count;
+  };
+  return formDialog(edit ? "\u7F16\u8F91\u8D26\u53F7" : "\u6DFB\u52A0 OCI \u8D26\u53F7", f, {
+    size: "wide",
+    extra: (inputs) => {
+      const smart = h("button", { class: "btn pri sm", onclick: () => {
+        const source = h("textarea", { placeholder: "\u7C98\u8D34 OCI config \u6587\u4EF6\u5185\u5BB9\u3001\u63A7\u5236\u53F0\u914D\u7F6E\u7247\u6BB5\u6216\u5305\u542B PEM \u79C1\u94A5\u7684\u5B8C\u6574\u6587\u672C", style: "min-height:220px;width:100%" });
+        const picker = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
+        const info = h("div", { class: "small muted" }, "\u652F\u6301 OCI config\u3001JSON\u3001key=value \u914D\u7F6E\u53CA RSA/PKCS#8 PEM\uFF1B\u79C1\u94A5\u53EA\u5728\u672C\u9875\u9762\u5904\u7406\u3002");
+        const body = h("div", null, source, h("div", { class: "row", style: "margin-top:8px" }, picker), info);
+        modal({ title: "\u667A\u80FD\u5BFC\u5165 OCI \u914D\u7F6E", size: "wide", body, actions: [
+          { label: "\u53D6\u6D88", run: close => close() },
+          { label: "\u89E3\u6790\u5E76\u586B\u5165", cls: "pri", run: async close => {
+            let raw = source.value;
+            for (const f of Array.from(picker.files || [])) {
+              const content = await f.text();
+              if (/\\.(?:pem|key)$/i.test(f.name) || content.includes("-----BEGIN")) raw += "\\n" + content;
+              else raw += "\\n" + content;
+            }
+            const n = parseImport(raw, inputs);
+            toast("\u5DF2\u8BC6\u522B\u5E76\u586B\u5165 " + n + " \u9879\u914D\u7F6E", "ok");
+            close();
+          } }
+        ]});
+      } }, "\u667A\u80FD\u5BFC\u5165 config / \u63A7\u5236\u53F0\u7247\u6BB5 / \u79C1\u94A5");
+      const keyBtn = h("button", { class: "btn sm", onclick: () => { const i = h("input", { type: "file", accept: ".pem,.key,.txt" }); i.onchange = async () => { if (i.files[0]) inputs.privateKey.value = await i.files[0].text(); }; i.click(); } }, "\u4EC5\u8F7D\u5165\u79C1\u94A5\u6587\u4EF6");
+      return h("div", null, h("div", { class: "row", style: "margin-top:4px" }, smart, keyBtn),
+        h("p", { class: "small muted" }, "\u517C\u5BB9 OCI config \u5E38\u89C1\u5B57\u6BB5\u53CA PEM \u79C1\u94A5\u3002\u79C1\u94A5\u4EC5\u7528\u4E8E\u7B7E\u540D\u8BF7\u6C42\uFF0C\u4F7F\u7528 AES-256-GCM \u52A0\u5BC6\u540E\u5B58\u5165 D1\u3002"));
+    }
+  });
+}
+
+export async function accounts(box) {
+  const load = async () => {
+    const [{ items }] = await Promise.all([api("/api/accounts")]);
+    mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD")),
+      table([
+        { title: "\u540D\u79F0", render: (r) => h("b", null, r.name) }, { title: "\u533A\u57DF", key: "region" },
+        { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) },
+        { title: "\u5957\u9910", render: (r) => h("select", { onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "\u5DF2\u66F4\u65B0" }) }, ["unknown", "free", "trial", "paid"].map((v) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, v))) },
+        { title: "\u72B6\u6001", render: (r) => h("span", null, stateBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
+        { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
+          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
+          h("button", { class: "btn sm", onclick: () => edit(r) }, "\u7F16\u8F91"),
+          h("button", { class: "btn sm", onclick: () => clone(r) }, "\u514B\u9686\u5230\u5176\u4ED6\u533A\u57DF"),
+          h("button", { class: "btn sm", onclick: () => compartments(r) }, "\u9009\u62E9\u533A\u95F4"),
+          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) }
+      ], items, { empty: "\u8FD8\u6CA1\u6709 OCI \u8D26\u53F7\u3002\u70B9\u51FB\u300C\u6DFB\u52A0\u300D\uFF0C\u586B\u5199\u79DF\u6237 OCID\u3001\u7528\u6237 OCID\u3001\u6307\u7EB9\u3001Region \u4E0E\u79C1\u94A5\u3002" }));
+  };
+  const add = async () => { const v = await accountForm(); if (!v) return; try { await api("/api/accounts", "POST", v); toast("\u5DF2\u6DFB\u52A0", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
+  const edit = async (r) => { const v = await accountForm(r); if (!v) return; if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("\u5DF2\u4FDD\u5B58", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
+  const clone = async (r) => {
+    let regions = [];
+    try { regions = ((await api("/api/accounts/" + r.id + "/regions")).items || []).map((x) => x.regionName).filter(Boolean); } catch { /* \u5FFD\u7565\uFF0C\u5141\u8BB8\u624B\u8F93 */ }
+    const v = await formDialog("\u514B\u9686\u8D26\u53F7\u5230\u5176\u4ED6\u533A\u57DF", [
+      { name: "region", label: "\u76EE\u6807 Region", type: regions.length ? "select" : "text", options: regions.map((x) => [x, x]), required: true, hint: regions.length ? "\u6765\u81EA\u79DF\u6237\u5DF2\u8BA2\u9605\u533A\u57DF" : "" },
+      { name: "name", label: "\u540D\u79F0\uFF08\u53EF\u7A7A\uFF09" }]);
+    if (!v) return;
+    try { await api("/api/accounts/" + r.id + "/clone", "POST", v); toast("\u5DF2\u514B\u9686", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); }
+  };
+  const compartments = async (r) => {
+    const d = await api("/api/accounts/" + r.id + "/compartments");
+    const list = [{ id: r.tenancy_ocid, name: "\uFF08\u6839\u533A\u95F4 / Tenancy\uFF09" }, ...(d.items || []).filter((c) => c.lifecycleState === "ACTIVE")];
+    const v = await formDialog("\u9009\u62E9\u9ED8\u8BA4\u533A\u95F4", [{ name: "compartmentOCID", label: "Compartment", type: "select", options: list.map((c) => [c.id, c.name + " \u2014 " + short(c.id, 10)]), value: r.compartment_ocid }]);
+    if (!v) return;
+    await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("\u5DF2\u66F4\u65B0", "ok"); load();
+  };
+  const importBackup = async () => {
+    const i = h("input", { type: "file", accept: ".json" });
+    i.onchange = act(async () => { const d = JSON.parse(await i.files[0].text()); const r = await api("/api/backup/import", "POST", d); toast("\u6062\u590D\u5B8C\u6210\uFF1A" + JSON.stringify(r), "ok"); await load(); await reloadAccounts(); });
+    i.click();
+  };
+  await load();
+}
+
+/* ============================================================== \u5F00\u673A\u5BF9\u8BDD\u6846\uFF08\u5B9E\u4F8B\u9875\u4E0E\u4EFB\u52A1\u9875\u5171\u7528\uFF09 */
+export async function launchDialog(prefill = {}) {
+  const [opt, ] = await Promise.all([api(acc() + "/launch-options")]);
+  const ads = (opt.availabilityDomains || []).map((a) => a.name);
+  const shapes = [...new Set((opt.shapes || []).map((s) => s.shape))].sort();
+  const subnets = opt.subnets || [];
+  const S = {};
+  const sel = (opts, val) => h("select", null, opts.map(([v, l]) => h("option", { value: v, selected: v === val }, l)));
+  const inp = (v = "", type = "text", ph = "") => h("input", { type, value: v, placeholder: ph });
+  S.mode = sel([["now", "\u7ACB\u5373\u521B\u5EFA\u4E00\u6B21"], ["task", "\u62A2\u673A\u4EFB\u52A1\uFF08\u5FAA\u73AF\u91CD\u8BD5\u76F4\u5230\u6210\u529F\uFF09"]], prefill.mode || "now");
+  S.name = inp(prefill.displayName || "ounerk-" + Math.random().toString(36).slice(2, 6));
+  S.ad = sel(ads.map((a) => [a, a]), prefill.availabilityDomain);
+  S.shape = sel(shapes.map((s) => [s, s]), prefill.shape || shapes.find((s) => /A1\\.Flex/.test(s)) || shapes[0]);
+  S.ocpus = inp(prefill.ocpus || 4, "number"); S.mem = inp(prefill.memoryInGBs || 24, "number");
+  S.boot = inp(prefill.bootVolumeSizeInGBs || 50, "number");
+  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "\u5168\u90E8\u955C\u50CF\uFF08\u542B\u81EA\u5B9A\u4E49\uFF09"]], "Canonical Ubuntu");
+  S.image = h("select", null);
+  S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
+  S.key = h("textarea", { placeholder: "ssh-ed25519 AAAA\u2026\uFF08\u53EF\u7559\u7A7A\uFF0C\u4EC5\u7528\u5BC6\u7801\u767B\u5F55\u65F6\uFF09" }); S.key.value = prefill.sshPublicKey || "";
+  S.pw = inp(prefill.rootPassword || "", "text", "\u53EF\u9009\uFF1A\u8BBE\u7F6E root \u5BC6\u7801\uFF088-64 \u4F4D\uFF09");
+  S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = true;
+  S.interval = inp(60, "number"); S.count = inp(1, "number");
+  const flexRows = h("div", { class: "fgrid full" });
+  const taskRows = h("div", { class: "fgrid full" });
+  const lab = (t, el, cls = "") => h("label", { class: "f " + cls }, h("span", null, t), el);
+  const refreshImages = async () => {
+    mount(S.image, h("option", { value: "" }, "\u52A0\u8F7D\u4E2D\u2026"));
+    try {
+      const q = new URLSearchParams(); if (S.os.value) q.set("operatingSystem", S.os.value); q.set("shape", S.shape.value);
+      const d = await api(acc() + "/images?" + q);
+      mount(S.image, (d.items || []).length ? d.items.map((i) => h("option", { value: i.id }, (i.operatingSystemVersion ? i.operatingSystemVersion + " \xB7 " : "") + i.displayName)) : h("option", { value: "" }, "\u6CA1\u6709\u517C\u5BB9\u955C\u50CF"));
+    } catch (e) { mount(S.image, h("option", { value: "" }, "\u52A0\u8F7D\u5931\u8D25\uFF1A" + e.message)); }
+  };
+  const refreshShape = () => { const flex = /\\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); };
+  const refreshMode = () => { taskRows.style.display = S.mode.value === "task" ? "" : "none"; };
+  S.shape.onchange = refreshShape; S.os.onchange = refreshImages; S.mode.onchange = refreshMode;
+  mount(flexRows, lab("OCPU \u6570\u91CF", S.ocpus), lab("\u5185\u5B58 GB", S.mem));
+  mount(taskRows, lab("\u91CD\u8BD5\u95F4\u9694\uFF08\u79D2\uFF0C\u226530\uFF09", S.interval), lab("\u9700\u8981\u5F00\u51FA\u7684\u6570\u91CF", S.count));
+  const netBtn = h("button", { class: "btn sm", onclick: act(async () => {
+    const r = await api(acc() + "/ensure-network", "POST");
+    const sn = r.subnet; mount(S.subnet, h("option", { value: sn.id }, sn.displayName + " (" + sn.cidrBlock + ")")); toast(r.created ? "\u5DF2\u81EA\u52A8\u521B\u5EFA VCN \u4E0E\u5B50\u7F51" : "\u5DF2\u6709\u53EF\u7528\u516C\u7F51\u5B50\u7F51", "ok");
+  }) }, "\u6CA1\u6709\u5B50\u7F51\uFF1F\u81EA\u52A8\u521B\u5EFA\u7F51\u7EDC");
+  const keyBtn = h("button", { class: "btn sm", onclick: act(async () => {
+    const k = await api("/api/tools/ssh-keypair", "POST"); S.key.value = k.publicKey;
+    download("ounerk_" + S.name.value + "_" + k.type + ".pem", k.privateKey, "text/plain"); toast("\u79C1\u94A5\u5DF2\u4E0B\u8F7D\uFF0C\u8BF7\u59A5\u5584\u4FDD\u5B58\uFF08\u670D\u52A1\u5668\u4E0D\u4FDD\u7559\uFF09", "ok");
+  }) }, "\u751F\u6210\u5BC6\u94A5\u5BF9\u5E76\u4E0B\u8F7D\u79C1\u94A5");
+  const pwBtn = h("button", { class: "btn sm", onclick: act(async () => { S.pw.value = (await api("/api/tools/random-password")).password; }) }, "\u968F\u673A\u5BC6\u7801");
+  const body = h("div", null,
+    h("div", { class: "fgrid" }, lab("\u6A21\u5F0F", S.mode, "full"), lab("\u5B9E\u4F8B\u540D\u79F0", S.name), lab("\u53EF\u7528\u57DF", S.ad), lab("Shape", S.shape), lab("\u542F\u52A8\u5377 GB\uFF08\u226547\uFF09", S.boot), flexRows,
+      lab("\u7CFB\u7EDF", S.os), lab("\u955C\u50CF", S.image, "full"), lab("\u5B50\u7F51", S.subnet, "full"), h("div", { class: "full row", style: "margin:-4px 0 10px" }, netBtn),
+      lab("SSH \u516C\u94A5", S.key, "full"), h("div", { class: "full row", style: "margin:-4px 0 10px" }, keyBtn),
+      lab("root \u5BC6\u7801", S.pw, "full"), h("div", { class: "full row", style: "margin:-4px 0 10px" }, pwBtn, h("span", { class: "small muted" }, "\u901A\u8FC7 cloud-init \u542F\u7528 root \u5BC6\u7801\u767B\u5F55")),
+      h("label", { class: "f" }, h("div", { class: "row" }, S.pub, "\u5206\u914D\u516C\u7F51 IPv4")), h("label", { class: "f" }, h("div", { class: "row" }, S.ipv6, "\u5206\u914D IPv6")), taskRows));
+  refreshShape(); refreshMode();
+  return new Promise((resolve) => {
+    let done = false;
+    modal({ title: "\u521B\u5EFA\u5B9E\u4F8B", size: "wide", body, onClose: () => { if (!done) resolve(false); },
+      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(false); c(); } }, { label: "\u63D0\u4EA4", cls: "pri", run: async (c) => {
+        const flex = /\\.Flex$/i.test(S.shape.value);
+        const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
+          bootVolumeSizeInGBs: Number(S.boot.value), sshPublicKey: S.key.value.trim() || undefined, rootPassword: S.pw.value || undefined,
+          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked };
+        if (flex) { payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value); }
+        if (!payload.imageId || !payload.subnetId) throw new Error("\u8BF7\u9009\u62E9\u955C\u50CF\u4E0E\u5B50\u7F51");
+        if (S.mode.value === "now") { await api(acc() + "/instances", "POST", payload); toast("\u521B\u5EFA\u8BF7\u6C42\u5DF2\u63D0\u4EA4", "ok"); }
+        else { await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "\u5F00\u673A " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Number(S.interval.value) || 60 }); toast("\u62A2\u673A\u4EFB\u52A1\u5DF2\u521B\u5EFA\uFF0C\u53EF\u5728\u300C\u4EFB\u52A1\u300D\u9875\u67E5\u770B\u65E5\u5FD7", "ok"); }
+        done = true; resolve(true); c();
+      } }] });
+  });
+}
+
+/* ============================================================== \u5B9E\u4F8B */
+export async function instances(box) {
+  if (!requireAccount(box)) return;
+  let timer = null, alive = true;
+  const load = async (quiet) => {
+    if (!quiet) mount(box, h("div", { class: "empty" }, h("span", { class: "spin" })));
+    let items;
+    try { items = (await api(acc() + "/overview")).items; } catch (e) { mount(box, h("div", { class: "card" }, h("b", null, "\u65E0\u6CD5\u8BFB\u53D6\u5B9E\u4F8B"), h("p", null, e.message))); return; }
+    if (!alive) return;
+    mount(box, h("h1", null, "\u5B9E\u4F8B", h("button", { class: "btn pri", onclick: act(async () => { if (await launchDialog()) load(); }) }, "\uFF0B \u521B\u5EFA\u5B9E\u4F8B"), h("button", { class: "btn", onclick: () => load() }, "\u5237\u65B0")),
+      table([
+        { title: "\u540D\u79F0", render: (r) => h("b", null, r.displayName) },
+        { title: "\u72B6\u6001", render: (r) => stateBadge(r.lifecycleState) },
+        { title: "\u89C4\u683C", render: (r) => h("span", null, r.shape, r.shapeConfig ? h("div", { class: "small muted" }, r.shapeConfig.ocpus + " OCPU / " + r.shapeConfig.memoryInGBs + " GB") : null) },
+        { title: "IPv4", render: (r) => r.publicIp ? copyable(r.publicIp) : h("span", { class: "muted" }, "\u65E0\u516C\u7F51 IP"), },
+        { title: "\u5185\u7F51 / IPv6", render: (r) => h("div", { class: "mono" }, r.privateIp || "-", r.ipv6?.length ? h("div", null, r.ipv6[0]) : null) },
+        { title: "\u53EF\u7528\u57DF", render: (r) => h("span", { class: "small" }, (r.availabilityDomain || "").split(":").pop()) },
+        { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
+          r.lifecycleState === "STOPPED" ? h("button", { class: "btn sm", onclick: act(() => power(r, "START"), { ok: "\u5DF2\u53D1\u9001\u5F00\u673A" }) }, "\u5F00\u673A") : h("button", { class: "btn sm", disabled: r.lifecycleState !== "RUNNING", onclick: act(() => power(r, "STOP"), { ok: "\u5DF2\u53D1\u9001\u5173\u673A" }) }, "\u5173\u673A"),
+          h("button", { class: "btn sm", onclick: () => menu(r) }, "\u66F4\u591A")) }
+      ], items, { empty: "\u8BE5\u533A\u95F4\u6CA1\u6709\u5B9E\u4F8B\u3002" }));
+    if (items.some((i) => ["STARTING", "STOPPING", "PROVISIONING", "TERMINATING"].includes(i.lifecycleState))) timer = setTimeout(() => load(true), 8000);
+  };
+  const power = async (r, a) => { if (a === "STOP" && !(await confirmBox("\u5173\u673A\u300C" + r.displayName + "\u300D\uFF1F"))) return; await api(acc() + "/instances/" + r.id + "/action", "POST", { action: a }); setTimeout(() => load(true), 1500); };
+  const menu = (r) => {
+    const item = (label, fn, cls = "") => h("button", { class: "btn " + cls, style: "justify-content:flex-start", onclick: () => { m.close(); fn(); } }, label);
+    const m = modal({ title: r.displayName, body: h("div", { class: "grid", style: "grid-template-columns:repeat(auto-fill,minmax(200px,1fr))" },
+      item("\u{1F501} \u8F6F\u91CD\u542F", act(() => power(r, "SOFTRESET"), { ok: "\u5DF2\u53D1\u9001" })), item("\u26A1 \u5F3A\u5236\u91CD\u542F", act(async () => { if (await confirmBox("\u5F3A\u5236\u91CD\u542F\u76F8\u5F53\u4E8E\u65AD\u7535\u91CD\u542F\uFF0C\u53EF\u80FD\u4E22\u5931\u6570\u636E\u3002\u7EE7\u7EED\uFF1F")) await power(r, "RESET"); })),
+      item("\u{1F30D} \u66F4\u6362 IPv4", () => changeIp(r)), item("\u{1F9EC} IPv6 \u5F00\u5173", () => ipv6(r)), item("\u270F\uFE0F \u91CD\u547D\u540D", () => rename(r)), item("\u{1F4D0} \u8C03\u6574\u89C4\u683C", () => resize(r)),
+      item("\u{1F50C} \u7F51\u5361 VNIC", () => vnics(r)), item("\u2328\uFE0F SSH \u8FDE\u63A5", () => goSsh(r)), item("\u{1F4FA} VNC \u63A7\u5236\u53F0", () => { location.hash = "#/console?i=" + encodeURIComponent(r.id); }),
+      item("\u{1F5D1}\uFE0F \u7EC8\u6B62\u5B9E\u4F8B", () => terminate(r), "dan")) });
+  };
+  const goSsh = async (r) => {
+    if (!r.publicIp) return toast("\u8BE5\u5B9E\u4F8B\u6CA1\u6709\u516C\u7F51 IPv4", "err");
+    const v = await formDialog("\u4FDD\u5B58 SSH \u8FDE\u63A5", [{ name: "name", label: "\u540D\u79F0", value: r.displayName, required: true }, { name: "host", label: "\u4E3B\u673A", value: r.publicIp, required: true }, { name: "port", label: "\u7AEF\u53E3", type: "number", value: 22 }, { name: "username", label: "\u7528\u6237\u540D", value: "ubuntu", required: true }, { name: "authType", label: "\u8BA4\u8BC1", type: "select", options: [["password", "\u5BC6\u7801"], ["key", "\u79C1\u94A5"]] }, { name: "secret", label: "\u5BC6\u7801 / \u79C1\u94A5\u5185\u5BB9", type: "textarea", required: true, full: true }]);
+    if (!v) return;
+    const body = { name: v.name, host: v.host, port: v.port, username: v.username, authType: v.authType, accountId: store.accountId, instanceId: r.id, ...(v.authType === "key" ? { privateKey: v.secret } : { password: v.secret }) };
+    try { const d = await api("/api/ssh/connections", "POST", body); toast("\u5DF2\u4FDD\u5B58\uFF0C\u6B63\u5728\u6253\u5F00 SSH \u9875\u9762", "ok"); location.hash = "#/ssh?open=" + d.id; } catch (e) { fail(e); }
+  };
+  const rename = async (r) => { const v = await formDialog("\u91CD\u547D\u540D", [{ name: "displayName", label: "\u65B0\u540D\u79F0", value: r.displayName, required: true }]); if (!v) return; try { await api(acc() + "/instances/" + r.id + "/rename", "PATCH", v); toast("\u5DF2\u91CD\u547D\u540D", "ok"); load(true); } catch (e) { fail(e); } };
+  const resize = async (r) => {
+    const v = await formDialog("\u8C03\u6574\u89C4\u683C\uFF08Flex \u89C4\u683C\u53EF\u6539 CPU/\u5185\u5B58\uFF0C\u6539\u52A8\u4F1A\u91CD\u542F\u5B9E\u4F8B\uFF09", [{ name: "ocpus", label: "OCPU", type: "number", value: r.shapeConfig?.ocpus }, { name: "memoryInGBs", label: "\u5185\u5B58 GB", type: "number", value: r.shapeConfig?.memoryInGBs }, { name: "shape", label: "\u76EE\u6807 Shape\uFF08\u53EF\u7A7A\uFF09", value: "" }, { name: "task", label: "\u5931\u8D25\u65F6\u521B\u5EFA\u5FAA\u73AF\u4EFB\u52A1", type: "checkbox" }]);
+    if (!v) return;
+    const payload = { instanceId: r.id, ocpus: v.ocpus || undefined, memoryInGBs: v.memoryInGBs || undefined, shape: v.shape || undefined };
+    try { if (v.task) await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "resize", name: "\u8C03\u6574\u89C4\u683C " + r.displayName, payload, intervalSec: 60 }); else await api(acc() + "/instances/" + r.id + "/spec", "PATCH", payload); toast("\u5DF2\u63D0\u4EA4", "ok"); load(true); } catch (e) { fail(e); }
+  };
+  const terminate = async (r) => {
+    const v = await formDialog("\u7EC8\u6B62\u5B9E\u4F8B\u300C" + r.displayName + "\u300D", [{ name: "confirmName", label: "\u8F93\u5165\u5B9E\u4F8B\u540D\u79F0\u786E\u8BA4", required: true }, { name: "keep", label: "\u4FDD\u7559\u542F\u52A8\u5377", type: "checkbox", value: true }]);
+    if (!v) return; if (v.confirmName !== r.displayName) return toast("\u540D\u79F0\u4E0D\u5339\u914D", "err");
+    try { await api(acc() + "/instances/" + r.id + "/terminate", "POST", { confirm: true, preserveBootVolume: v.keep }); toast("\u5DF2\u63D0\u4EA4\u7EC8\u6B62", "ok"); load(true); } catch (e) { fail(e); }
+  };
+  const ipv6 = async (r) => { const v = await formDialog("IPv6", [{ name: "enabled", label: "\u542F\u7528 IPv6\uFF08\u53D6\u6D88\u52FE\u9009\u5219\u79FB\u9664\uFF09", type: "checkbox", value: !(r.ipv6 && r.ipv6.length) }]); if (!v) return; try { const d = await api(acc() + "/instances/" + r.id + "/ipv6", "POST", { enabled: v.enabled }); toast(v.enabled ? "IPv6\uFF1A" + (d.ipv6[0]?.ipAddress || "\u5DF2\u5206\u914D") : "\u5DF2\u79FB\u9664", "ok"); load(true); } catch (e) { fail(e); } };
+  const changeIp = async (r) => {
+    const v = await formDialog("\u66F4\u6362 IPv4\uFF08\u9700\u8981\u5B50\u7F51\u8DEF\u7531\u4E0E\u5B89\u5168\u5217\u8868\u5DF2\u653E\u884C\uFF09", [
+      { name: "mode", label: "\u6267\u884C\u65B9\u5F0F", type: "select", options: [["now", "\u7ACB\u5373\u6362\u4E00\u6B21"], ["task", "\u5FAA\u73AF\u4EFB\u52A1\uFF1A\u76F4\u5230\u6362\u5230\u6307\u5B9A CIDR"]] },
+      { name: "cidr", label: "\u76EE\u6807 CIDR\uFF08\u6BCF\u884C\u4E00\u4E2A\uFF0C\u53EF\u7A7A = \u4EFB\u610F\uFF09", type: "textarea", placeholder: "140.238.0.0/16\\n129.150.0.0/16" },
+      { name: "reservedIpId", label: "\u6539\u4E3A\u7ED1\u5B9A\u5DF2\u6709\u9884\u7559 IP\uFF08OCID\uFF0C\u53EF\u7A7A\uFF09", full: true },
+      { name: "dnsRecord", label: "\u6362 IP \u540E\u66F4\u65B0 Cloudflare DNS \u8BB0\u5F55\uFF08\u57DF\u540D\uFF0C\u53EF\u7A7A\uFF09" }, { name: "zoneId", label: "Zone ID\uFF08\u53EF\u7A7A\uFF0C\u81EA\u52A8\u5339\u914D\uFF09" },
+      { name: "proxied", label: "DNS \u5F00\u542F Cloudflare \u4EE3\u7406", type: "checkbox" }, { name: "interval", label: "\u4EFB\u52A1\u95F4\u9694\uFF08\u79D2\uFF09", type: "number", value: 60 }]);
+    if (!v) return;
+    const payload = { instanceId: r.id, cidrList: v.cidr.split(/\\s+/).filter(Boolean), reservedIpId: v.reservedIpId || undefined, dnsRecord: v.dnsRecord || undefined, zoneId: v.zoneId || undefined, proxied: v.proxied };
+    try {
+      if (v.mode === "now") { const d = await api(acc() + "/instances/" + r.id + "/change-ip", "POST", { ...payload, cidrList: payload.cidrList.length ? payload.cidrList : undefined }); toast("\u65B0 IPv4\uFF1A" + d.ip, "ok"); load(true); }
+      else { await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "change-ip", name: "\u6362 IP " + r.displayName, payload, targetCount: 1, intervalSec: v.interval }); toast("\u6362 IP \u4EFB\u52A1\u5DF2\u521B\u5EFA", "ok"); }
+    } catch (e) { fail(e); }
+  };
+  const vnics = async (r) => {
+    const body = h("div"); const m = modal({ title: "\u7F51\u5361 \u2014 " + r.displayName, size: "wide", body });
+    const draw = async () => {
+      const d = await api(acc() + "/instances/" + r.id + "/vnics");
+      const net = await api(acc() + "/subnets").catch(() => ({ items: [] }));
+      mount(body, table([{ title: "\u9644\u4EF6", render: (x) => short(x.id) }, { title: "\u72B6\u6001", render: (x) => stateBadge(x.lifecycleState) }, { title: "VNIC", render: (x) => short(x.vnicId) }, { title: "VLAN tag", key: "vlanTag" },
+        { title: "", render: (x) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5206\u79BB\u8BE5\u7F51\u5361\uFF1F")) { await api(acc() + "/instances/" + r.id + "/vnics/" + x.id, "DELETE"); draw(); } }) }, "\u5206\u79BB") }], d.items),
+        h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn", onclick: act(async () => {
+          const o = await api(acc() + "/launch-options"); const v = await formDialog("\u9644\u52A0\u7F51\u5361", [{ name: "subnetId", label: "\u5B50\u7F51", type: "select", options: o.subnets.map((s) => [s.id, s.displayName]) }, { name: "assignPublicIp", label: "\u5206\u914D\u516C\u7F51 IP", type: "checkbox", value: true }]);
+          if (v) { await api(acc() + "/instances/" + r.id + "/vnics", "POST", v); toast("\u5DF2\u63D0\u4EA4", "ok"); draw(); }
+        }) }, "\uFF0B \u9644\u52A0\u7F51\u5361")));
+    };
+    draw().catch(fail);
+  };
+  await load();
+  return () => { alive = false; clearTimeout(timer); };
+}
+
+/* ============================================================== \u4EFB\u52A1 */
+const TYPE = { launch: "\u5F00\u673A", "change-ip": "\u6362 IPv4", "change-ipv6": "IPv6", resize: "\u8C03\u6574\u89C4\u683C" };
+export async function tasks(box) {
+  let timer, alive = true;
+  const load = async () => {
+    const [t] = await Promise.all([api("/api/tasks")]);
+    if (!alive) return;
+    const names = Object.fromEntries(store.accounts.map((a) => [a.id, a.name]));
+    mount(box, h("h1", null, "\u4EFB\u52A1", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("\u8BF7\u5148\u9009\u62E9\u8D26\u53F7", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "\uFF0B \u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1"), h("button", { class: "btn", onclick: load }, "\u5237\u65B0")),
+      h("p", { class: "muted small" }, "\u4EFB\u52A1\u7531 Worker \u7684 Cron \u6BCF\u5206\u949F\u8C03\u5EA6\uFF08\u95F4\u9694 \u226430 \u79D2\u7684\u4EFB\u52A1\u6BCF\u5206\u949F\u5C1D\u8BD5 2 \u6B21\uFF09\u3002\u5BB9\u91CF\u4E0D\u8DB3\uFF08Out of host capacity\uFF09\u65F6\u4F1A\u6309\u8BBE\u5B9A\u95F4\u9694\u6301\u7EED\u91CD\u8BD5\uFF0C\u76F4\u5230\u6210\u529F\u6216\u624B\u52A8\u505C\u6B62\u3002"),
+      table([{ title: "\u4EFB\u52A1", render: (r) => h("div", null, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " \xB7 " + (names[r.account_id] || short(r.account_id)))) },
+        { title: "\u72B6\u6001", render: (r) => stateBadge(r.status) }, { title: "\u8FDB\u5EA6", render: (r) => r.success_count + " / " + r.target_count + "\uFF08\u5C1D\u8BD5 " + r.attempt_count + "\uFF09" },
+        { title: "\u95F4\u9694", render: (r) => r.interval_sec + "s" }, { title: "\u4E0B\u6B21", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
+        { title: "\u6700\u8FD1\u6D88\u606F", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
+        { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
+          h("button", { class: "btn sm", onclick: () => logs(r) }, "\u65E5\u5FD7"),
+          r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "\u6682\u505C") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "\u7EE7\u7EED"),
+          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load(); }) }, "\u7ACB\u5373\u6267\u884C"),
+          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u4EFB\u52A1\uFF1F")) { await api("/api/tasks/" + r.id, "DELETE"); load(); } }) }, "\u5220\u9664")) }],
+        t.items, { empty: "\u6682\u65E0\u4EFB\u52A1\u3002" }));
+    timer = setTimeout(load, 15000);
+  };
+  const logs = (r) => {
+    const pre = h("div", { class: "logbox" }); let after = 0, stop = false;
+    const m = modal({ title: "\u4EFB\u52A1\u65E5\u5FD7 \u2014 " + r.name, size: "wide", body: pre, onClose: () => { stop = true; } });
+    const tick = async () => {
+      if (stop) return;
+      try { const d = await api("/api/logs/tail?taskId=" + r.id + "&after=" + after); for (const l of d.items) { after = Math.max(after, l.id); pre.append(h("div", { class: l.level === "error" ? "e" : l.level === "warn" ? "w" : l.level === "success" ? "s" : "" }, fmtTime(l.created_at) + "  [" + l.level + "]  " + l.message + (l.detail ? "  " + l.detail.slice(0, 200) : ""))); } if (d.items.length) pre.scrollTop = pre.scrollHeight; } catch { /* ignore */ }
+      setTimeout(tick, 2500);
+    };
+    tick();
+  };
+  await load();
+  return () => { alive = false; clearTimeout(timer); };
+}
+`, "type": "text/javascript; charset=utf-8" }, "css/app.css": { "body": ':root{--bg:#f5f6f8;--panel:#fff;--panel2:#f0f2f5;--text:#1b1f27;--muted:#667085;--line:#e3e6ec;--brand:#f97316;--brand-ink:#fff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--info:#2563eb;--shadow:0 1px 3px rgba(16,24,40,.08),0 6px 20px rgba(16,24,40,.06);--r:12px}\n@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--text:#e8eaf0;--muted:#98a2b3;--line:#2a303c;--shadow:0 1px 3px rgba(0,0,0,.5)}}\n*{box-sizing:border-box}html,body{margin:0;height:100%}\nbody{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}\na{color:var(--info)}button,input,select,textarea{font:inherit;color:inherit}\n.hide{display:none!important}\n.layout{display:flex;min-height:100%}\n.side{width:216px;flex:none;background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}\n.brand{display:flex;align-items:center;gap:10px;padding:6px 10px 14px;font-weight:700;font-size:17px}\n.brand i{width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-style:normal}\n.side a{display:flex;gap:9px;align-items:center;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none}\n.side a:hover{background:var(--panel2)}.side a.on{background:var(--brand);color:var(--brand-ink)}\n.side .grp{font-size:11px;color:var(--muted);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.06em}\n.main{flex:1;min-width:0;display:flex;flex-direction:column}\n.top{display:flex;gap:10px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;padding-top:calc(10px + env(safe-area-inset-top,0px))}\n.top .sp{flex:1}.top select{max-width:260px}\n.btn.menu-btn{display:none}\n.page{padding:18px;max-width:1280px;width:100%}\nh1{font-size:20px;margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}\nh1 .btn{font-size:14px;font-weight:400}\nh2{font-size:15px;margin:18px 0 8px}\n.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px;margin-bottom:14px}\n.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}\n.stat{font-size:26px;font-weight:700}.muted{color:var(--muted)}.small{font-size:12px}\n.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.sp{justify-content:space-between}\n.btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}\n.btn:hover{background:var(--panel2)}.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}\n.btn.dan{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,var(--line))}.btn.sm{padding:3px 8px;font-size:12px}\n.btn:disabled{opacity:.5;cursor:not-allowed}\ninput,select,textarea{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);outline:none}\ninput:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}\ntextarea{min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}\ninput[type=checkbox]{width:auto}\nlabel.f{display:block;margin-bottom:10px}label.f>span{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}\n.twrap{overflow:auto;border:1px solid var(--line);border-radius:10px}\ntable{border-collapse:collapse;width:100%;min-width:560px}\nth,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}\nth{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap}tr:last-child td{border-bottom:0}\n.badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--panel2);color:var(--muted)}\n.badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}\n.badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}\n.badge.err{background:color-mix(in srgb,var(--err) 16%,transparent);color:var(--err)}\n.badge.info{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}\n.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}\n.ovl{position:fixed;inset:0;background:rgba(10,12,18,.55);display:grid;place-items:center;z-index:50;padding:12px}\n.dlg{background:var(--panel);border-radius:14px;width:min(640px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)}\n.dlg.wide{width:min(980px,100%)}.dlg.full{width:min(1200px,100%)}\n.dlg header{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center}\n.dlg .bd{padding:14px 16px;overflow:auto}.dlg footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}\n.fgrid{display:grid;gap:0 12px;grid-template-columns:repeat(2,minmax(0,1fr))}.fgrid .full{grid-column:1/-1}\n#toasts{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:99}\n.toast{background:var(--text);color:var(--bg);padding:9px 14px;border-radius:10px;box-shadow:var(--shadow);max-width:360px;word-break:break-word}\n.toast.err{background:var(--err);color:#fff}.toast.ok{background:var(--ok);color:#fff}\n.login{min-height:100vh;display:grid;place-items:center;padding:16px}.login .card{width:min(380px,100%)}\n.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow:auto}\n.tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}\n.tabs button.on{color:var(--brand);border-color:var(--brand);font-weight:600}\n.term{background:#0b0e14;border-radius:10px;padding:6px;height:60vh;min-height:300px}\n.logbox{background:#0b0e14;color:#d6deeb;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}\n.logbox .e{color:#ff7b72}.logbox .w{color:#e3b341}.logbox .s{color:#56d364}\n.vnc{background:#000;height:68vh;border-radius:10px;overflow:hidden}\n.empty{padding:28px;text-align:center;color:var(--muted)}\n.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:s .8s linear infinite}\n@keyframes s{to{transform:rotate(360deg)}}\n@media(max-width:860px){\n .side{position:fixed;left:0;top:0;bottom:0;z-index:40;transform:translateX(-100%);transition:transform .2s;box-shadow:var(--shadow)}\n .side.open{transform:none}.btn.menu-btn{display:inline-flex}.page{padding:12px}.fgrid{grid-template-columns:1fr}\n}\n\n/* \u53EF\u6298\u53E0\u4FA7\u680F */\n.side{transition:width .18s ease,padding .18s ease}\n.side.collapsed{width:66px;padding-left:8px;padding-right:8px;overflow-x:hidden}\n.side.collapsed .brand{padding-left:8px;padding-right:8px}\n.side.collapsed .brand-label,.side.collapsed .grp,.side.collapsed .nav-label{display:none}\n.side.collapsed a{justify-content:center;padding:10px 6px}\n.side.collapsed a .nav-icon{font-size:19px}\n.sidebar-toggle{display:inline-flex}\n@media(max-width:860px){.sidebar-toggle{display:none}}\n', "type": "text/css; charset=utf-8" } };
 var enc2 = new TextEncoder();
 var ttl = 28800;
 var json = /* @__PURE__ */ __name((v, s = 200, h = {}) => {
@@ -22842,6 +23173,8 @@ async function oci2(c, method, path, body) {
 __name(oci2, "oci");
 async function handler(req, e) {
   const u = new URL(req.url);
+  const inline = INLINE_UI[u.pathname.slice(1)];
+  if (inline) return new Response(inline.body, { headers: { "content-type": inline.type, "cache-control": "no-store" } });
   if (!u.pathname.startsWith("/api/")) return e.ASSETS.fetch(req);
   if (req.method === "GET" && u.pathname === "/api/health") return json({ ok: true, name: "Ounerk OCI \u7BA1\u7406\u9762\u677F", d1: !!e.DB, panelPasswordConfigured: !!e.PANEL_PASSWORD, sessionSecretReady: !!e.SESSION_SECRET && e.SESSION_SECRET.length >= 32, encryptionSecretReady: !!e.KEY_ENCRYPTION_SECRET && e.KEY_ENCRYPTION_SECRET.length >= 32, secretsDistinct: !!e.SESSION_SECRET && !!e.KEY_ENCRYPTION_SECRET && e.SESSION_SECRET !== e.KEY_ENCRYPTION_SECRET });
   if (!e.DB || !e.PANEL_PASSWORD || !e.SESSION_SECRET || e.SESSION_SECRET.length < 32 || !e.KEY_ENCRYPTION_SECRET || e.KEY_ENCRYPTION_SECRET.length < 32 || e.SESSION_SECRET === e.KEY_ENCRYPTION_SECRET) return json({ error: "Worker Secrets \u914D\u7F6E\u65E0\u6548\u3002\u8BF7\u5728 Cloudflare \u7684 Secrets\uFF08\u4E0D\u662F\u666E\u901A Variables\uFF09\u4E2D\u5206\u522B\u8BBE\u7F6E PANEL_PASSWORD\u3001SESSION_SECRET\u3001KEY_ENCRYPTION_SECRET\uFF1BSESSION_SECRET \u548C KEY_ENCRYPTION_SECRET \u5FC5\u987B\u5404\u81EA\u4E3A\u4E0D\u540C\u7684 32 \u4F4D\u4EE5\u4E0A\u968F\u673A\u503C\u3002" }, 503);
