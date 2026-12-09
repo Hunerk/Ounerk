@@ -70,7 +70,7 @@ async function oci(c:OciConfig,method:string,path:string,body?:string){
 }
 async function handler(req:Request,e:Env):Promise<Response>{
  const u=new URL(req.url);
- const inline=INLINE_UI[u.pathname.replace(/^\\//,"")];
+ const inline=INLINE_UI[u.pathname.slice(1)];
  if(inline)return new Response(inline.body,{headers:{"content-type":inline.type,"cache-control":"no-store"}});
  if(!u.pathname.startsWith("/api/"))return e.ASSETS.fetch(req);
  if(req.method==="GET"&&u.pathname==="/api/health")return json({ok:true,name:"Ounerk OCI 管理面板",d1:!!e.DB,panelPasswordConfigured:!!e.PANEL_PASSWORD,sessionSecretReady:!!e.SESSION_SECRET&&e.SESSION_SECRET.length>=32,encryptionSecretReady:!!e.KEY_ENCRYPTION_SECRET&&e.KEY_ENCRYPTION_SECRET.length>=32,secretsDistinct:!!e.SESSION_SECRET&&!!e.KEY_ENCRYPTION_SECRET&&e.SESSION_SECRET!==e.KEY_ENCRYPTION_SECRET});
