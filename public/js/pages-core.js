@@ -143,15 +143,13 @@ export async function accounts(box) {
     mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份")),
       table([
         { title: "名称", render: (r) => h("b", null, r.name) }, { title: "活跃/区域", render: (r) => {
-          const rawType = String(r.account_type || "").toUpperCase();
-          const type = rawType === "PERSONAL" ? "" : (r.account_type ? (ACCOUNT_TYPE[r.account_type] || r.account_type) : (r.plan_checked_at ? "未知类型" : ""));
           const d = daysSince(r.plan_time_start);
-          const firstLine = [type, d !== null ? "已开通 " + d + " 天" : ""].filter(Boolean).join(" · ");
-          const secondLine = r.registration_address ? "注册地址  " + r.registration_address : "";
+          const firstLine = d !== null ? "已开通 " + d + " 天" : "";
+          const secondLine = regionLabel(r.home_region || r.region);
           const err = planErr.get(r.id);
           return h("div", { class: "small muted", style: "white-space:normal;min-width:0;text-align:left" },
             firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null),
-            secondLine ? h("div", { style: "display:block;width:fit-content;max-width:210px;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere" }, secondLine) : null);
+            secondLine ? h("div", { style: "white-space:nowrap;text-align:left" }, secondLine) : null);
         } },
         { title: "账号类型", render: (r) => {
           const type = String(r.account_type || "").toUpperCase();
