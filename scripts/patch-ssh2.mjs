@@ -40,6 +40,18 @@ if (!constants.includes("OUNERK_CPU_PATCHED")) {
   constants = constants.replace(cpuRequire, "// OUNERK_CPU_PATCHED: optional native CPU probing is unavailable in Workers.\nlet cpuInfo;");
 }
 
+// 3) ssh2 eagerly initializes its Poly1305 WASM module at import time. This
+// project explicitly disables chacha20-poly1305 in src/tunnel.ts, so the WASM
+// implementation is never used. Skip only that unused eager initialization;
+// keep the JS cipher implementations and all other crypto paths intact.
+if (!crypto.includes("OUNERK_WASM_INIT_PATCHED")) {
+  const wasmInit = /init:\\s*\\(\\(\\)\\s*=>\\s*\\{[\\s\\S]*?\\}\\)\\(\\),/;
+  if (!wasmInit.test(crypto)) {
+    throw new Error("ssh2 patch: Poly1305 WASM init block not found; refusing unsafe partial patch");
+  }
+  crypto = crypto.replace(wasmInit, "init: Promise.resolve(), // OUNERK_WASM_INIT_PATCHED: chacha20 is disabled in this Worker");
+}
+
 fs.writeFileSync(cryptoFile, crypto);
 fs.writeFileSync(constantsFile, constants);
-console.log("ssh2 patched for Cloudflare Workers (optional native addons excluded; JS/WASM preserved)");
+console.log("ssh2 patched for Cloudflare Workers (native addons and unused Poly1305 init excluded)");
