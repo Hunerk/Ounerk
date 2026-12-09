@@ -33,6 +33,7 @@ function accountForm(edit) {
   const parseImport = (raw, inputs) => {
     const text = String(raw || "").replace(/^\uFEFF/, "").replace(/\r/g, "");
     const values = {};
+    const normKey = (key) => String(key).toLowerCase().replace(/[\\s_.-]/g, "");
     const aliases = {
       name: ["name", "accountname", "账号名称"], region: ["region", "regionidentifier", "区域"],
       tenancyOCID: ["tenancy", "tenancyocid", "tenancy_ocid", "租户ocid"],
@@ -50,13 +51,13 @@ function accountForm(edit) {
     }
     for (const line of text.split("\n")) {
       const m = line.match(/^\s*([\w.-]+)\s*=\s*(.*?)\s*$/);
-      if (m && !m[1].startsWith("#")) values[m[1].toLowerCase().replace(/[.-]/g, "")] = m[2].replace(/^["']|["']$/g, "");
+      if (m && !m[1].startsWith("#")) values[normKey(m[1])] = m[2].replace(/^["']|["']$/g, "");
       const c = line.match(/^\s*(?:export\s+)?([\w.-]+)\s*:\s*(.*?)\s*$/);
-      if (c) values[c[1].toLowerCase().replace(/[.-]/g, "")] = c[2].replace(/^["']|["']$/g, "");
+      if (c) values[normKey(c[1])] = c[2].replace(/^["']|["']$/g, "");
     }
-    for (const source of sources) for (const [k,v] of Object.entries(source)) values[k.toLowerCase().replace(/[_.-]/g, "")] = typeof v === "string" ? v : String(v ?? "");
+    for (const source of sources) for (const [k,v] of Object.entries(source)) values[normKey(k)] = typeof v === "string" ? v : String(v ?? "");
     for (const [field, keys] of Object.entries(aliases)) {
-      const hit = keys.map(k => values[k.toLowerCase().replace(/[_.-]/g, "")]).find(v => v && v.trim());
+      const hit = keys.map(k => values[normKey(k)]).find(v => v && v.trim());
       if (hit) inputs[field].value = hit.trim();
     }
     const key = text.match(/-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA )?PRIVATE KEY-----|-----BEGIN ENCRYPTED PRIVATE KEY-----[\s\S]+?-----END ENCRYPTED PRIVATE KEY-----/);
