@@ -186,7 +186,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
-    const pending = items.filter((r) => !r.plan_checked_at && !planTried.has(r.id)).slice(0, 4);
+    const pending = items.filter((r) => (!r.plan_checked_at || !r.subscription_plan_number || !r.email_address || !r.registration_address) && !planTried.has(r.id)).slice(0, 4);
     if (pending.length) {
       pending.forEach((r) => planTried.add(r.id));
       Promise.all(pending.map((r) => api("/api/accounts/" + r.id + "/detect-plan", "POST").then((x) => x, (e) => { planErr.set(r.id, e?.message || String(e)); return null; })))
