@@ -22720,7 +22720,7 @@ export async function dashboard(box) {
       stat(accounts.length, "OCI \u8D26\u53F7", "#/accounts"), stat(running, "\u8FD0\u884C\u4E2D\u7684\u4EFB\u52A1", "#/tasks"),
       stat(tasks.filter((x) => x.status === "completed").length, "\u5DF2\u5B8C\u6210\u4EFB\u52A1", "#/tasks"), stat(tasks.filter((x) => x.status === "failed").length, "\u5931\u8D25\u4EFB\u52A1", "#/tasks")),
     h("h2", null, "\u8D26\u53F7\u72B6\u6001"),
-    table([{ title: "\u540D\u79F0", key: "name" }, { title: "\u533A\u57DF", key: "region" }, { title: "\u5957\u9910", render: (r) => r.plan_type || "unknown" },
+    table([{ title: "\u540D\u79F0", key: "name" }, { title: "\u533A\u57DF", key: "region" }, { title: "\u5957\u9910", render: (r) => ({ free: "Free Tier", trial: "Trial", paid: "Pay As You Go / Paid", unknown: "\u9700\u624B\u52A8\u8BBE\u7F6E" }[r.plan_type || "unknown"] || "\u9700\u624B\u52A8\u8BBE\u7F6E") },
       { title: "\u72B6\u6001", render: (r) => stateBadge(r.status) }, { title: "\u6700\u8FD1\u68C0\u6D4B", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "\u5C1A\u672A\u6DFB\u52A0 OCI \u8D26\u53F7\uFF0C\u70B9\u51FB\u5DE6\u4FA7\u300COCI \u8D26\u53F7\u300D\u5F00\u59CB\u3002" }),
     h("h2", null, "\u6700\u8FD1\u65E5\u5FD7"),
     table([{ title: "\u65F6\u95F4", render: (r) => fmtTime(r.created_at) }, { title: "\u7EA7\u522B", render: (r) => stateBadge(r.level) }, { title: "\u5185\u5BB9", key: "message" }], (l.items || []).slice(-10).reverse(), { empty: "\u6682\u65E0\u65E5\u5FD7" }));
