@@ -13,7 +13,7 @@ export async function dashboard(box) {
       stat(accounts.length, "OCI 账号", "#/accounts"), stat(running, "运行中的任务", "#/tasks"),
       stat(tasks.filter((x) => x.status === "completed").length, "已完成任务", "#/tasks"), stat(tasks.filter((x) => x.status === "failed").length, "失败任务", "#/tasks")),
     h("h2", null, "账号状态"),
-    table([{ title: "名称", key: "name" }, { title: "区域", key: "region" }, { title: "套餐", render: (r) => r.plan_type || "unknown" },
+    table([{ title: "名称", key: "name" }, { title: "区域", key: "region" }, { title: "套餐", render: (r) => ({ free: "Free Tier", trial: "Trial", paid: "Pay As You Go / Paid", unknown: "需手动设置" }[r.plan_type || "unknown"] || "需手动设置") },
       { title: "状态", render: (r) => stateBadge(r.status) }, { title: "最近检测", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "尚未添加 OCI 账号，点击左侧「OCI 账号」开始。" }),
     h("h2", null, "最近日志"),
     table([{ title: "时间", render: (r) => fmtTime(r.created_at) }, { title: "级别", render: (r) => stateBadge(r.level) }, { title: "内容", key: "message" }], (l.items || []).slice(-10).reverse(), { empty: "暂无日志" }));
