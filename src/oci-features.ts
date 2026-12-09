@@ -441,7 +441,8 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       if (action === "launch-options" && req.method === "GET") {
         const [ads, shapes, images, subnets] = await Promise.all([
-          listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
+          // Availability Domains are served by Identity, not Compute (iaas).
+          listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity"),
           listAll(c, "/20160918/shapes?compartmentId=" + encodeURIComponent(c.compartmentOCID)),
           listAll(c, "/20160918/images?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100"),
           listAll(c, "/20160918/subnets?compartmentId=" + encodeURIComponent(c.compartmentOCID))
