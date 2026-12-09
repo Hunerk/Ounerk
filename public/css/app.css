@@ -79,6 +79,19 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .layout.sidebar-collapsed .side a .nav-icon{font-size:20px;width:28px;text-align:center}
 .side .grp{font-size:13px;font-weight:600;letter-spacing:.02em}
 .side a .nav-label{font-size:15px}
+.launch-dialog{width:min(920px,calc(100vw - 28px));max-height:94vh}
+.launch-dialog .bd{padding:16px;background:var(--bg);overflow:auto}
+.launch-form{display:grid;gap:14px}
+.launch-section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.launch-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}
+.launch-section-head strong{font-size:14px}
+.launch-section .fgrid{gap:0 14px}
+.launch-section .f{min-width:0}
+.launch-spec-presets{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 8px}
+.launch-presets{display:flex;gap:7px;flex-wrap:wrap}
+.launch-tools{margin:-4px 0 10px}
+.launch-dialog .dlg footer{background:var(--panel);position:sticky;bottom:0}
+@media(max-width:640px){.launch-section-head{display:block}.launch-section-head .small{display:block;margin-top:3px}.launch-dialog .bd{padding:10px}.launch-section{padding:12px}}
 @media(max-width:860px){
   .sidebar-toggle{display:inline-flex;min-width:92px}
   .layout.sidebar-collapsed .side{width:68px;min-width:68px;padding:14px 8px}
