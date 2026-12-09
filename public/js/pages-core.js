@@ -33,7 +33,7 @@ function accountForm(edit) {
   const parseImport = (raw, inputs) => {
     const text = String(raw || "").replace(/^\uFEFF/, "").replace(/\r/g, "");
     const values = {};
-    const normKey = (key) => String(key).toLowerCase().replace(/[\\s_.-]/g, "");
+    const normKey = (key) => String(key).toLowerCase().replace(/[\s_.-]/g, "");
     const aliases = {
       name: ["name", "accountname", "账号名称"], region: ["region", "regionidentifier", "区域"],
       tenancyOCID: ["tenancy", "tenancyocid", "tenancy_ocid", "租户ocid"],
@@ -50,9 +50,9 @@ function accountForm(edit) {
       if (obj.credentials && typeof obj.credentials === "object") sources.push(obj.credentials);
     }
     for (const line of text.split("\n")) {
-      const m = line.match(/^\s*([\w.-]+)\s*=\s*(.*?)\s*$/);
+      const m = line.match(/^\s*([\w .-]+)\s*=\s*(.*?)\s*$/);
       if (m && !m[1].startsWith("#")) values[normKey(m[1])] = m[2].replace(/^["']|["']$/g, "");
-      const c = line.match(/^\s*(?:export\s+)?([\w.-]+)\s*:\s*(.*?)\s*$/);
+      const c = line.match(/^\s*(?:export\s+)?([\w .-]+)\s*:\s*(.*?)\s*$/);
       if (c) values[normKey(c[1])] = c[2].replace(/^["']|["']$/g, "");
     }
     for (const source of sources) for (const [k,v] of Object.entries(source)) values[normKey(k)] = typeof v === "string" ? v : String(v ?? "");
@@ -62,7 +62,7 @@ function accountForm(edit) {
     }
     const key = text.match(/-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA )?PRIVATE KEY-----|-----BEGIN ENCRYPTED PRIVATE KEY-----[\s\S]+?-----END ENCRYPTED PRIVATE KEY-----/);
     if (key) inputs.privateKey.value = key[0].trim();
-    const count = Object.values(aliases).filter(keys => keys.some(k => values[k.toLowerCase().replace(/[_.-]/g, "")])).length + (key ? 1 : 0);
+    const count = Object.values(aliases).filter(keys => keys.some(k => values[normKey(k)])).length + (key ? 1 : 0);
     if (!count) throw new Error("未识别到 OCI 配置字段。请粘贴 config 内容或同时选择 config 与 PEM 私钥文件。");
     return count;
   };
