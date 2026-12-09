@@ -14,7 +14,8 @@ const NAV = [
 const ROUTES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, , l, fn]) => [k, { label: l, fn }])));
 
 const root = document.getElementById("root");
-let cleanup = null;\nlet activeNavGroup = "概览";\nlet setNavGroup = () => {};
+let cleanup = null;
+let activeNavGroup = "概览";\nlet setNavGroup = () => {};
 
 function loginView() {
   const pw = h("input", { type: "password", placeholder: "面板密码", autocomplete: "current-password", autofocus: true });
@@ -109,7 +110,9 @@ function layout() {
 async function route() {
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const key = (location.hash.replace(/^#\//, "").split("?")[0]) || "dashboard";
-  const r = ROUTES[key] || ROUTES.dashboard;\n  const activeGroup = NAV.find(([, items]) => items.some(([itemKey]) => itemKey === key))?.[0] || "概览";\n  setNavGroup(activeGroup);
+  const r = ROUTES[key] || ROUTES.dashboard;
+  const activeGroup = NAV.find(([, items]) => items.some(([itemKey]) => itemKey === key))?.[0] || "概览";
+  setNavGroup(activeGroup);
   document.querySelectorAll(".side a").forEach((a) => a.classList.toggle("on", a.dataset.k === (ROUTES[key] ? key : "dashboard")));
   const box = document.getElementById("page");
   mount(box, h("div", { class: "empty" }, h("span", { class: "spin" })));
