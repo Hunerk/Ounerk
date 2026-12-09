@@ -154,3 +154,6 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 
 /* 子菜单图标比主菜单图标小一档（20px → 17px，约 0.85 倍） */
 .nav-items a .nav-icon svg.ic{width:17px;height:17px}
+
+/* Task running status emphasis */
+.badge.task-running-badge{font-size:13px;padding:3px 12px;line-height:1.35}
