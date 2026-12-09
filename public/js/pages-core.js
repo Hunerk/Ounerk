@@ -146,11 +146,11 @@ export async function accounts(box) {
           const type = r.account_type ? (ACCOUNT_TYPE[r.account_type] || r.account_type) : (r.plan_checked_at ? "未知类型" : "");
           const d = daysSince(r.plan_time_start);
           const firstLine = [type, d !== null ? "已开通 " + d + " 天" : ""].filter(Boolean).join(" · ");
-          const secondLine = r.home_region ? "主区 " + regionLabel(r.home_region) : "";
+          const secondLine = r.registration_address ? "注册地址  " + r.registration_address : "";
           const err = planErr.get(r.id);
           return h("div", { class: "small muted", style: "white-space:normal;min-width:112px" },
             firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null),
-            secondLine ? h("div", { style: "white-space:nowrap" }, secondLine) : null);
+            secondLine ? h("div", { style: "width:210px;max-width:210px;min-width:0;margin-left:auto;text-align:right;white-space:normal;overflow-wrap:anywhere" }, secondLine) : null);
         } },
         { title: "账号类型", render: (r) => {
           const type = String(r.account_type || "").toUpperCase();
