@@ -47,13 +47,15 @@ function layout() {
   const sel = h("select", { title: "当前 OCI 账号", onchange: (e) => { store.accountId = e.target.value; route(); } });
   const fillSel = () => mount(sel, store.accounts.length ? store.accounts.map((a) => h("option", { value: a.id, selected: a.id === store.accountId }, a.name + " · " + a.region)) : h("option", { value: "" }, "（尚无账号）"));
   fillSel();
-  const toggle = h("button", { class: "btn sidebar-toggle", title: collapsed ? "展开侧栏" : "折叠侧栏", onclick: () => {
-    const next = layoutRoot.classList.toggle("sidebar-collapsed");
-    side.classList.toggle("collapsed", next);
-    localStorage.setItem("ounerk.sidebar.collapsed", next ? "1" : "0");
-    toggle.textContent = next ? "展开菜单" : "收起菜单";
-    toggle.title = next ? "展开侧栏" : "折叠侧栏";
-  } }, collapsed ? "展开菜单" : "收起菜单");
+  const applySidebarState = (value) => {
+    layoutRoot.classList.toggle("sidebar-collapsed", !!value);
+    side.classList.toggle("collapsed", !!value);
+    localStorage.setItem("ounerk.sidebar.collapsed", value ? "1" : "0");
+    toggle.textContent = value ? "展开菜单" : "收起菜单";
+    toggle.title = value ? "展开侧栏" : "折叠侧栏";
+    toggle.setAttribute("aria-expanded", String(!value));
+  };
+  const toggle = h("button", { type: "button", class: "btn sidebar-toggle", title: collapsed ? "展开侧栏" : "折叠侧栏", "aria-expanded": String(!collapsed), onclick: () => applySidebarState(!layoutRoot.classList.contains("sidebar-collapsed")) }, collapsed ? "展开菜单" : "收起菜单");
   const top = h("div", { class: "top" },
     h("button", { class: "btn menu-btn", onclick: () => side.classList.toggle("open") }, "☰"),
     toggle, sel, h("span", { class: "sp" }),
