@@ -165,8 +165,8 @@ export async function accounts(box) {
               detail("账号类型与方案", typeLabel + "·" + planLabel),
               detail("主区域", regionLabel(r.home_region || r.region)),
               detail("注册时间", r.plan_time_start ? new Date(r.plan_time_start).toLocaleString("sv-SE") : "未获取"),
-              detail("订阅编号", r.subscription_id || r.subscription_number),
-              detail("电子邮箱", r.email || r.email_address),
+              detail("订阅编号", r.subscription_plan_number || r.subscription_id || r.subscription_number),
+              detail("电子邮箱", r.email_address || r.email),
               detail("注册地址", r.registration_address || r.address || "未获取"),
               h("p", { class: "small muted" }, "订阅编号、邮箱及注册地址仅在 OCI 返回相应资料时显示；当前未获取的字段不会使用猜测值。"))
           }) }, typeLabel + "·" + planLabel);
