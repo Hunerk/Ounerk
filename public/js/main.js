@@ -44,7 +44,8 @@ function layout() {
   const navSections = new Map();
   const navNodes = NAV.map(([g, items]) => {
     const links = h("div", { class: "nav-items" }, items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, ic), h("span", { class: "nav-label" }, l))));
-    const header = h("button", { type: "button", class: "grp", "aria-expanded": "false", onclick: () => setNavGroup(activeNavGroup === g ? null : g) }, h("span", null, g), h("span", { class: "nav-group-chevron" }, "⌄"));
+    const groupIcons = { "概览": "▦", "计算": "▣", "资源": "▤", "运维": "⚒", "统计": "▥", "系统": "⚙" };
+    const header = h("button", { type: "button", class: "grp", "aria-expanded": "false", onclick: () => setNavGroup(activeNavGroup === g ? null : g) }, h("span", { class: "nav-group-left" }, h("span", { class: "nav-group-icon" }, groupIcons[g] || "•"), h("span", { class: "nav-group-label" }, g)), h("span", { class: "nav-group-chevron" }, "›"));
     const section = h("div", { class: "nav-section" }, header, links);
     navSections.set(g, { section, header, links });
     return section;
