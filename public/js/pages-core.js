@@ -143,14 +143,15 @@ export async function accounts(box) {
     mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份")),
       table([
         { title: "名称", render: (r) => h("b", null, r.name) }, { title: "活跃/区域", render: (r) => {
-          const type = r.account_type ? (ACCOUNT_TYPE[r.account_type] || r.account_type) : (r.plan_checked_at ? "未知类型" : "");
+          const rawType = String(r.account_type || "").toUpperCase();
+          const type = rawType === "PERSONAL" ? "" : (r.account_type ? (ACCOUNT_TYPE[r.account_type] || r.account_type) : (r.plan_checked_at ? "未知类型" : ""));
           const d = daysSince(r.plan_time_start);
           const firstLine = [type, d !== null ? "已开通 " + d + " 天" : ""].filter(Boolean).join(" · ");
           const secondLine = r.registration_address ? "注册地址  " + r.registration_address : "";
           const err = planErr.get(r.id);
           return h("div", { class: "small muted", style: "white-space:normal;min-width:112px" },
             firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null),
-            secondLine ? h("div", { style: "width:210px;max-width:210px;min-width:0;margin-left:auto;text-align:right;white-space:normal;overflow-wrap:anywhere" }, secondLine) : null);
+            secondLine ? h("div", { style: "display:block;width:fit-content;max-width:210px;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere" }, secondLine) : null);
         } },
         { title: "账号类型", render: (r) => {
           const type = String(r.account_type || "").toUpperCase();
@@ -181,7 +182,7 @@ export async function accounts(box) {
         { title: "操作", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
-          h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆到其他区域"),
+          h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "选择区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
