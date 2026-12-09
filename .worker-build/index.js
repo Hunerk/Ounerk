@@ -23145,31 +23145,38 @@ function accountForm(edit) {
 
 export async function accounts(box) {
   const load = async () => {
-    const [{ items }] = await Promise.all([api("/api/accounts")]);
+    const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
     mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD")),
       table([
         { title: "\u540D\u79F0", render: (r) => h("b", null, r.name) }, { title: "\u533A\u57DF", key: "region" },
-        { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) },
-        { title: "\u5957\u9910", render: (r) => {
-          const sel = h("select", { title: "\u6DFB\u52A0/\u6D4B\u8BD5\u8D26\u53F7\u65F6\u4F1A\u901A\u8FC7 OCI \u8BA2\u9605\u63A5\u53E3\u81EA\u52A8\u8BC6\u522B\uFF1B\u8BC6\u522B\u4E0D\u5230\u65F6\u53EF\u624B\u52A8\u9009\u62E9", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "\u5957\u9910\u5DF2\u66F4\u65B0" }) },
-            [["unknown","\u672A\u8BC6\u522B"],["free","Free Tier \u514D\u8D39\u8D26\u53F7"],["trial","Trial \u8BD5\u7528"],["paid","PAYG \u5347\u7EA7\u8D26\u53F7"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l)));
+        { title: "\u6CE8\u518C\u65F6\u957F/\u533A\u57DF", render: (r) => {
           const info = [];
           if (r.account_type) info.push(ACCOUNT_TYPE[r.account_type] || r.account_type);
           else if (r.plan_checked_at) info.push("\u672A\u77E5\u7C7B\u578B");
           const d = daysSince(r.plan_time_start); if (d !== null) info.push("\u5DF2\u5F00\u901A " + d + " \u5929");
           if (r.home_region) info.push("\u4E3B\u533A " + regionLabel(r.home_region));
           const err = planErr.get(r.id);
-          return h("div", null, sel,
-            info.length ? h("div", { class: "small muted", style: "margin-top:3px" }, info.join(" \xB7 ")) : null,
-            !info.length && !r.plan_checked_at ? h("div", { class: "small muted", style: "margin-top:3px" }, err ? "\u5957\u9910\u8BC6\u522B\u5931\u8D25\uFF1A" + short(err, 60) : "\u6B63\u5728\u81EA\u52A8\u8BC6\u522B\u2026") : null);
+          return h("div", null,
+            info.length ? h("div", { class: "small muted" }, info.join(" \xB7 ")) : null,
+            !info.length && !r.plan_checked_at ? h("div", { class: "small muted" }, err ? "\u5957\u9910\u8BC6\u522B\u5931\u8D25\uFF1A" + short(err, 60) : "\u6B63\u5728\u81EA\u52A8\u8BC6\u522B\u2026") : null);
+        } },
+        { title: "\u5957\u9910", render: (r) => {
+          const sel = h("select", { title: "\u6DFB\u52A0/\u6D4B\u8BD5\u8D26\u53F7\u65F6\u4F1A\u901A\u8FC7 OCI \u8BA2\u9605\u63A5\u53E3\u81EA\u52A8\u8BC6\u522B\uFF1B\u8BC6\u522B\u4E0D\u5230\u65F6\u53EF\u624B\u52A8\u9009\u62E9", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "\u5957\u9910\u5DF2\u66F4\u65B0" }) },
+            [["unknown","\u672A\u8BC6\u522B"],["free","Free Tier \u514D\u8D39\u8D26\u53F7"],["trial","Trial \u8BD5\u7528"],["paid","PAYG \u5347\u7EA7\u8D26\u53F7"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l)));
+          return sel;
         } },
         { title: "\u72B6\u6001", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
+        { title: "\u5F00\u673A\u4EFB\u52A1", render: (r) => {
+          const active = taskItems.filter((t) => t.account_id === r.id && t.task_type === "launch" && ["running", "paused"].includes(t.status));
+          return active.length ? h("div", null, active.map((t) => h("div", { class: "small", title: t.name }, h("span", null, short(t.name, 28)), h("span", { class: "muted" }, " \xB7 " + (t.status === "running" ? "\u8FD0\u884C\u4E2D" : "\u5DF2\u6682\u505C"))))) : h("span", { class: "small muted" }, "\u65E0");
+        } },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "\u7F16\u8F91"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "\u514B\u9686\u5230\u5176\u4ED6\u533A\u57DF"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "\u9009\u62E9\u533A\u95F4"),
-          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) }
+          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) },
+        { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "\u8FD8\u6CA1\u6709 OCI \u8D26\u53F7\u3002\u70B9\u51FB\u300C\u6DFB\u52A0\u300D\uFF0C\u586B\u5199\u79DF\u6237 OCID\u3001\u7528\u6237 OCID\u3001\u6307\u7EB9\u3001Region \u4E0E\u79C1\u94A5\u3002" }));
     const pending = items.filter((r) => !r.plan_checked_at && !planTried.has(r.id)).slice(0, 4);
     if (pending.length) {
