@@ -51,9 +51,22 @@ function cat(parts: Uint8Array[]) {
   const o = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let i = 0; for (const p of parts) { o.set(p, i); i += p.length; } return o;
 }
-function pkcs8(pem: string) {
-  const label = (pem.match(/-----BEGIN ([^-]+)-----/) || [])[1] || "";
-  const raw = b64d(pem.replace(/-----BEGIN [^-]+-----|-----END [^-]+-----|\s/g, ""));
+function pkcs8(input: string) {
+  const pem = input.replace(/^\\uFEFF/, "").replace(/\\r/g, "").trim();
+  if (/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\\s*4,ENCRYPTED/i.test(pem))
+    throw new Error("检测到加密私钥。请先在本地解密，再导入未加密 PEM 私钥。");
+  const match = pem.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\\s\\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
+  if (!match) throw new Error("未找到有效 PEM 私钥块。支持 RSA PRIVATE KEY（PKCS#1）和 PRIVATE KEY（PKCS#8）。");
+  if (match[1] !== match[3]) throw new Error("PEM 起止标记不匹配。");
+  const label = match[1]!;
+  const body = match[2]!.replace(/\\s/g, "");
+  if (label !== "RSA PRIVATE KEY" && label !== "PRIVATE KEY")
+    throw new Error("不支持 " + label + " 格式；请使用 RSA PKCS#1 或 PKCS#8 PEM 私钥。");
+  if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 === 1)
+    throw new Error("PEM 内容不是有效的 Base64 编码。");
+  let raw: Uint8Array;
+  try { raw = b64d(body); } catch { throw new Error("PEM Base64 解码失败，请检查私钥文件是否完整。"); }
+  if (raw.length < 64) throw new Error("私钥内容不完整或不是有效 RSA 私钥。");
   if (label === "RSA PRIVATE KEY") {
     const oid = Uint8Array.from([6,9,42,134,72,134,247,13,1,1,1,5,0]);
     return der(48, cat([Uint8Array.from([2,1,0]), der(48, oid), der(4, raw)]));
@@ -343,7 +356,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       if (!name || !b.tenancyOCID || !b.userOCID || !b.fingerprint || !/^[a-z0-9-]+$/.test(region) || !privateKey.includes("-----BEGIN"))
         return fjson({ error: "账号名称、OCI OCID、Fingerprint、Region、Compartment 和 PEM 私钥必须完整填写" }, 400);
       try { await crypto.subtle.importKey("pkcs8", pkcs8(privateKey) as unknown as BufferSource, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]); }
-      catch { return fjson({ error: "OCI 私钥无法解析，请使用未加密 PKCS#8 或 RSA PEM" }, 400); }
+      catch (e) { return fjson({ error: e instanceof Error ? e.message : "RSA 私钥解析失败，请检查 PEM 格式及密钥完整性。" }, 400); }
       const id = hexid();
       const encrypted = await seal(env, privateKey);
       const now = nowSec();
