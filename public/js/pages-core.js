@@ -198,7 +198,7 @@ export async function launchDialog(prefill = {}) {
   const refreshShape = () => { const flex = /\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); };
   const refreshMode = () => { taskRows.style.display = S.mode.value === "task" ? "" : "none"; };
   S.shape.onchange = refreshShape; S.os.onchange = refreshImages; S.mode.onchange = refreshMode;
-  mount(flexRows, lab("OCPU 数量", S.ocpus), lab("内存 GB", S.mem));
+  mount(flexRows, lab("OCPU 数量", S.ocpus), lab("内存 GB", S.mem), h("div", { class: "launch-spec-presets" }, quickSpecs));
   mount(taskRows, lab("重试间隔（秒，≥30）", S.interval), lab("需要开出的数量", S.count));
   const netBtn = h("button", { class: "btn sm", onclick: act(async () => {
     const r = await api(acc() + "/ensure-network", "POST");
@@ -218,7 +218,8 @@ export async function launchDialog(prefill = {}) {
       lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count))),
     section("实例规格", "选择 Shape 与 CPU / 内存配置", h("div", { class: "fgrid" },
       lab("Shape", S.shape), lab("启动卷容量（GB，47–32768）", S.boot),
-      h("div", { class: "full launch-spec-presets" }, quickSpecs), flexRows)),
+      flexRows)),
+    section("抢机策略", "仅在抢机任务模式下生效；容量不足时按间隔自动重试", taskRows),
     section("操作系统与网络", "镜像必须与所选 Shape 兼容", h("div", { class: "fgrid" },
       lab("操作系统", S.os), lab("镜像版本", S.image), lab("子网", S.subnet, "full"),
       h("div", { class: "full row launch-tools" }, netBtn),
