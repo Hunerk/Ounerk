@@ -21894,10 +21894,14 @@ async function handleExtras(req, env, u) {
     const c = await readAccount(env, id);
     if (!c) return fjson({ error: "OCI \u914D\u7F6E\u4E0D\u5B58\u5728" }, 404);
     if (sub === "boot-volume-quota" && req.method === "GET") {
-      const volumes = await listAll(c, "/20160918/bootVolumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100");
-      const active = volumes.filter((v) => v.lifecycleState !== "TERMINATED");
-      const usedBootVolumeGb = active.reduce((sum, v) => sum + Math.max(0, Number(v.sizeInGBs) || 0), 0);
-      return fjson({ source: "cloud", cloudChecked: true, usedBootVolumeGb, freeTierReferenceGb: 200, remainingFreeGb: Math.max(0, 200 - usedBootVolumeGb), activeVolumeCount: active.length });
+      const [bootVolumes, blockVolumes] = await Promise.all([
+        listAll(c, "/20160918/bootVolumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100"),
+        listAll(c, "/20160918/volumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100")
+      ]);
+      const activeBoot = bootVolumes.filter((v) => v.lifecycleState !== "TERMINATED");
+      const activeBlock = blockVolumes.filter((v) => v.lifecycleState !== "TERMINATED");
+      const usedStorageGb = [...activeBoot, ...activeBlock].reduce((sum, v) => sum + Math.max(0, Number(v.sizeInGBs) || 0), 0);
+      return fjson({ source: "cloud", cloudChecked: true, usedStorageGb, freeTierReferenceGb: 200, remainingFreeGb: Math.max(0, 200 - usedStorageGb), activeVolumeCount: activeBoot.length + activeBlock.length });
     }
     if (sub === "overview" && req.method === "GET") return fjson({ items: await overview(c) });
     if (sub === "availability-domains" && req.method === "GET") {
@@ -22998,7 +23002,7 @@ export async function launchDialog(prefill = {}) {
     section("\u4EFB\u52A1\u8BBE\u7F6E", "\u9009\u62E9\u7ACB\u5373\u521B\u5EFA\u6216\u6301\u7EED\u91CD\u8BD5", h("div", { class: "fgrid" },
       lab("\u6267\u884C\u6A21\u5F0F", S.mode, "full"), lab("\u4EFB\u52A1 / \u5B9E\u4F8B\u540D\u79F0", S.name), lab("\u53EF\u7528\u57DF", S.ad), lab("\u91CD\u8BD5\u95F4\u9694\uFF08\u79D2\uFF09", S.interval), lab("\u76EE\u6807\u6570\u91CF", S.count)),
     section("\u9009\u62E9\u5B9E\u4F8B\u6A21\u677F", "\u53EF\u6309\u9700\u81EA\u5B9A\u4E49 CPU\u3001\u5185\u5B58\u4E0E\u5F15\u5BFC\u5377\u5BB9\u91CF\uFF0C\u518D\u8BBE\u7F6E\u7CFB\u7EDF\u955C\u50CF\u3001\u6570\u91CF\u548C\u5F00\u673A\u65F6\u95F4\u3002", h("div", null,
-      templateCards, h("div", { class:"fgrid boot-custom-shape" }, lab("Shape\uFF08\u53EF\u624B\u52A8\u9009\u62E9\uFF09", S.shape), h("div", { class:"full boot-disk-presets" }, h("div", { class:"small muted" }, "\u5F15\u5BFC\u5377\u5BB9\u91CF\uFF08GB\uFF09 \xB7 \u514D\u8D39\u8D26\u53F7 200 GB \u53C2\u8003\u989D\u5EA6"), bootQuota ? h("div", { class:"small muted" }, "\u4E91\u7AEF\u5B9E\u65F6\u5DF2\u7528 "+bootQuota.usedBootVolumeGb+" GB \xB7 \u53C2\u8003\u5269\u4F59 "+bootQuota.remainingFreeGb+" GB / 200 GB") : h("div", { class:"small muted" }, "\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\u4E91\u7AEF\u5F15\u5BFC\u5377\u7528\u91CF"), h("div", { class:"launch-presets" }, ...[47,50,100,150,200].map(v=>h("button",{type:"button",class:"btn sm",onclick:()=>{S.boot.value=v;renderTemplateCards();}},v+" GB"))), lab("\u81EA\u5B9A\u4E49\u5BB9\u91CF",S.boot)), flexRows))),
+      templateCards, h("div", { class:"fgrid boot-custom-shape" }, lab("Shape\uFF08\u53EF\u624B\u52A8\u9009\u62E9\uFF09", S.shape), h("div", { class:"full boot-disk-presets" }, h("div", { class:"small muted" }, "\u5F15\u5BFC\u5377\u5BB9\u91CF\uFF08GB\uFF09 \xB7 \u514D\u8D39\u8D26\u53F7 200 GB \u53C2\u8003\u989D\u5EA6"), bootQuota ? h("div", { class:"small muted" }, "\u4E91\u7AEF\u5B9E\u65F6\u5DF2\u7528 "+bootQuota.usedStorageGb+" GB \xB7 \u53C2\u8003\u5269\u4F59 "+bootQuota.remainingFreeGb+" GB / 200 GB") : h("div", { class:"small muted" }, "\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\u4E91\u7AEF\u5F15\u5BFC\u5377\u7528\u91CF"), h("div", { class:"launch-presets" }, ...[47,50,100,150,200].map(v=>h("button",{type:"button",class:"btn sm",onclick:()=>{S.boot.value=v;renderTemplateCards();}},v+" GB"))), lab("\u81EA\u5B9A\u4E49\u5BB9\u91CF",S.boot)), flexRows))),
     section("\u62A2\u673A\u7B56\u7565", "\u4EC5\u5728\u62A2\u673A\u4EFB\u52A1\u6A21\u5F0F\u4E0B\u751F\u6548\uFF1B\u5BB9\u91CF\u4E0D\u8DB3\u65F6\u6309\u95F4\u9694\u81EA\u52A8\u91CD\u8BD5", taskRows),
     section("\u64CD\u4F5C\u7CFB\u7EDF\u4E0E\u7F51\u7EDC", "\u955C\u50CF\u5FC5\u987B\u4E0E\u6240\u9009 Shape \u517C\u5BB9", h("div", { class: "fgrid" },
       lab("\u64CD\u4F5C\u7CFB\u7EDF", S.os), lab("\u955C\u50CF\u7248\u672C", S.image), lab("\u5B50\u7F51", S.subnet, "full"),
