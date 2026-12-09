@@ -279,40 +279,38 @@ export async function launchDialog(prefill = {}) {
   const refreshImages = async () => {
     mount(S.image, h("option", { value: "" }, "加载中…"));
     try {
-      const q = new URLSearchParams(); if (S.os.value) q.set("operatingSystem", S.os.value); q.set("shape", S.shape.value);
+      const q = new URLSearchParams();
+      if (S.os.value) q.set("operatingSystem", S.os.value);
+      q.set("shape", S.shape.value);
       const d = await api(acc() + "/images?" + q);
       const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-      const latest = new Map();
-      const images = [...(d.items || [])].sort((a, b) =>
+      const latestByName = new Map();
+      for (const image of [...(d.items || [])].sort((a, b) =>
         new Date(b.timeCreated || 0).getTime() - new Date(a.timeCreated || 0).getTime()
-      );
-      for (const image of images) {
-        const name = String(image.displayName || "");
-        if (/GPU|OKE|Cloud-Developer/i.test(name)) continue;
+      )) {
+        const name = String(image.displayName || "").trim();
+        if (!name || /GPU|OKE|Cloud-Developer/i.test(name)) continue;
         const rawOs = String(image.operatingSystem || "").trim();
-        const osName = /ubuntu/i.test(rawOs) ? "Ubuntu" : rawOs.replace(/^Canonical\s+/i, "");
         const selectedOs = String(S.os.value || "").trim();
-        if (selectedOs && !(/ubuntu/i.test(selectedOs) ? /ubuntu/i.test(rawOs) : selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs) : selectedOs === "CentOS" ? /centos/i.test(rawOs) : rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
-        const version = String(image.operatingSystemVersion || name.match(/\d{2}\.\d{2}/)?.[0] || "").trim();
-        if (!version) continue;
-        const variant = /minimal/i.test(name) ? "minimal" : "full";
-        const key = [osName, version, variant].join("|");
-        if (!latest.has(key)) latest.set(key, image);
+        if (selectedOs && !(/ubuntu/i.test(selectedOs) ? /ubuntu/i.test(rawOs + " " + name) : selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs + " " + name) : selectedOs === "CentOS" ? /centos/i.test(rawOs + " " + name) : rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
+        const versionText = String(image.operatingSystemVersion || name.match(/\b\d{2}\.\d{2}\b/)?.[0] || "").trim();
+        if (!versionText) continue;
+        if (/ubuntu/i.test(selectedOs || rawOs + " " + name)) {
+          const major = Number(versionText.match(/^\d{2}/)?.[0]);
+          if (!Number.isFinite(major) || major < 20 || major > 26) continue;
+        }
+        // 按 OCI 官方 displayName 去重，不合并 Minimal / Minimal aarch64 等不同镜像。
+        if (!latestByName.has(name)) latestByName.set(name, image);
       }
-      const versions = new Map();
-      for (const [key, image] of latest) {
-        const [osName, version, variant] = key.split("|");
-        const groupKey = [osName, version].join("|");
-        if (!versions.has(groupKey)) versions.set(groupKey, { osName, version, full: null, minimal: null });
-        versions.get(groupKey)[variant] = image;
-      }
-      const options = [...versions.values()]
-        .sort((a, b) => collator.compare(a.osName, b.osName) || collator.compare(a.version, b.version))
-        .flatMap((group) => [
-          group.full ? h("option", { value: group.full.id }, group.osName + " " + group.version) : null,
-          group.minimal ? h("option", { value: group.minimal.id }, group.osName + " " + group.version.replace(/\s*(?:aarch64\s*)?minimal\s*$/i, "").trim() + (group.version.toLowerCase().includes("minimal") ? "" : " Minimal")) : null
-        ].filter(Boolean));
-      mount(S.image, options.length ? options : h("option", { value: "" }, "没有兼容镜像"));
+      const images = [...latestByName.values()].sort((a, b) => {
+        const av = String(a.operatingSystemVersion || a.displayName.match(/\b\d{2}\.\d{2}\b/)?.[0] || "");
+        const bv = String(b.operatingSystemVersion || b.displayName.match(/\b\d{2}\.\d{2}\b/)?.[0] || "");
+        return collator.compare(av, bv) || collator.compare(a.displayName, b.displayName);
+      });
+      const options = images.map((image) =>
+        h("option", { value: image.id }, String(image.displayName).replace(/^Canonical\s+/i, ""))
+      );
+      mount(S.image, options.length ? options : h("option", { value: "" }, "没有兼容镜像（当前 Shape 下 OCI 未返回 20–26 版本）"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
   };
   const refreshShape = () => { const flex = /\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
