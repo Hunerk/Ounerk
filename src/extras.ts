@@ -160,9 +160,9 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
     }
     if (sub === "images" && req.method === "GET") {
       const q = new URLSearchParams({ compartmentId: c.compartmentOCID, sortBy: "TIMECREATED", sortOrder: "DESC", lifecycleState: "AVAILABLE", limit: "60" });
-      for (const k of ["operatingSystem", "operatingSystemVersion", "shape"]) { const v = u.searchParams.get(k); if (v) q.set(k, v); }
+      for (const k of ["operatingSystemVersion", "shape"]) { const v = u.searchParams.get(k); if (v) q.set(k, v); }
       const items = await listAll(c, "/20160918/images?" + q.toString());
-      return fjson({ items: items.slice(0, 120) });
+      return fjson({ items: items.slice(0, 1000) });
     }
     if (sub === "ensure-network" && req.method === "POST") return fjson(await ensureNetwork(env, c), 201);
 
