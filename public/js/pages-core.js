@@ -149,7 +149,7 @@ export async function accounts(box) {
           const firstLine = [type, d !== null ? "已开通 " + d + " 天" : ""].filter(Boolean).join(" · ");
           const secondLine = r.registration_address ? "注册地址  " + r.registration_address : "";
           const err = planErr.get(r.id);
-          return h("div", { class: "small muted", style: "white-space:normal;min-width:112px" },
+          return h("div", { class: "small muted", style: "white-space:normal;min-width:0;text-align:left" },
             firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null),
             secondLine ? h("div", { style: "display:block;width:fit-content;max-width:210px;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere" }, secondLine) : null);
         } },
@@ -157,12 +157,13 @@ export async function accounts(box) {
           const type = String(r.account_type || "").toUpperCase();
           const typeLabel = ACCOUNT_TYPE[type] || (type ? type : "未识别");
           const planLabel = ({ free: "免费账号", paid: "付费账号", trial: "试用账号", unknown: "方案未识别" })[r.plan_type || "unknown"];
-          const detail = (label, value) => h("div", { class: "row", style: "justify-content:space-between;gap:18px;padding:8px 0;border-bottom:1px solid var(--line)" },
-            h("span", { class: "muted" }, label), h("span", { style: "text-align:right;overflow-wrap:anywhere" }, value || "未获取"));
+          const detail = (label, value) => h("div", { style: "display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:start;justify-content:start;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);text-align:left" },
+            h("span", { class: "muted", style: "text-align:left" }, label), h("span", { style: "text-align:left;overflow-wrap:anywhere;min-width:0" }, value || "未获取"));
           return h("button", { class: "btn sm", style: "white-space:nowrap", onclick: () => modal({
             title: "账号详情",
-            body: h("div", null,
-              h("h3", null, (r.name || "OCI 账号") + " · " + regionLabel(r.region)),
+            size: "compact",
+            body: h("div", { class: "account-detail-content", style: "width:fit-content;max-width:min(520px,calc(100vw - 64px));text-align:left" },
+              h("h3", { style: "text-align:left;margin:0 0 8px" }, (r.name || "OCI 账号") + " · " + regionLabel(r.region)),
               detail("账号类型与方案", typeLabel + "·" + planLabel),
               detail("主区域", regionLabel(r.home_region || r.region)),
               detail("注册时间", r.plan_time_start ? new Date(r.plan_time_start).toLocaleString("sv-SE") : "未获取"),
