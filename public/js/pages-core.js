@@ -286,35 +286,51 @@ export async function launchDialog(prefill = {}) {
       const selectedOs = String(S.os.value || "").trim();
       const isUbuntu = /ubuntu/i.test(selectedOs);
       const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-      const byVersion = new Map();
-      for (const image of [...(d.items || [])].sort((a, b) =>
+      const latest = new Map();
+      const candidates = [...(d.items || [])].sort((a, b) =>
         new Date(b.timeCreated || 0).getTime() - new Date(a.timeCreated || 0).getTime()
-      )) {
-        const name = String(image.displayName || "").trim();
-        if (!name || /GPU|OKE|Cloud-Developer/i.test(name)) continue;
-        const rawOs = String(image.operatingSystem || "").trim();
-        if (selectedOs && !(isUbuntu ? /ubuntu/i.test(rawOs + " " + name) :
-          selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs + " " + name) :
-          selectedOs === "CentOS" ? /centos/i.test(rawOs + " " + name) :
-          rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
-        const version = String(image.operatingSystemVersion || name.match(/\b\d{2}\.\d{2}\b/)?.[0] || "").trim();
-        if (!version) continue;
-        if (isUbuntu) {
-          const match = version.match(/^(\d{2})\.(\d{2})$/);
-          const major = match ? Number(match[1]) : 0;
-          if (!match || major < 20 || major > 26) continue;
-        }
-        if (!byVersion.has(version)) byVersion.set(version, []);
-        const list = byVersion.get(version);
-        // OCI 按创建时间倒序；每个系统版本只保留最新两个官方镜像。
-        if (list.length < 2) list.push(image);
-      }
-      const versions = [...byVersion.keys()].sort((a, b) => collator.compare(a, b));
-      const images = versions.flatMap(version => byVersion.get(version));
-      const options = images.map(image =>
-        h("option", { value: image.id }, String(image.displayName))
       );
-      mount(S.image, options.length ? options : h("option", { value: "" }, isUbuntu ? "OCI 当前 Shape 无可用的 Ubuntu 20.04–26.04 镜像" : "没有兼容镜像"));
+      for (const image of candidates) {
+        const officialName = String(image.displayName || "").trim();
+        if (!officialName || /GPU|OKE|Cloud-Developer/i.test(officialName)) continue;
+        const rawOs = String(image.operatingSystem || "").trim();
+        if (selectedOs && !(isUbuntu ? /ubuntu/i.test(rawOs + " " + officialName) :
+          selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs + " " + officialName) :
+          selectedOs === "CentOS" ? /centos/i.test(rawOs + " " + officialName) :
+          rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
+
+        if (isUbuntu) {
+          // OCI 原始名称示例：Canonical-Ubuntu-22.04-aarch64-2026.11.05-0
+          // 下拉框按官方名称展示，不显示架构构建日期和构建序号。
+          const version = officialName.match(/Ubuntu[-_ ](\d{2}\.\d{2})/i)?.[1]
+            || String(image.operatingSystemVersion || "").match(/^(\d{2}\.\d{2})$/)?.[1];
+          if (!version || Number(version.slice(0, 2)) < 20 || Number(version.slice(0, 2)) > 26) continue;
+          const minimal = /minimal/i.test(officialName);
+          const armMinimal = minimal && /aarch64|arm64/i.test(officialName);
+          const flavor = armMinimal ? "minimal-arm64" : minimal ? "minimal" : "standard";
+          const key = version + "|" + flavor;
+          if (!latest.has(key)) {
+            const label = "Canonical Ubuntu " + version +
+              (flavor === "minimal-arm64" ? " Minimal aarch64" : flavor === "minimal" ? " Minimal" : "");
+            latest.set(key, { image, version, flavor, label });
+          }
+        } else {
+          const version = String(image.operatingSystemVersion || "").trim();
+          const key = version + "|" + officialName.replace(/-\d{4}\.\d{2}\.\d{2}-\d+$/, "");
+          if (!latest.has(key)) latest.set(key, { image, version, flavor: "standard", label: officialName });
+        }
+      }
+      const flavorOrder = { standard: 0, minimal: 1, "minimal-arm64": 2 };
+      const items = [...latest.values()].sort((a, b) =>
+        collator.compare(a.version, b.version) ||
+        (flavorOrder[a.flavor] ?? 9) - (flavorOrder[b.flavor] ?? 9) ||
+        collator.compare(a.label, b.label)
+      );
+      const options = items.map(({ image, label }) =>
+        h("option", { value: image.id }, label)
+      );
+      mount(S.image, options.length ? options :
+        h("option", { value: "" }, isUbuntu ? "当前 Shape 没有兼容的 Ubuntu 20.04–26.04 官方镜像" : "没有兼容镜像"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
   };
   const refreshShape = () => { const flex = /\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
