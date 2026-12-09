@@ -229,29 +229,28 @@ export async function launchDialog(prefill = {}) {
       const d = await api(acc() + "/images?" + q);
       const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
       const groups = new Map();
-      for (const image of d.items || []) {
+      const variants = ["完整版本", "迷你版", "GPU版", "其它版本"];
+      const images = [...(d.items || [])].sort((a, b) =>
+        new Date(b.timeCreated || 0).getTime() - new Date(a.timeCreated || 0).getTime() ||
+        collator.compare(String(b.displayName || ""), String(a.displayName || ""))
+      );
+      for (const image of images) {
         const name = String(image.displayName || "");
         const version = String(image.operatingSystemVersion || "").trim() || "其它版本";
         const osName = String(image.operatingSystem || S.os.value || "").trim();
         const variant = /minimal/i.test(name) ? "迷你版" : /gpu/i.test(name) ? "GPU版" : /OKE|Cloud-Developer|Autonomous/i.test(name) ? "其它版本" : "完整版本";
-        const key = [osName, version, variant].join("|");
-        if (!groups.has(key)) groups.set(key, { osName, version, variant, items: [] });
-        groups.get(key).items.push(image);
+        const key = [osName, version].join("|");
+        if (!groups.has(key)) groups.set(key, { osName, version, items: new Map() });
+        const group = groups.get(key);
+        if (!group.items.has(variant)) group.items.set(variant, image);
       }
-      const variants = ["完整版本", "迷你版", "GPU版", "其它版本"];
       const optgroups = [...groups.values()]
-        .sort((a, b) => collator.compare(b.version, a.version) || collator.compare(a.osName, b.osName) || variants.indexOf(a.variant) - variants.indexOf(b.variant))
-        .map((group) => {
-          const builds = group.items.sort((a, b) => {
-            const date = (x) => String(x.displayName || "").match(/20\d{2}\.\d{2}\.\d{2}/)?.[0] || "";
-            return collator.compare(date(b), date(a)) || collator.compare(String(b.displayName || ""), String(a.displayName || ""));
-          }).slice(0, 3);
-          return h("optgroup", { label: [group.osName, group.version, group.variant].filter(Boolean).join(" · ") },
-            ...builds.map((image) => {
-              const date = String(image.displayName || "").match(/20\d{2}\.\d{2}\.\d{2}/)?.[0] || "";
-              return h("option", { value: image.id }, date ? "构建日期 " + date : String(image.displayName || image.id));
-            }));
-        });
+        .sort((a, b) => collator.compare(b.version, a.version) || collator.compare(a.osName, b.osName))
+        .map((group) => h("optgroup", { label: [group.osName, group.version].filter(Boolean).join(" · ") },
+          ...variants.filter((variant) => group.items.has(variant)).slice(0, 3).map((variant) =>
+            h("option", { value: group.items.get(variant).id }, variant)
+          )
+        ));
       mount(S.image, optgroups.length ? optgroups : h("option", { value: "" }, "没有兼容镜像"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
   };
