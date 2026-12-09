@@ -23285,40 +23285,38 @@ export async function launchDialog(prefill = {}) {
   const refreshImages = async () => {
     mount(S.image, h("option", { value: "" }, "\u52A0\u8F7D\u4E2D\u2026"));
     try {
-      const q = new URLSearchParams(); if (S.os.value) q.set("operatingSystem", S.os.value); q.set("shape", S.shape.value);
+      const q = new URLSearchParams();
+      if (S.os.value) q.set("operatingSystem", S.os.value);
+      q.set("shape", S.shape.value);
       const d = await api(acc() + "/images?" + q);
       const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-      const latest = new Map();
-      const images = [...(d.items || [])].sort((a, b) =>
+      const latestByName = new Map();
+      for (const image of [...(d.items || [])].sort((a, b) =>
         new Date(b.timeCreated || 0).getTime() - new Date(a.timeCreated || 0).getTime()
-      );
-      for (const image of images) {
-        const name = String(image.displayName || "");
-        if (/GPU|OKE|Cloud-Developer/i.test(name)) continue;
+      )) {
+        const name = String(image.displayName || "").trim();
+        if (!name || /GPU|OKE|Cloud-Developer/i.test(name)) continue;
         const rawOs = String(image.operatingSystem || "").trim();
-        const osName = /ubuntu/i.test(rawOs) ? "Ubuntu" : rawOs.replace(/^Canonical\\s+/i, "");
         const selectedOs = String(S.os.value || "").trim();
-        if (selectedOs && !(/ubuntu/i.test(selectedOs) ? /ubuntu/i.test(rawOs) : selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs) : selectedOs === "CentOS" ? /centos/i.test(rawOs) : rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
-        const version = String(image.operatingSystemVersion || name.match(/\\d{2}\\.\\d{2}/)?.[0] || "").trim();
-        if (!version) continue;
-        const variant = /minimal/i.test(name) ? "minimal" : "full";
-        const key = [osName, version, variant].join("|");
-        if (!latest.has(key)) latest.set(key, image);
+        if (selectedOs && !(/ubuntu/i.test(selectedOs) ? /ubuntu/i.test(rawOs + " " + name) : selectedOs === "Oracle Autonomous Linux" ? /autonomous/i.test(rawOs + " " + name) : selectedOs === "CentOS" ? /centos/i.test(rawOs + " " + name) : rawOs.toLowerCase() === selectedOs.toLowerCase())) continue;
+        const versionText = String(image.operatingSystemVersion || name.match(/\\b\\d{2}\\.\\d{2}\\b/)?.[0] || "").trim();
+        if (!versionText) continue;
+        if (/ubuntu/i.test(selectedOs || rawOs + " " + name)) {
+          const major = Number(versionText.match(/^\\d{2}/)?.[0]);
+          if (!Number.isFinite(major) || major < 20 || major > 26) continue;
+        }
+        // \u6309 OCI \u5B98\u65B9 displayName \u53BB\u91CD\uFF0C\u4E0D\u5408\u5E76 Minimal / Minimal aarch64 \u7B49\u4E0D\u540C\u955C\u50CF\u3002
+        if (!latestByName.has(name)) latestByName.set(name, image);
       }
-      const versions = new Map();
-      for (const [key, image] of latest) {
-        const [osName, version, variant] = key.split("|");
-        const groupKey = [osName, version].join("|");
-        if (!versions.has(groupKey)) versions.set(groupKey, { osName, version, full: null, minimal: null });
-        versions.get(groupKey)[variant] = image;
-      }
-      const options = [...versions.values()]
-        .sort((a, b) => collator.compare(a.osName, b.osName) || collator.compare(a.version, b.version))
-        .flatMap((group) => [
-          group.full ? h("option", { value: group.full.id }, group.osName + " " + group.version) : null,
-          group.minimal ? h("option", { value: group.minimal.id }, group.osName + " " + group.version.replace(/\\s*(?:aarch64\\s*)?minimal\\s*$/i, "").trim() + (group.version.toLowerCase().includes("minimal") ? "" : " Minimal")) : null
-        ].filter(Boolean));
-      mount(S.image, options.length ? options : h("option", { value: "" }, "\u6CA1\u6709\u517C\u5BB9\u955C\u50CF"));
+      const images = [...latestByName.values()].sort((a, b) => {
+        const av = String(a.operatingSystemVersion || a.displayName.match(/\\b\\d{2}\\.\\d{2}\\b/)?.[0] || "");
+        const bv = String(b.operatingSystemVersion || b.displayName.match(/\\b\\d{2}\\.\\d{2}\\b/)?.[0] || "");
+        return collator.compare(av, bv) || collator.compare(a.displayName, b.displayName);
+      });
+      const options = images.map((image) =>
+        h("option", { value: image.id }, String(image.displayName))
+      );
+      mount(S.image, options.length ? options : h("option", { value: "" }, "\u6CA1\u6709\u517C\u5BB9\u955C\u50CF\uFF08\u5F53\u524D Shape \u4E0B OCI \u672A\u8FD4\u56DE 20\u201326 \u7248\u672C\uFF09"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "\u52A0\u8F7D\u5931\u8D25\uFF1A" + e.message)); }
   };
   const refreshShape = () => { const flex = /\\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
