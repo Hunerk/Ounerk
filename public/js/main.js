@@ -15,7 +15,8 @@ const ROUTES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, , l,
 
 const root = document.getElementById("root");
 let cleanup = null;
-let activeNavGroup = "概览";\nlet setNavGroup = () => {};
+let activeNavGroup = "概览";
+let setNavGroup = () => {};
 
 function loginView() {
   const pw = h("input", { type: "password", placeholder: "面板密码", autocomplete: "current-password", autofocus: true });
