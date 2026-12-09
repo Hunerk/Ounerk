@@ -20312,9 +20312,26 @@ function cat(parts) {
   return o;
 }
 __name(cat, "cat");
-function pkcs8(pem2) {
-  const label = (pem2.match(/-----BEGIN ([^-]+)-----/) || [])[1] || "";
-  const raw = b64d(pem2.replace(/-----BEGIN [^-]+-----|-----END [^-]+-----|\s/g, ""));
+function pkcs8(input) {
+  const pem2 = input.replace(/^\\uFEFF/, "").replace(/\\r/g, "").trim();
+  if (/BEGIN ENCRYPTED PRIVATE KEY|Proc-Type:\\s*4,ENCRYPTED/i.test(pem2))
+    throw new Error("\u68C0\u6D4B\u5230\u52A0\u5BC6\u79C1\u94A5\u3002\u8BF7\u5148\u5728\u672C\u5730\u89E3\u5BC6\uFF0C\u518D\u5BFC\u5165\u672A\u52A0\u5BC6 PEM \u79C1\u94A5\u3002");
+  const match = pem2.match(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----([\\s\\S]*?)-----END ([A-Z0-9 ]*PRIVATE KEY)-----/);
+  if (!match) throw new Error("\u672A\u627E\u5230\u6709\u6548 PEM \u79C1\u94A5\u5757\u3002\u652F\u6301 RSA PRIVATE KEY\uFF08PKCS#1\uFF09\u548C PRIVATE KEY\uFF08PKCS#8\uFF09\u3002");
+  if (match[1] !== match[3]) throw new Error("PEM \u8D77\u6B62\u6807\u8BB0\u4E0D\u5339\u914D\u3002");
+  const label = match[1];
+  const body = match[2].replace(/\\s/g, "");
+  if (label !== "RSA PRIVATE KEY" && label !== "PRIVATE KEY")
+    throw new Error("\u4E0D\u652F\u6301 " + label + " \u683C\u5F0F\uFF1B\u8BF7\u4F7F\u7528 RSA PKCS#1 \u6216 PKCS#8 PEM \u79C1\u94A5\u3002");
+  if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body) || body.length % 4 === 1)
+    throw new Error("PEM \u5185\u5BB9\u4E0D\u662F\u6709\u6548\u7684 Base64 \u7F16\u7801\u3002");
+  let raw;
+  try {
+    raw = b64d(body);
+  } catch {
+    throw new Error("PEM Base64 \u89E3\u7801\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u79C1\u94A5\u6587\u4EF6\u662F\u5426\u5B8C\u6574\u3002");
+  }
+  if (raw.length < 64) throw new Error("\u79C1\u94A5\u5185\u5BB9\u4E0D\u5B8C\u6574\u6216\u4E0D\u662F\u6709\u6548 RSA \u79C1\u94A5\u3002");
   if (label === "RSA PRIVATE KEY") {
     const oid = Uint8Array.from([6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 1, 5, 0]);
     return der(48, cat([Uint8Array.from([2, 1, 0]), der(48, oid), der(4, raw)]));
@@ -20667,8 +20684,8 @@ async function handleOciFeatures(req, env) {
         return fjson({ error: "\u8D26\u53F7\u540D\u79F0\u3001OCI OCID\u3001Fingerprint\u3001Region\u3001Compartment \u548C PEM \u79C1\u94A5\u5FC5\u987B\u5B8C\u6574\u586B\u5199" }, 400);
       try {
         await crypto.subtle.importKey("pkcs8", pkcs8(privateKey), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-      } catch {
-        return fjson({ error: "OCI \u79C1\u94A5\u65E0\u6CD5\u89E3\u6790\uFF0C\u8BF7\u4F7F\u7528\u672A\u52A0\u5BC6 PKCS#8 \u6216 RSA PEM" }, 400);
+      } catch (e) {
+        return fjson({ error: e instanceof Error ? e.message : "RSA \u79C1\u94A5\u89E3\u6790\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5 PEM \u683C\u5F0F\u53CA\u5BC6\u94A5\u5B8C\u6574\u6027\u3002" }, 400);
       }
       const id = hexid();
       const encrypted = await seal(env, privateKey);
