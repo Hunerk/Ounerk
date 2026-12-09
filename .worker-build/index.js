@@ -22905,6 +22905,7 @@ export { toast, fail };
 `, "type": "text/javascript; charset=utf-8" }, "js/pages-core.js": { "body": `import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";
 
 const reloadAccounts = () => window.__reloadAccounts?.();
+const ociStatusBadge = (status) => status === "valid" ? badge("\u6709\u6548", "ok") : stateBadge(status);
 
 /* ============================================================== \u4EEA\u8868\u76D8 */
 export async function dashboard(box) {
@@ -22918,7 +22919,7 @@ export async function dashboard(box) {
       stat(tasks.filter((x) => x.status === "completed").length, "\u5DF2\u5B8C\u6210\u4EFB\u52A1", "#/tasks"), stat(tasks.filter((x) => x.status === "failed").length, "\u5931\u8D25\u4EFB\u52A1", "#/tasks")),
     h("h2", null, "\u8D26\u53F7\u72B6\u6001"),
     table([{ title: "\u540D\u79F0", key: "name" }, { title: "\u533A\u57DF", key: "region" }, { title: "\u5957\u9910", render: (r) => ({ free: "Free Tier", trial: "Trial", paid: "Pay As You Go / Paid", unknown: "\u9700\u624B\u52A8\u8BBE\u7F6E" }[r.plan_type || "unknown"] || "\u9700\u624B\u52A8\u8BBE\u7F6E") },
-      { title: "\u72B6\u6001", render: (r) => stateBadge(r.status) }, { title: "\u6700\u8FD1\u68C0\u6D4B", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "\u5C1A\u672A\u6DFB\u52A0 OCI \u8D26\u53F7\uFF0C\u70B9\u51FB\u5DE6\u4FA7\u300COCI \u8D26\u53F7\u300D\u5F00\u59CB\u3002" }),
+      { title: "\u72B6\u6001", render: (r) => ociStatusBadge(r.status) }, { title: "\u6700\u8FD1\u68C0\u6D4B", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "\u5C1A\u672A\u6DFB\u52A0 OCI \u8D26\u53F7\uFF0C\u70B9\u51FB\u5DE6\u4FA7\u300COCI \u8D26\u53F7\u300D\u5F00\u59CB\u3002" }),
     h("h2", null, "\u6700\u8FD1\u65E5\u5FD7"),
     table([{ title: "\u65F6\u95F4", render: (r) => fmtTime(r.created_at) }, { title: "\u7EA7\u522B", render: (r) => stateBadge(r.level) }, { title: "\u5185\u5BB9", key: "message" }], (l.items || []).slice(-10).reverse(), { empty: "\u6682\u65E0\u65E5\u5FD7" }));
 }
@@ -23019,7 +23020,7 @@ export async function accounts(box) {
         { title: "\u540D\u79F0", render: (r) => h("b", null, r.name) }, { title: "\u533A\u57DF", key: "region" },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) },
         { title: "\u5957\u9910", render: (r) => h("select", { title: "OCI API \u4E0D\u63D0\u4F9B\u53EF\u53EF\u9760\u8BC6\u522B Free Tier / Trial / Paid \u7684\u5957\u9910\u5B57\u6BB5\uFF0C\u8BF7\u6309\u63A7\u5236\u53F0\u201C\u5347\u7EA7\u548C\u7BA1\u7406\u4ED8\u6B3E\u201D\u9875\u9762\u9009\u62E9", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "\u5957\u9910\u5DF2\u66F4\u65B0" }) }, [["unknown","\u672A\u8BC6\u522B\uFF08\u624B\u52A8\u9009\u62E9\uFF09"],["free","Free Tier"],["trial","Trial"],["paid","Pay As You Go / Paid"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l))) },
-        { title: "\u72B6\u6001", render: (r) => h("span", null, stateBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
+        { title: "\u72B6\u6001", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "\u7F16\u8F91"),
@@ -23329,7 +23330,7 @@ export async function tasks(box) {
     mount(box, h("h1", null, "\u4EFB\u52A1", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("\u8BF7\u5148\u9009\u62E9\u8D26\u53F7", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "\uFF0B \u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1"), h("button", { class: "btn", onclick: load }, "\u5237\u65B0")),
       h("p", { class: "muted small" }, "\u4EFB\u52A1\u7531 Worker \u7684 Cron \u6BCF\u5206\u949F\u8C03\u5EA6\uFF08\u95F4\u9694 \u226430 \u79D2\u7684\u4EFB\u52A1\u6BCF\u5206\u949F\u5C1D\u8BD5 2 \u6B21\uFF09\u3002\u5BB9\u91CF\u4E0D\u8DB3\uFF08Out of host capacity\uFF09\u65F6\u4F1A\u6309\u8BBE\u5B9A\u95F4\u9694\u6301\u7EED\u91CD\u8BD5\uFF0C\u76F4\u5230\u6210\u529F\u6216\u624B\u52A8\u505C\u6B62\u3002"),
       table([{ title: "\u4EFB\u52A1", render: (r) => h("div", null, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " \xB7 " + (names[r.account_id] || short(r.account_id)))) },
-        { title: "\u72B6\u6001", render: (r) => stateBadge(r.status) }, { title: "\u8FDB\u5EA6", render: (r) => r.success_count + " / " + r.target_count + "\uFF08\u5C1D\u8BD5 " + r.attempt_count + "\uFF09" },
+        { title: "\u72B6\u6001", render: (r) => ociStatusBadge(r.status) }, { title: "\u8FDB\u5EA6", render: (r) => r.success_count + " / " + r.target_count + "\uFF08\u5C1D\u8BD5 " + r.attempt_count + "\uFF09" },
         { title: "\u95F4\u9694", render: (r) => r.interval_sec + "s" }, { title: "\u4E0B\u6B21", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
         { title: "\u6700\u8FD1\u6D88\u606F", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
