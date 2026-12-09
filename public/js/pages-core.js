@@ -21,7 +21,33 @@ export async function dashboard(box) {
 }
 
 /* ============================================================== OCI 账号 */
+
+// 区域 → 中文城市名，用于自动生成账号名称（如 us-sanjose-1 → OCI-圣何塞）
+const REGION_CITY = {
+  "ap-tokyo-1": "东京", "ap-osaka-1": "大阪", "ap-seoul-1": "首尔", "ap-chuncheon-1": "春川", "ap-singapore-1": "新加坡", "ap-singapore-2": "新加坡",
+  "ap-sydney-1": "悉尼", "ap-melbourne-1": "墨尔本", "ap-mumbai-1": "孟买", "ap-hyderabad-1": "海得拉巴", "ap-batam-1": "巴淡岛",
+  "us-ashburn-1": "阿什本", "us-phoenix-1": "凤凰城", "us-sanjose-1": "圣何塞", "us-chicago-1": "芝加哥",
+  "ca-toronto-1": "多伦多", "ca-montreal-1": "蒙特利尔",
+  "eu-frankfurt-1": "法兰克福", "eu-zurich-1": "苏黎世", "eu-amsterdam-1": "阿姆斯特丹", "eu-marseille-1": "马赛", "eu-paris-1": "巴黎",
+  "eu-milan-1": "米兰", "eu-stockholm-1": "斯德哥尔摩", "eu-madrid-1": "马德里", "uk-london-1": "伦敦", "uk-cardiff-1": "加的夫",
+  "me-dubai-1": "迪拜", "me-abudhabi-1": "阿布扎比", "me-jeddah-1": "吉达", "il-jerusalem-1": "耶路撒冷",
+  "sa-saopaulo-1": "圣保罗", "sa-vinhedo-1": "维涅杜", "sa-santiago-1": "圣地亚哥", "sa-bogota-1": "波哥大",
+  "mx-queretaro-1": "克雷塔罗", "af-johannesburg-1": "约翰内斯堡"
+};
+const regionLabel = (id) => REGION_CITY[String(id || "").trim().toLowerCase()] || String(id || "").trim();
+const ACCOUNT_TYPE = { PERSONAL: "个人", CORPORATE: "公司", CORPORATE_SUBMITTED: "公司审核中" };
+const daysSince = (iso) => { const t = Date.parse(iso || ""); return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 86400000)); };
+const planTried = new Set();
+
 function accountForm(edit) {
+  let lastAutoName = "";
+  const autoName = (inputs, preferred) => {
+    const cur = inputs.name.value.trim();
+    if (cur && cur !== lastAutoName) return;           // 用户手动填过的名称不覆盖
+    const r = inputs.region.value.trim();
+    const next = preferred || (r ? "OCI-" + regionLabel(r) : "OCI账号");
+    inputs.name.value = next; lastAutoName = next;
+  };
   const f = [
     { name: "importText", label: "智能导入 config / 控制台片段 / 私钥（直接粘贴）", type: "textarea", value: "", placeholder: "直接粘贴 OCI config、控制台配置片段、JSON 或包含 PEM 私钥的完整文本；也可选择 config + PEM 文件", full: true },
     { name: "name", label: "账号名称", value: edit?.name, required: true },
@@ -72,7 +98,7 @@ function accountForm(edit) {
     const jsonKey = values.privatekey || values.apiprivatekey;
     if (key) inputs.privateKey.value = key[0].trim();
     else if (jsonKey && jsonKey.includes("-----BEGIN")) inputs.privateKey.value = jsonKey.trim();
-    if (!inputs.name.value.trim()) inputs.name.value = profileName || (inputs.region.value.trim() ? "OCI-" + inputs.region.value.trim() : "OCI账号");
+    autoName(inputs, profileName);
     const count = Object.values(aliases).filter(keys => keys.some(k => values[normKey(k)])).length + ((key || (jsonKey && jsonKey.includes("-----BEGIN"))) ? 1 : 0);
     if (!count) throw new Error("未识别到 OCI 配置。请粘贴 config/控制台片段，或同时选择 config 与 PEM 私钥文件。");
     if (values.keyfile && !inputs.privateKey.value.trim()) throw new Error("识别到 key_file 路径，但浏览器无法读取服务器本地路径；请同时选择对应的 .pem 私钥文件。");
@@ -82,6 +108,8 @@ function accountForm(edit) {
     size: "wide",
     extra: (inputs) => {
       const source = inputs.importText;
+      inputs.region.addEventListener("input", () => autoName(inputs));
+      inputs.region.addEventListener("change", () => autoName(inputs));
       const picker = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
       const parse = () => {
         const n = parseImport(source.value, inputs);
@@ -115,23 +143,38 @@ export async function accounts(box) {
       table([
         { title: "名称", render: (r) => h("b", null, r.name) }, { title: "区域", key: "region" },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) },
-        { title: "套餐", render: (r) => h("select", { title: "OCI API 不提供可可靠识别 Free Tier / Trial / Paid 的套餐字段，请按控制台“升级和管理付款”页面选择", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "套餐已更新" }) }, [["unknown","未识别（手动选择）"],["free","Free Tier"],["trial","Trial"],["paid","Pay As You Go / Paid"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l))) },
+        { title: "套餐", render: (r) => {
+          const sel = h("select", { title: "添加/测试账号时会通过 OCI 订阅接口自动识别；识别不到时可手动选择", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "套餐已更新" }) },
+            [["unknown","未识别"],["free","Free Tier 免费账号"],["trial","Trial 试用"],["paid","PAYG 升级账号"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l)));
+          const info = [];
+          if (r.account_type) info.push(ACCOUNT_TYPE[r.account_type] || r.account_type);
+          const d = daysSince(r.plan_time_start); if (d !== null) info.push("已开通 " + d + " 天");
+          return h("div", null, sel, info.length ? h("div", { class: "small muted", style: "margin-top:3px" }, info.join(" · ")) : null);
+        } },
         { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "操作", render: (r) => h("div", { class: "row" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
+          h("button", { class: "btn sm", onclick: act(async () => { const d = await api("/api/accounts/" + r.id + "/detect-plan", "POST"); toast("识别结果：" + ({ free: "免费账号", paid: "升级账号" }[d.planType] || "未知") + (d.accountType ? "（" + (ACCOUNT_TYPE[d.accountType] || d.accountType) + "）" : ""), "ok"); await load(); }) }, "识别套餐"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆到其他区域"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "选择区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
+    const pending = items.filter((r) => (!r.plan_type || r.plan_type === "unknown") && !r.account_type && !planTried.has(r.id)).slice(0, 4);
+    if (pending.length) {
+      pending.forEach((r) => planTried.add(r.id));
+      Promise.all(pending.map((r) => api("/api/accounts/" + r.id + "/detect-plan", "POST").catch(() => null)))
+        .then((res) => { if (res.some((x) => x && x.ok)) load(); });
+    }
   };
   const add = async () => {
     const v = await accountForm(); if (!v) return;
     delete v.importText;
     try {
       const created = await api("/api/accounts", "POST", v);
-      await api("/api/accounts/" + created.id + "/test", "POST");
-      toast("账号已保存，OCI 认证校验成功", "ok");
+      const t = await api("/api/accounts/" + created.id + "/test", "POST");
+      const pl = t.plan ? "，套餐：" + ({ free: "免费账号", paid: "升级账号" }[t.plan.appliedPlan] || "未识别") + (t.plan.accountType ? "（" + (ACCOUNT_TYPE[t.plan.accountType] || t.plan.accountType) + "）" : "") : "";
+      toast("账号已保存，OCI 认证校验成功" + pl, "ok");
       await load(); await reloadAccounts();
     } catch (e) {
       toast("账号已保存，但自动校验未通过：" + (e?.message || String(e)), "err");

@@ -1,3 +1,4 @@
+import { detectAndStore } from "./subscription";
 import { buildLaunchBody, sealLaunchPayload } from "./launch";
 export type FeatureEnv = {
   DB: D1Database;
@@ -73,8 +74,8 @@ function pkcs8(input: string) {
   }
   return raw;
 }
-export async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas") {
-  const host = service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
+export async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas", hostOverride?: string) {
+  const host = hostOverride || service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers: Record<string, string> = { date };
@@ -143,7 +144,7 @@ async function migrateLegacyAccount(env: FeatureEnv) {
     .bind(id, "默认 OCI 账号", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
 }
 async function accountRows(env: FeatureEnv) {
-  const r = await env.DB.prepare("SELECT id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,plan_type,status,last_error,last_checked_at,created_at,updated_at FROM oci_accounts ORDER BY updated_at DESC").all();
+  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.time_start AS plan_time_start,m.upgrade_state,m.home_region FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
   return r.results || [];
 }
 export async function listAll(c: AccountConfig, path: string, service = "iaas") {
@@ -424,7 +425,21 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
         await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), id).run();
-        return fjson({ ok: true, message: "OCI API 签名认证成功" });
+        // 认证通过后顺便识别套餐/账号类型；识别失败不影响测试结果
+        let plan: unknown = null, planError: string | null = null;
+        try {
+          const cur = await env.DB.prepare("SELECT plan_type FROM oci_accounts WHERE id=?").bind(id).first<{ plan_type: string | null }>();
+          plan = await detectAndStore(env, id, c, cur?.plan_type ?? null);
+        } catch (e) { planError = e instanceof Error ? e.message : String(e); }
+        return fjson({ ok: true, message: "OCI API 签名认证成功", plan, planError });
+      }
+      if (action === "detect-plan" && req.method === "POST") {
+        try {
+          const cur = await env.DB.prepare("SELECT plan_type FROM oci_accounts WHERE id=?").bind(id).first<{ plan_type: string | null }>();
+          const info = await detectAndStore(env, id, c, cur?.plan_type ?? null);
+          await audit(env, "OCI_ACCOUNT_DETECT_PLAN", id, { plan: info.planRaw, accountType: info.accountType });
+          return fjson({ ok: true, ...info, planType: info.appliedPlan });
+        } catch (e) { return fjson({ error: e instanceof Error ? e.message : "识别失败" }, 502); }
       }
       if (action === "instances" && req.method === "POST") {
         const b = await req.json() as any;

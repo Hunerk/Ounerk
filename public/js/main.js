@@ -40,19 +40,40 @@ async function loadAccounts() {
   if (!store.accounts.find((a) => a.id === store.accountId)) store.accountId = store.accounts[0]?.id || "";
 }
 
+
+// 统一线性图标（24x24，描边风格），不依赖系统 emoji 字体；收起态与展开态共用。
+const IC = {
+  home: '<path d="M3 11.5 12 4l9 7.5M5 10v10h14V10M10 20v-6h4v6"/>',
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  accounts: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.8 12.2 21 2M16 7l3 3M14 9l2 2"/>',
+  instances: '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/>',
+  tasks: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  network: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+  storage: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  ips: '<path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+  objects: '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/>',
+  ssh: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/>',
+  console: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  dns: '<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/>',
+  traffic: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+  cost: '<circle cx="12" cy="12" r="9"/><path d="M14.8 9a3 3 0 0 0-2.8-1.5c-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.6 0 1.3-1.3 2.2-3 2.2a3.2 3.2 0 0 1-3-1.6M12 6v1.5M12 16.5V18"/>',
+  quotas: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
+  tenant: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.3a6.5 6.5 0 0 1 3.5 5.7"/>',
+  monitor: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a2 2 0 0 0 3.4 0"/>',
+  logs: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h8M8 9h2"/>',
+  settings: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  "g:概览": "home", "g:计算": "instances", "g:资源": "storage", "g:运维": "ssh", "g:统计": "quotas", "g:系统": "settings"
+};
+const svgIcon = (key) => {
+  const d = IC[key]; const body = IC[d] || d || IC.dashboard;
+  return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + body + "</svg>";
+};
+
 function layout() {
   const navSections = new Map();
   const navNodes = NAV.map(([g, items]) => {
-    const links = h("div", { class: "nav-items" }, items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, ic), h("span", { class: "nav-label" }, l))));
-    const groupIcons = {
-      "概览": '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14.172 7.878 8 2.52 1.828 7.878l-.656-.756 6.5-5.641h.656l6.5 5.641-.656.756Z"/><path fill-rule="evenodd" d="M4 8.101V13h2.125V9.759l.5-.5h2.75l.5.5V13H12V8.101h1V13.5l-.5.5h-9l-.5-.5V8.101h1ZM8.875 13h-1.75v-2.741h1.75V13Z"/></svg>',
-      "计算": '<svg viewBox="0 0 64 64" aria-hidden="true"><path fill-rule="evenodd" d="M5 13L7 11H58L60 13V45L58 47H33.998V52H45.542V56H18.458V52H29.998V47H7L5 45V13ZM56 43H9V15H56V43Z"/></svg>',
-      "资源": '<svg viewBox="0 0 16 16" aria-hidden="true"><g fill-rule="evenodd"><path d="M1.5 3l.5-.5h4.75l.419.227.852 1.306H14l.5.5V13l-.5.5H2l-.5-.5V3zm1 .5v9h11V5.033H7.75l-.419-.227L6.48 3.5H2.5z"/><path d="M14 8H2V7h12v1z"/></g></svg>',
-      "统计": '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.75 13A4.749 4.749 0 016.5 3.67V2.638A5.75 5.75 0 1013.363 9.5H12.33A4.769 4.769 0 017.75 13z"/><path d="M8 1.5l-.5.5v6l.5.5h6l.5-.5A6.508 6.508 0 008 1.5zm.5 6V2.522A5.51 5.51 0 0113.478 7.5H8.5z"/></svg>',
-      "运维": "⚒",
-      "系统": "⚙"
-    };
-    const header = h("button", { type: "button", class: "grp", title: g, "aria-label": g, "aria-expanded": "false", onclick: () => setNavGroup(activeNavGroup === g ? null : g) }, h("span", { class: "nav-group-left" }, h("span", { class: "nav-group-icon", html: groupIcons[g] || "•" }), h("span", { class: "nav-group-label" }, g)), h("span", { class: "nav-group-chevron" }, "›"));
+    const links = h("div", { class: "nav-items" }, items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon", html: svgIcon(k) }), h("span", { class: "nav-label" }, l))));
+    const header = h("button", { type: "button", class: "grp", title: g, "aria-label": g, "aria-expanded": "false", onclick: () => setNavGroup(activeNavGroup === g ? null : g) }, h("span", { class: "nav-group-left" }, h("span", { class: "nav-group-icon", html: svgIcon("g:" + g) }), h("span", { class: "nav-group-label" }, g)), h("span", { class: "nav-group-chevron" }, "›"));
     const section = h("div", { class: "nav-section" }, header, links);
     navSections.set(g, { section, header, links });
     return section;

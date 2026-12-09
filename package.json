@@ -11,7 +11,8 @@
     "db:migrate": "wrangler d1 migrations apply DB --remote",
     "deploy": "wrangler deploy",
     "check": "npm run typecheck",
-    "schema": "node scripts/gen-schema.mjs"
+    "schema": "node scripts/gen-schema.mjs",
+    "sync-ui": "node scripts/sync-inline-ui.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261207.1",
