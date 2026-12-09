@@ -22,6 +22,7 @@ export async function dashboard(box) {
 /* ============================================================== OCI 账号 */
 function accountForm(edit) {
   const f = [
+    { name: "importText", label: "智能导入 config / 控制台片段 / 私钥（直接粘贴）", type: "textarea", value: "", placeholder: "直接粘贴 OCI config、控制台配置片段、JSON 或包含 PEM 私钥的完整文本；也可选择 config + PEM 文件", full: true },
     { name: "name", label: "账号名称", value: edit?.name, required: true },
     { name: "region", label: "Region（如 ap-tokyo-1）", value: edit?.region, required: true },
     { name: "tenancyOCID", label: "Tenancy OCID", value: edit?.tenancy_ocid, required: !edit, full: true },
@@ -76,26 +77,23 @@ function accountForm(edit) {
   return formDialog(edit ? "编辑账号" : "添加 OCI 账号", f, {
     size: "wide",
     extra: (inputs) => {
-      const source = h("textarea", { placeholder: "直接粘贴 OCI config、控制台配置片段、JSON 或包含私钥的完整文本；也可在下方选择 config + PEM 文件", style: "min-height:190px;width:100%;margin-top:8px" });
+      const source = inputs.importText;
       const picker = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
-      const parseBtn = h("button", { class: "btn pri sm", onclick: act(() => {
+      const parse = () => {
         const n = parseImport(source.value, inputs);
         toast("已自动识别并填入 " + n + " 项 OCI 配置", "ok");
-      }) }, "解析并自动填入");
+      };
+      const parseBtn = h("button", { class: "btn pri sm", onclick: act(parse) }, "解析并自动填入");
+      source.onchange = act(() => { if (source.value.trim()) parse(); });
       picker.onchange = act(async () => {
         const files = Array.from(picker.files || []);
         if (!files.length) return;
         let joined = source.value.trim();
         for (const file of files) joined += (joined ? "\n\n" : "") + "# " + file.name + "\n" + await file.text();
         source.value = joined;
-        try {
-          const n = parseImport(joined, inputs);
-          toast("已读取文件并自动填入 " + n + " 项配置", "ok");
-        } catch (e) { toast(e.message || String(e), "err"); }
+        try { parse(); } catch (e) { toast(e.message || String(e), "err"); }
       });
       return h("div", { class: "full" },
-        h("h3", { style: "margin:8px 0 4px" }, "智能导入 OCI 配置（直接在此框粘贴，无需另开窗口）"),
-        source,
         h("div", { class: "row", style: "margin:8px 0" }, picker, parseBtn),
         h("p", { class: "small muted" }, "支持 OCI config、控制台片段、JSON、RSA PKCS#1 / PKCS#8 PEM。可同时选择 config 和私钥文件；私钥仅在浏览器读取后加密保存。"));
     }
