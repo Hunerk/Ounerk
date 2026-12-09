@@ -67,19 +67,24 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
  .side.open{transform:none}.btn.menu-btn{display:inline-flex}.page{padding:12px}.fgrid{grid-template-columns:1fr}
 }
 
-/* 可折叠侧栏 */
-.side{transition:width .18s ease,padding .18s ease}
-.side.collapsed{width:66px;padding-left:8px;padding-right:8px;overflow-x:hidden}
-.side.collapsed .brand{padding-left:8px;padding-right:8px}
-.side.collapsed .brand-label,.side.collapsed .grp,.side.collapsed .nav-label{display:none}
-.side.collapsed a{justify-content:center;padding:10px 6px}
-.side.collapsed a .nav-icon{font-size:19px}
-.sidebar-toggle{display:inline-flex}
-@media(max-width:860px){.sidebar-toggle{display:none}}
-
+/* 可折叠侧栏：由 layout 根节点统一控制，确保主内容同步扩展 */
+.sidebar-toggle{display:inline-flex;min-width:92px;justify-content:center}
+.layout .side{transition:width .18s ease,padding .18s ease}
+.layout.sidebar-collapsed .side{width:68px;min-width:68px;padding-left:8px;padding-right:8px;overflow-x:hidden}
+.layout.sidebar-collapsed .side .brand{justify-content:center;padding-left:4px;padding-right:4px}
+.layout.sidebar-collapsed .side .brand-label,
+.layout.sidebar-collapsed .side .grp,
+.layout.sidebar-collapsed .side .nav-label{display:none}
+.layout.sidebar-collapsed .side a{justify-content:center;padding:10px 6px}
+.layout.sidebar-collapsed .side a .nav-icon{font-size:20px;width:28px;text-align:center}
+.side .grp{font-size:13px;font-weight:600;letter-spacing:.02em}
+.side a .nav-label{font-size:15px}
 @media(max-width:860px){
-  .side.collapsed{width:216px;padding:14px 10px}
-  .side.collapsed .brand-label,.side.collapsed .grp,.side.collapsed .nav-label{display:block}
-  .side.collapsed a{justify-content:flex-start;padding:8px 10px}
-  .side.collapsed a .nav-icon{font-size:inherit}
+  .sidebar-toggle{display:none}
+  .layout.sidebar-collapsed .side{width:216px;min-width:216px;padding:14px 10px}
+  .layout.sidebar-collapsed .side .brand-label,
+  .layout.sidebar-collapsed .side .grp,
+  .layout.sidebar-collapsed .side .nav-label{display:block}
+  .layout.sidebar-collapsed .side a{justify-content:flex-start;padding:8px 10px}
+  .layout.sidebar-collapsed .side .brand{justify-content:flex-start;padding:6px 10px 14px}
 }
