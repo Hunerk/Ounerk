@@ -23170,15 +23170,13 @@ export async function accounts(box) {
     mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD")),
       table([
         { title: "\u540D\u79F0", render: (r) => h("b", null, r.name) }, { title: "\u6D3B\u8DC3/\u533A\u57DF", render: (r) => {
-          const rawType = String(r.account_type || "").toUpperCase();
-          const type = rawType === "PERSONAL" ? "" : (r.account_type ? (ACCOUNT_TYPE[r.account_type] || r.account_type) : (r.plan_checked_at ? "\u672A\u77E5\u7C7B\u578B" : ""));
           const d = daysSince(r.plan_time_start);
-          const firstLine = [type, d !== null ? "\u5DF2\u5F00\u901A " + d + " \u5929" : ""].filter(Boolean).join(" \xB7 ");
-          const secondLine = r.registration_address ? "\u6CE8\u518C\u5730\u5740  " + r.registration_address : "";
+          const firstLine = d !== null ? "\u5DF2\u5F00\u901A " + d + " \u5929" : "";
+          const secondLine = regionLabel(r.home_region || r.region);
           const err = planErr.get(r.id);
           return h("div", { class: "small muted", style: "white-space:normal;min-width:0;text-align:left" },
             firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "\u5957\u9910\u8BC6\u522B\u5931\u8D25\uFF1A" + short(err, 60) : "\u6B63\u5728\u81EA\u52A8\u8BC6\u522B\u2026") : null),
-            secondLine ? h("div", { style: "display:block;width:fit-content;max-width:210px;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere" }, secondLine) : null);
+            secondLine ? h("div", { style: "white-space:nowrap;text-align:left" }, secondLine) : null);
         } },
         { title: "\u8D26\u53F7\u7C7B\u578B", render: (r) => {
           const type = String(r.account_type || "").toUpperCase();
