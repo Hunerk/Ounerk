@@ -80,7 +80,7 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .side .grp{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:0;border-radius:7px;background:transparent;color:var(--text);font-family:inherit;font-size:14px;font-weight:500;line-height:1.4;text-align:left;cursor:pointer}
 .side .grp:hover,.side .nav-section.expanded>.grp{background:var(--panel2)}
 .side .nav-group-left{display:flex;align-items:center;gap:11px;min-width:0}
-.side .nav-group-icon{width:19px;flex:0 0 19px;text-align:center;font-size:17px;line-height:1;color:var(--muted)}
+.side .nav-group-icon{width:25px;flex:0 0 25px;text-align:center;font-size:22px;line-height:1;color:var(--muted)}
 .side .nav-group-label{white-space:nowrap}
 .side .nav-group-chevron{color:var(--muted);font-size:21px;font-weight:400;line-height:1;transition:transform .16s ease}
 .side .nav-section.expanded .nav-group-chevron{transform:rotate(90deg)}
