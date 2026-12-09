@@ -34,7 +34,7 @@ const REGION_CITY = {
   "sa-saopaulo-1": "圣保罗", "sa-vinhedo-1": "维涅杜", "sa-santiago-1": "圣地亚哥", "sa-bogota-1": "波哥大",
   "mx-queretaro-1": "克雷塔罗", "af-johannesburg-1": "约翰内斯堡"
 };
-const regionLabel = (id) => { const value = String(id || "").trim().toLowerCase(); if (!/^[a-z]{2}-[a-z0-9-]+-\\d+$/.test(value)) return ""; return REGION_CITY[value] || value; };
+const regionLabel = (id) => { const value = String(id || "").trim().toLowerCase(); if (!/^[a-z]{2}-[a-z0-9-]+-[0-9]+$/.test(value)) return ""; return REGION_CITY[value] || value; };
 const ACCOUNT_TYPE = { PERSONAL: "个人", CORPORATE: "公司", CORPORATE_SUBMITTED: "公司审核中" };
 const daysSince = (iso) => { const t = Date.parse(iso || ""); return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 86400000)); };
 const planTried = new Set();
