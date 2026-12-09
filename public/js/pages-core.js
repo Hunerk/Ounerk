@@ -36,10 +36,10 @@ function accountForm(edit) {
     const normKey = (key) => String(key).toLowerCase().replace(/[\s_.-]/g, "");
     const aliases = {
       name: ["name", "accountname", "账号名称"], region: ["region", "regionidentifier", "区域"],
-      tenancyOCID: ["tenancy", "tenancyocid", "tenancy_ocid", "租户ocid"],
-      userOCID: ["user", "userocid", "user_ocid", "用户ocid"],
-      fingerprint: ["fingerprint", "keyfingerprint", "api_key_fingerprint", "指纹"],
-      compartmentOCID: ["compartment", "compartmentocid", "compartment_ocid", "区间ocid"]
+      tenancyOCID: ["tenancy", "tenancyocid", "租户ocid"],
+      userOCID: ["user", "userocid", "用户ocid"],
+      fingerprint: ["fingerprint", "keyfingerprint", "apikeyfingerprint", "指纹"],
+      compartmentOCID: ["compartment", "compartmentocid", "区间ocid"]
     };
     let obj = null;
     try { obj = JSON.parse(text); } catch {}
@@ -55,43 +55,49 @@ function accountForm(edit) {
       const c = line.match(/^\s*(?:export\s+)?([\w .-]+)\s*:\s*(.*?)\s*$/);
       if (c) values[normKey(c[1])] = c[2].replace(/^["']|["']$/g, "");
     }
-    for (const source of sources) for (const [k,v] of Object.entries(source)) values[normKey(k)] = typeof v === "string" ? v : String(v ?? "");
+    for (const source of sources) for (const [k,v] of Object.entries(source)) {
+      if (typeof v === "string") values[normKey(k)] = v;
+      else if (v != null && typeof v !== "object") values[normKey(k)] = String(v);
+    }
     for (const [field, keys] of Object.entries(aliases)) {
       const hit = keys.map(k => values[normKey(k)]).find(v => v && v.trim());
       if (hit) inputs[field].value = hit.trim();
     }
     const key = text.match(/-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA )?PRIVATE KEY-----|-----BEGIN ENCRYPTED PRIVATE KEY-----[\s\S]+?-----END ENCRYPTED PRIVATE KEY-----/);
+    const jsonKey = values.privatekey || values.apiprivatekey;
     if (key) inputs.privateKey.value = key[0].trim();
-    const count = Object.values(aliases).filter(keys => keys.some(k => values[normKey(k)])).length + (key ? 1 : 0);
-    if (!count) throw new Error("未识别到 OCI 配置字段。请粘贴 config 内容或同时选择 config 与 PEM 私钥文件。");
+    else if (jsonKey && jsonKey.includes("-----BEGIN")) inputs.privateKey.value = jsonKey.trim();
+    if (!inputs.name.value.trim() && inputs.region.value.trim()) inputs.name.value = "OCI-" + inputs.region.value.trim();
+    const count = Object.values(aliases).filter(keys => keys.some(k => values[normKey(k)])).length + ((key || (jsonKey && jsonKey.includes("-----BEGIN"))) ? 1 : 0);
+    if (!count) throw new Error("未识别到 OCI 配置。请粘贴 config/控制台片段，或同时选择 config 与 PEM 私钥文件。");
+    if (values.keyfile && !inputs.privateKey.value.trim()) throw new Error("识别到 key_file 路径，但浏览器无法读取服务器本地路径；请同时选择对应的 .pem 私钥文件。");
     return count;
   };
   return formDialog(edit ? "编辑账号" : "添加 OCI 账号", f, {
     size: "wide",
     extra: (inputs) => {
-      const smart = h("button", { class: "btn pri sm", onclick: () => {
-        const source = h("textarea", { placeholder: "粘贴 OCI config 文件内容、控制台配置片段或包含 PEM 私钥的完整文本", style: "min-height:220px;width:100%" });
-        const picker = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
-        const info = h("div", { class: "small muted" }, "支持 OCI config、JSON、key=value 配置及 RSA/PKCS#8 PEM；私钥只在本页面处理。");
-        const body = h("div", null, source, h("div", { class: "row", style: "margin-top:8px" }, picker), info);
-        modal({ title: "智能导入 OCI 配置", size: "wide", body, actions: [
-          { label: "取消", run: close => close() },
-          { label: "解析并填入", cls: "pri", run: async close => {
-            let raw = source.value;
-            for (const f of Array.from(picker.files || [])) {
-              const content = await f.text();
-              if (/\.(?:pem|key)$/i.test(f.name) || content.includes("-----BEGIN")) raw += "\n" + content;
-              else raw += "\n" + content;
-            }
-            const n = parseImport(raw, inputs);
-            toast("已识别并填入 " + n + " 项配置", "ok");
-            close();
-          } }
-        ]});
-      } }, "智能导入 config / 控制台片段 / 私钥");
-      const keyBtn = h("button", { class: "btn sm", onclick: () => { const i = h("input", { type: "file", accept: ".pem,.key,.txt" }); i.onchange = async () => { if (i.files[0]) inputs.privateKey.value = await i.files[0].text(); }; i.click(); } }, "仅载入私钥文件");
-      return h("div", null, h("div", { class: "row", style: "margin-top:4px" }, smart, keyBtn),
-        h("p", { class: "small muted" }, "兼容 OCI config 常见字段及 PEM 私钥。私钥仅用于签名请求，使用 AES-256-GCM 加密后存入 D1。"));
+      const source = h("textarea", { placeholder: "直接粘贴 OCI config、控制台配置片段、JSON 或包含私钥的完整文本；也可在下方选择 config + PEM 文件", style: "min-height:190px;width:100%;margin-top:8px" });
+      const picker = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
+      const parseBtn = h("button", { class: "btn pri sm", onclick: act(() => {
+        const n = parseImport(source.value, inputs);
+        toast("已自动识别并填入 " + n + " 项 OCI 配置", "ok");
+      }) }, "解析并自动填入");
+      picker.onchange = act(async () => {
+        const files = Array.from(picker.files || []);
+        if (!files.length) return;
+        let joined = source.value.trim();
+        for (const file of files) joined += (joined ? "\n\n" : "") + "# " + file.name + "\n" + await file.text();
+        source.value = joined;
+        try {
+          const n = parseImport(joined, inputs);
+          toast("已读取文件并自动填入 " + n + " 项配置", "ok");
+        } catch (e) { toast(e.message || String(e), "err"); }
+      });
+      return h("div", { class: "full" },
+        h("h3", { style: "margin:8px 0 4px" }, "智能导入 OCI 配置（直接在此框粘贴，无需另开窗口）"),
+        source,
+        h("div", { class: "row", style: "margin:8px 0" }, picker, parseBtn),
+        h("p", { class: "small muted" }, "支持 OCI config、控制台片段、JSON、RSA PKCS#1 / PKCS#8 PEM。可同时选择 config 和私钥文件；私钥仅在浏览器读取后加密保存。"));
     }
   });
 }
