@@ -156,7 +156,7 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .nav-items a .nav-icon svg.ic{width:17px;height:17px}
 
 /* Task running status emphasis */
-.badge.task-running-badge{font-size:13px;padding:3px 12px;line-height:1.35}
+.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;font-size:13px;padding:3px 10px;line-height:1.35;text-align:center}
 
 /* Enlarge green valid-status pills */
 .badge.ok{font-size:13px;padding:3px 12px;line-height:1.35}
