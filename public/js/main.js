@@ -40,22 +40,30 @@ async function loadAccounts() {
 
 function layout() {
   const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "O"), h("span", { class: "brand-label" }, "Ounerk")),
-    NAV.map(([g, items]) => [h("div", { class: "grp" }, g), items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, k === "objects" ? "🗄️" : ic), h("span", { class: "nav-label" }, l)))]));
-  if (localStorage.getItem("ounerk.sidebar.collapsed") === "1") side.classList.add("collapsed");
+    NAV.map(([g, items]) => [h("div", { class: "grp" }, g), items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, ic), h("span", { class: "nav-label" }, l)))]));
+  const collapsed = localStorage.getItem("ounerk.sidebar.collapsed") === "1";
+  if (collapsed) side.classList.add("collapsed");
+  const layoutRoot = h("div", { class: "layout" + (collapsed ? " sidebar-collapsed" : "") });
   const sel = h("select", { title: "当前 OCI 账号", onchange: (e) => { store.accountId = e.target.value; route(); } });
   const fillSel = () => mount(sel, store.accounts.length ? store.accounts.map((a) => h("option", { value: a.id, selected: a.id === store.accountId }, a.name + " · " + a.region)) : h("option", { value: "" }, "（尚无账号）"));
   fillSel();
+  const toggle = h("button", { class: "btn sidebar-toggle", title: collapsed ? "展开侧栏" : "折叠侧栏", onclick: () => {
+    const next = layoutRoot.classList.toggle("sidebar-collapsed");
+    side.classList.toggle("collapsed", next);
+    localStorage.setItem("ounerk.sidebar.collapsed", next ? "1" : "0");
+    toggle.textContent = next ? "展开菜单" : "收起菜单";
+    toggle.title = next ? "展开侧栏" : "折叠侧栏";
+  } }, collapsed ? "展开菜单" : "收起菜单");
   const top = h("div", { class: "top" },
     h("button", { class: "btn menu-btn", onclick: () => side.classList.toggle("open") }, "☰"),
-    h("button", { class: "btn sidebar-toggle", title: "折叠/展开侧栏", onclick: () => { side.classList.toggle("collapsed"); localStorage.setItem("ounerk.sidebar.collapsed", side.classList.contains("collapsed") ? "1" : "0"); } }, "☰"),
-    sel, h("span", { class: "sp" }),
+    toggle, sel, h("span", { class: "sp" }),
     h("button", { class: "btn sm", onclick: () => location.reload() }, "刷新"),
     h("button", { class: "btn sm", onclick: act(async () => { await api("/api/auth/logout", "POST"); location.reload(); }) }, "退出"));
   const page = h("div", { class: "page", id: "page" });
-  mount(root, h("div", { class: "layout" }, side, h("div", { class: "main" }, top, page)));
+  mount(layoutRoot, side, h("div", { class: "main" }, top, page));
+  mount(root, layoutRoot);
   window.__refreshAccountSelect = () => fillSel();
 }
-
 async function route() {
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const key = (location.hash.replace(/^#\//, "").split("?")[0]) || "dashboard";
