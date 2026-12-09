@@ -44,8 +44,15 @@ function layout() {
   const navSections = new Map();
   const navNodes = NAV.map(([g, items]) => {
     const links = h("div", { class: "nav-items" }, items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, ic), h("span", { class: "nav-label" }, l))));
-    const groupIcons = { "概览": "🧭", "计算": "🖥️", "资源": "🗂️", "运维": "🛠️", "统计": "📊", "系统": "⚙️" };
-    const header = h("button", { type: "button", class: "grp", title: g, "aria-label": g, "aria-expanded": "false", onclick: () => setNavGroup(activeNavGroup === g ? null : g) }, h("span", { class: "nav-group-left" }, h("span", { class: "nav-group-icon" }, groupIcons[g] || "•"), h("span", { class: "nav-group-label" }, g)), h("span", { class: "nav-group-chevron" }, "›"));
+    const groupIcons = {
+      "概览": '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14.172 7.878 8 2.52 1.828 7.878l-.656-.756 6.5-5.641h.656l6.5 5.641-.656.756Z"/><path fill-rule="evenodd" d="M4 8.101V13h2.125V9.759l.5-.5h2.75l.5.5V13H12V8.101h1V13.5l-.5.5h-9l-.5-.5V8.101h1ZM8.875 13h-1.75v-2.741h1.75V13Z"/></svg>',
+      "计算": '<svg viewBox="0 0 64 64" aria-hidden="true"><path fill-rule="evenodd" d="M5 13L7 11H58L60 13V45L58 47H33.998V52H45.542V56H18.458V52H29.998V47H7L5 45V13ZM56 43H9V15H56V43Z"/></svg>',
+      "资源": '<svg viewBox="0 0 16 16" aria-hidden="true"><g fill-rule="evenodd"><path d="M1.5 3l.5-.5h4.75l.419.227.852 1.306H14l.5.5V13l-.5.5H2l-.5-.5V3zm1 .5v9h11V5.033H7.75l-.419-.227L6.48 3.5H2.5z"/><path d="M14 8H2V7h12v1z"/></g></svg>',
+      "统计": '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.75 13A4.749 4.749 0 016.5 3.67V2.638A5.75 5.75 0 1013.363 9.5H12.33A4.769 4.769 0 017.75 13z"/><path d="M8 1.5l-.5.5v6l.5.5h6l.5-.5A6.508 6.508 0 008 1.5zm.5 6V2.522A5.51 5.51 0 0113.478 7.5H8.5z"/></svg>',
+      "运维": "⚒",
+      "系统": "⚙"
+    };
+    const header = h("button", { type: "button", class: "grp", title: g, "aria-label": g, "aria-expanded": "false", onclick: () => setNavGroup(activeNavGroup === g ? null : g) }, h("span", { class: "nav-group-left" }, h("span", { class: "nav-group-icon", html: groupIcons[g] || "•" }), h("span", { class: "nav-group-label" }, g)), h("span", { class: "nav-group-chevron" }, "›"));
     const section = h("div", { class: "nav-section" }, header, links);
     navSections.set(g, { section, header, links });
     return section;
