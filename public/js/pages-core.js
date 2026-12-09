@@ -28,13 +28,71 @@ function accountForm(edit) {
     { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true },
     { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true },
     { name: "compartmentOCID", label: "Compartment OCID（留空 = Tenancy 根区间）", value: edit?.compartment_ocid, full: true },
-    { name: "privateKey", label: edit ? "私钥 PEM（留空则不修改）" : "API 私钥 PEM（未加密）", type: "textarea", required: !edit, placeholder: "-----BEGIN PRIVATE KEY-----", full: true }
+    { name: "privateKey", label: edit ? "私钥 PEM（留空则不修改）" : "API 私钥 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- 或 -----BEGIN PRIVATE KEY-----", full: true }
   ];
+  const parseImport = (raw, inputs) => {
+    const text = String(raw || "").replace(/^\\uFEFF/, "").replace(/\\r/g, "");
+    const values = {};
+    const aliases = {
+      name: ["name", "accountname", "账号名称"], region: ["region", "regionidentifier", "区域"],
+      tenancyOCID: ["tenancy", "tenancyocid", "tenancy_ocid", "租户ocid"],
+      userOCID: ["user", "userocid", "user_ocid", "用户ocid"],
+      fingerprint: ["fingerprint", "keyfingerprint", "api_key_fingerprint", "指纹"],
+      compartmentOCID: ["compartment", "compartmentocid", "compartment_ocid", "区间ocid"]
+    };
+    let obj = null;
+    try { obj = JSON.parse(text); } catch {}
+    const sources = [];
+    if (obj && typeof obj === "object") {
+      sources.push(obj);
+      if (obj.config && typeof obj.config === "object") sources.push(obj.config);
+      if (obj.credentials && typeof obj.credentials === "object") sources.push(obj.credentials);
+    }
+    for (const line of text.split("\\n")) {
+      const m = line.match(/^\\s*([\\w.-]+)\\s*=\\s*(.*?)\\s*$/);
+      if (m && !m[1].startsWith("#")) values[m[1].toLowerCase().replace(/[.-]/g, "")] = m[2].replace(/^["']|["']$/g, "");
+      const c = line.match(/^\\s*(?:export\\s+)?([\\w.-]+)\\s*:\\s*(.*?)\\s*$/);
+      if (c) values[c[1].toLowerCase().replace(/[.-]/g, "")] = c[2].replace(/^["']|["']$/g, "");
+    }
+    for (const source of sources) for (const [k,v] of Object.entries(source)) values[k.toLowerCase().replace(/[_.-]/g, "")] = typeof v === "string" ? v : String(v ?? "");
+    for (const [field, keys] of Object.entries(aliases)) {
+      const hit = keys.map(k => values[k.toLowerCase().replace(/[_.-]/g, "")]).find(v => v && v.trim());
+      if (hit) inputs[field].value = hit.trim();
+    }
+    const key = text.match(/-----BEGIN (?:RSA )?PRIVATE KEY-----[\\s\\S]+?-----END (?:RSA )?PRIVATE KEY-----|-----BEGIN ENCRYPTED PRIVATE KEY-----[\\s\\S]+?-----END ENCRYPTED PRIVATE KEY-----/);
+    if (key) inputs.privateKey.value = key[0].trim();
+    const count = Object.values(aliases).filter(keys => keys.some(k => values[k.toLowerCase().replace(/[_.-]/g, "")])).length + (key ? 1 : 0);
+    if (!count) throw new Error("未识别到 OCI 配置字段。请粘贴 config 内容或同时选择 config 与 PEM 私钥文件。");
+    return count;
+  };
   return formDialog(edit ? "编辑账号" : "添加 OCI 账号", f, {
     size: "wide",
-    extra: (inputs) => h("div", { class: "row", style: "margin-top:4px" },
-      h("button", { class: "btn sm", onclick: () => { const i = h("input", { type: "file", accept: ".pem,.key,.txt" }); i.onchange = async () => { inputs.privateKey.value = await i.files[0].text(); }; i.click(); } }, "从文件载入私钥"),
-      h("span", { class: "small muted" }, "私钥仅用于签名请求，使用 AES-256-GCM 加密后存入 D1。"))
+    extra: (inputs) => {
+      const file = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
+      const smart = h("button", { class: "btn pri sm", onclick: () => {
+        const source = h("textarea", { placeholder: "粘贴 OCI config 文件内容、控制台配置片段或包含 PEM 私钥的完整文本", style: "min-height:220px;width:100%" });
+        const picker = h("input", { type: "file", accept: ".pem,.key,.txt,.config,.json", multiple: true });
+        const info = h("div", { class: "small muted" }, "支持 OCI config、JSON、key=value 配置及 RSA/PKCS#8 PEM；私钥只在本页面处理。");
+        const body = h("div", null, source, h("div", { class: "row", style: "margin-top:8px" }, picker), info);
+        modal({ title: "智能导入 OCI 配置", size: "wide", body, actions: [
+          { label: "取消", run: close => close() },
+          { label: "解析并填入", cls: "pri", run: async close => {
+            let raw = source.value;
+            for (const f of Array.from(picker.files || [])) {
+              const content = await f.text();
+              if (/\\.(?:pem|key)$/i.test(f.name) || content.includes("-----BEGIN")) raw += "\\n" + content;
+              else raw += "\\n" + content;
+            }
+            const n = parseImport(raw, inputs);
+            toast("已识别并填入 " + n + " 项配置", "ok");
+            close();
+          } }
+        ]});
+      } }, "智能导入 config / 控制台片段 / 私钥");
+      const keyBtn = h("button", { class: "btn sm", onclick: () => { const i = h("input", { type: "file", accept: ".pem,.key,.txt" }); i.onchange = async () => { if (i.files[0]) inputs.privateKey.value = await i.files[0].text(); }; i.click(); } }, "仅载入私钥文件");
+      return h("div", null, h("div", { class: "row", style: "margin-top:4px" }, smart, keyBtn),
+        h("p", { class: "small muted" }, "兼容 OCI config 常见字段及 PEM 私钥。私钥仅用于签名请求，使用 AES-256-GCM 加密后存入 D1。"));
+    }
   });
 }
 
