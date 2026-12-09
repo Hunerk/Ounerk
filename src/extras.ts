@@ -127,12 +127,6 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
     const needsAccount = ["overview", "images", "ensure-network", "clone", "boot-volume-quota"].includes(sub) || /^security-lists\/[^/]+\/open-all$/.test(sub) || /^iam\/users\/[^/]+\/action$/.test(sub) || sub === "availability-domains";
     if (!needsAccount) return null;
 
-    if (sub === "boot-volume-quota" && req.method === "GET") {
-      const volumes = await listAll(c, "/20160918/bootVolumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100");
-      const active = volumes.filter((v: any) => v.lifecycleState !== "TERMINATED");
-      const usedBootVolumeGb = active.reduce((sum: number, v: any) => sum + Math.max(0, Number(v.sizeInGBs) || 0), 0);
-      return fjson({ source:"cloud", cloudChecked:true, usedBootVolumeGb, freeTierReferenceGb:200, remainingFreeGb:Math.max(0,200-usedBootVolumeGb), activeVolumeCount:active.length });
-    }
     if (sub === "clone" && req.method === "POST") {
       const b = await req.json() as any;
       const region = String(b.region || "").trim();
@@ -148,6 +142,13 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
 
     const c = await readAccount(env, id);
     if (!c) return fjson({ error: "OCI 配置不存在" }, 404);
+
+    if (sub === "boot-volume-quota" && req.method === "GET") {
+      const volumes = await listAll(c, "/20160918/bootVolumes?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100");
+      const active = volumes.filter((v: any) => v.lifecycleState !== "TERMINATED");
+      const usedBootVolumeGb = active.reduce((sum: number, v: any) => sum + Math.max(0, Number(v.sizeInGBs) || 0), 0);
+      return fjson({ source:"cloud", cloudChecked:true, usedBootVolumeGb, freeTierReferenceGb:200, remainingFreeGb:Math.max(0,200-usedBootVolumeGb), activeVolumeCount:active.length });
+    }
 
     if (sub === "overview" && req.method === "GET") return fjson({ items: await overview(c) });
     if (sub === "availability-domains" && req.method === "GET") {
