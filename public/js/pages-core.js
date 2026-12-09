@@ -160,7 +160,6 @@ export async function accounts(box) {
             h("span", { class: "muted" }, label), h("span", { style: "text-align:right;overflow-wrap:anywhere" }, value || "未获取"));
           return h("button", { class: "btn sm", style: "white-space:nowrap", onclick: () => modal({
             title: "账号详情",
-            size: "wide",
             body: h("div", null,
               h("h3", null, (r.name || "OCI 账号") + " · " + regionLabel(r.region)),
               detail("账号类型与方案", typeLabel + "·" + planLabel),
@@ -183,7 +182,6 @@ export async function accounts(box) {
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆到其他区域"),
-          h("span", { style: "flex-basis:100%;height:0" }),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "选择区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
