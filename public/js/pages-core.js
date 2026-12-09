@@ -167,6 +167,27 @@ export async function launchDialog(prefill = {}) {
   const [opt, ] = await Promise.all([api(acc() + "/launch-options")]);
   const ads = (opt.availabilityDomains || []).map((a) => a.name);
   const shapes = [...new Set((opt.shapes || []).map((s) => s.shape))].sort();
+  const templateDefs = [
+    {id:"arm-basic",label:"ARM 基础配置",shape:/VM\.Standard\.A1\.Flex/i,cpu:1,mem:6,disk:50},
+    {id:"arm-standard",label:"ARM 标准配置",shape:/VM\.Standard\.A1\.Flex/i,cpu:2,mem:12,disk:50},
+    {id:"arm-performance",label:"ARM 高性能配置",shape:/VM\.Standard\.A1\.Flex/i,cpu:4,mem:24,disk:50},
+    {id:"arm-a2",label:"ARM A2",shape:/VM\.Standard\.A2\.Flex/i,cpu:4,mem:24,disk:200,paid:true,cpuRate:.014,memRate:.002},
+    {id:"amd-basic",label:"AMD 基础配置",shape:/VM\.Standard\.E2\.1\.Micro/i,cpu:1,mem:1,disk:50,fixed:true},
+    {id:"amd-e3",label:"AMD E3",shape:/VM\.Standard3\.Flex/i,cpu:4,mem:24,disk:50,paid:true,cpuRate:.04,memRate:.0015},
+    {id:"amd-e4",label:"AMD E4",shape:/VM\.Standard\.E4\.Flex/i,cpu:4,mem:24,disk:50,paid:true,cpuRate:.025,memRate:.0015},
+    {id:"amd-e5",label:"AMD E5",shape:/VM\.Standard\.E5\.Flex/i,cpu:4,mem:24,disk:50,paid:true,cpuRate:.03,memRate:.002}
+  ].map(t=>({...t,shapeName:shapes.find(s=>t.shape.test(s))||""})).filter(t=>t.shapeName);
+  const shapeOptionLabel = (s) => {
+    const names = [["VM.Standard.A1.Flex","ARM 免费 A1 Flex"],["VM.Standard.A2.Flex","ARM A2（付费）"],["VM.Standard.E2.1.Micro","AMD 免费 E2 Micro"],["VM.Standard3.Flex","AMD E3（付费）"],["VM.Standard.E4.Flex","AMD E4（付费）"],["VM.Standard.E5.Flex","AMD E5（付费）"]];
+    const match=names.find(([key])=>s.includes(key));
+    return match ? match[1]+" · "+s : s;
+  };
+  const templatePrice = (t) => {
+    if(!t.paid) return "";
+    const hourly=t.cpu*t.cpuRate+t.mem*t.memRate+t.disk*.0255/744;
+    return "≈ $"+hourly.toFixed(3)+"/h · ≈ $"+(hourly*744).toFixed(2)+"/月";
+  };
+
   const subnets = opt.subnets || [];
   const S = {};
   const sel = (opts, val) => h("select", null, opts.map(([v, l]) => h("option", { value: v, selected: v === val }, l)));
@@ -174,9 +195,10 @@ export async function launchDialog(prefill = {}) {
   S.mode = sel([["now", "立即创建一次"], ["task", "抢机任务（循环重试直到成功）"]], prefill.mode || "now");
   S.name = inp(prefill.displayName || "ounerk-" + Math.random().toString(36).slice(2, 6));
   S.ad = sel(ads.map((a) => [a, a]), prefill.availabilityDomain);
-  S.shape = sel(shapes.map((s) => [s, s]), prefill.shape || shapes.find((s) => /A1\.Flex/.test(s)) || shapes[0]);
+  S.shape = sel(shapes.map((s) => [s, shapeOptionLabel(s)]), prefill.shape || shapes.find((s) => /A1\.Flex/.test(s)) || shapes[0]);
   S.ocpus = inp(prefill.ocpus || 4, "number"); S.mem = inp(prefill.memoryInGBs || 24, "number");
   S.boot = inp(prefill.bootVolumeSizeInGBs || 50, "number");
+  S.dayGap = inp("", "text", "例如 1-8，留空全天");
   S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "全部镜像（含自定义）"]], "Canonical Ubuntu");
   S.image = h("select", null);
   S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
@@ -186,6 +208,13 @@ export async function launchDialog(prefill = {}) {
   S.interval = inp(60, "number"); S.count = inp(1, "number");
   const flexRows = h("div", { class: "fgrid full" });
   const taskRows = h("div", { class: "fgrid full" });
+  const templateCards = h("div", { class:"boot-template-grid" });
+  const renderTemplateCards = () => mount(templateCards, templateDefs.map(t => h("button", {
+    type:"button",
+    class:"boot-template-card"+(t.shapeName===S.shape.value&&t.cpu===Number(S.ocpus.value)&&t.mem===Number(S.mem.value)&&t.disk===Number(S.boot.value)?" selected":""),
+    onclick:()=>{S.shape.value=t.shapeName;S.ocpus.value=t.cpu;S.mem.value=t.mem;S.boot.value=t.disk;refreshShape();}
+  },h("strong",null,t.label),h("span",null,t.cpu+" OCPU · "+t.mem+" GB 内存 · "+t.disk+" GB 引导卷"),
+    h("span",{class:t.paid?"template-paid":"template-free"},t.paid?"付费模板 · "+templatePrice(t):"免费配置"))));
   const quickSpecs = h("div", { class: "launch-presets" },
     ...[[1,6],[2,12],[4,24],[8,48]].map(([cpu,mem]) => h("button", { type:"button", class:"btn sm", onclick: () => { S.ocpus.value=cpu; S.mem.value=mem; } }, cpu + " OCPU · " + mem + " GB")));
   const lab = (t, el, cls = "") => h("label", { class: "f " + cls }, h("span", null, t), el);
@@ -197,7 +226,7 @@ export async function launchDialog(prefill = {}) {
       mount(S.image, (d.items || []).length ? d.items.map((i) => h("option", { value: i.id }, (i.operatingSystemVersion ? i.operatingSystemVersion + " · " : "") + i.displayName)) : h("option", { value: "" }, "没有兼容镜像"));
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
   };
-  const refreshShape = () => { const flex = /\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); };
+  const refreshShape = () => { const flex = /\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
   const refreshMode = () => { taskRows.style.display = S.mode.value === "task" ? "" : "none"; };
   S.shape.onchange = refreshShape; S.os.onchange = refreshImages; S.mode.onchange = refreshMode;
   mount(flexRows, lab("OCPU 数量", S.ocpus), lab("内存 GB", S.mem), h("div", { class: "launch-spec-presets" }, quickSpecs));
@@ -215,10 +244,9 @@ export async function launchDialog(prefill = {}) {
     h("div", { class: "launch-section-head" }, h("strong", null, title), hint ? h("span", { class: "small muted" }, hint) : null), content);
   const body = h("div", { class: "launch-form" },
     section("任务设置", "选择立即创建或持续重试", h("div", { class: "fgrid" },
-      lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count))),
-    section("实例规格", "选择 Shape 与 CPU / 内存配置", h("div", { class: "fgrid" },
-      lab("Shape", S.shape), lab("启动卷容量（GB，47–32768）", S.boot),
-      flexRows)),
+      lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count), lab("每日开机时段（服务器时间）", S.dayGap, "full")),
+    section("选择实例模板", "可按需自定义 CPU、内存与引导卷容量，再设置系统镜像、数量和开机时间。", h("div", null,
+      templateCards, h("div", { class:"fgrid boot-custom-shape" }, lab("Shape（可手动选择）", S.shape), lab("启动卷容量（GB，最低 47）", S.boot), flexRows))),
     section("抢机策略", "仅在抢机任务模式下生效；容量不足时按间隔自动重试", taskRows),
     section("操作系统与网络", "镜像必须与所选 Shape 兼容", h("div", { class: "fgrid" },
       lab("操作系统", S.os), lab("镜像版本", S.image), lab("子网", S.subnet, "full"),
@@ -231,19 +259,20 @@ export async function launchDialog(prefill = {}) {
       lab("root 密码（可选）", S.pw, "full"),
       h("div", { class: "full row launch-tools" }, pwBtn, h("span", { class: "small muted" }, "通过 cloud-init 开启 root 密码登录")))));
   
-  refreshShape(); refreshMode();
+  renderTemplateCards(); refreshShape(); refreshMode();
   return new Promise((resolve) => {
     let done = false;
     modal({ title: prefill.mode === "task" ? "新建抢机任务" : "创建 OCI 实例", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
       actions: [{ label: "取消", run: (c) => { done = true; resolve(false); c(); } }, { label: S.mode.value === "task" ? "创建抢机任务" : "提交创建", cls: "pri", run: async (c) => {
         const flex = /\.Flex$/i.test(S.shape.value);
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
-          bootVolumeSizeInGBs: Number(S.boot.value), sshPublicKey: S.key.value.trim() || undefined, rootPassword: S.pw.value || undefined,
+          bootVolumeSizeInGBs: Number(S.boot.value), sshPublicKey: S.key.value.trim() || undefined, rootPassword: S.pw.value || undefined, dayGap: S.dayGap.value.trim(),
           assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked };
         if (!payload.displayName) throw new Error("请输入实例名称");
         if (!payload.availabilityDomain || !payload.shape) throw new Error("请选择可用域和 Shape");
         if (!payload.imageId || !payload.subnetId) throw new Error("请选择镜像与子网");
         if (Number(payload.bootVolumeSizeInGBs) < 47 || Number(payload.bootVolumeSizeInGBs) > 32768) throw new Error("启动卷容量需在 47–32768 GB 之间");
+        if (payload.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(payload.dayGap)) throw new Error("每日开机时段格式应为 1-8，留空表示全天");
         if (flex) { payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value); }
         const createRetryTask = async () => api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
         if (S.mode.value === "now") {
