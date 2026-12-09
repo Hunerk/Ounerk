@@ -45,9 +45,12 @@ if (!constants.includes("OUNERK_CPU_PATCHED")) {
 // implementation is never used. Skip only that unused eager initialization;
 // keep the JS cipher implementations and all other crypto paths intact.
 if (!crypto.includes("OUNERK_WASM_INIT_PATCHED")) {
-  const wasmInit = /init:\\s*\\(\\(\\)\\s*=>\\s*\\{[\\s\\S]*?\\}\\)\\(\\),/;
+  // Match the actual ssh2 v1.17.0 exported init IIFE. It eagerly loads
+  // an embedded WASM module at import time, even though this app disables
+  // chacha20-poly1305 and never uses Poly1305.
+  const wasmInit = /init:\s*\(\(\)\s*=>\s*\{[\s\S]*?\}\)\(\),/;
   if (!wasmInit.test(crypto)) {
-    throw new Error("ssh2 patch: Poly1305 WASM init block not found; refusing unsafe partial patch");
+    throw new Error("ssh2 patch: Poly1305 init export not found; refusing unsafe partial patch");
   }
   crypto = crypto.replace(wasmInit, "init: Promise.resolve(), // OUNERK_WASM_INIT_PATCHED: chacha20 is disabled in this Worker");
 }
