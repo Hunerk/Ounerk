@@ -144,8 +144,6 @@ export async function accounts(box) {
       table([
         { title: "名称", render: (r) => h("b", null, r.name) }, { title: "区域", key: "region" },
         { title: "注册时长/区域", render: (r) => {
-          const sel = h("select", { title: "添加/测试账号时会通过 OCI 订阅接口自动识别；识别不到时可手动选择", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "套餐已更新" }) },
-            [["unknown","未识别"],["free","Free Tier 免费账号"],["trial","Trial 试用"],["paid","PAYG 升级账号"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l)));
           const info = [];
           if (r.account_type) info.push(ACCOUNT_TYPE[r.account_type] || r.account_type);
           else if (r.plan_checked_at) info.push("未知类型");
@@ -171,7 +169,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆到其他区域"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "选择区间"),
-          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) }
+          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
     const pending = items.filter((r) => !r.plan_checked_at && !planTried.has(r.id)).slice(0, 4);
