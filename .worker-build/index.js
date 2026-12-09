@@ -23170,14 +23170,15 @@ export async function accounts(box) {
     mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD")),
       table([
         { title: "\u540D\u79F0", render: (r) => h("b", null, r.name) }, { title: "\u6D3B\u8DC3/\u533A\u57DF", render: (r) => {
-          const type = r.account_type ? (ACCOUNT_TYPE[r.account_type] || r.account_type) : (r.plan_checked_at ? "\u672A\u77E5\u7C7B\u578B" : "");
+          const rawType = String(r.account_type || "").toUpperCase();
+          const type = rawType === "PERSONAL" ? "" : (r.account_type ? (ACCOUNT_TYPE[r.account_type] || r.account_type) : (r.plan_checked_at ? "\u672A\u77E5\u7C7B\u578B" : ""));
           const d = daysSince(r.plan_time_start);
           const firstLine = [type, d !== null ? "\u5DF2\u5F00\u901A " + d + " \u5929" : ""].filter(Boolean).join(" \xB7 ");
           const secondLine = r.registration_address ? "\u6CE8\u518C\u5730\u5740  " + r.registration_address : "";
           const err = planErr.get(r.id);
           return h("div", { class: "small muted", style: "white-space:normal;min-width:112px" },
             firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "\u5957\u9910\u8BC6\u522B\u5931\u8D25\uFF1A" + short(err, 60) : "\u6B63\u5728\u81EA\u52A8\u8BC6\u522B\u2026") : null),
-            secondLine ? h("div", { style: "width:210px;max-width:210px;min-width:0;margin-left:auto;text-align:right;white-space:normal;overflow-wrap:anywhere" }, secondLine) : null);
+            secondLine ? h("div", { style: "display:block;width:fit-content;max-width:210px;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere" }, secondLine) : null);
         } },
         { title: "\u8D26\u53F7\u7C7B\u578B", render: (r) => {
           const type = String(r.account_type || "").toUpperCase();
@@ -23208,7 +23209,7 @@ export async function accounts(box) {
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "\u7F16\u8F91"),
-          h("button", { class: "btn sm", onclick: () => clone(r) }, "\u514B\u9686\u5230\u5176\u4ED6\u533A\u57DF"),
+          h("button", { class: "btn sm", onclick: () => clone(r) }, "\u514B\u9686"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "\u9009\u62E9\u533A\u95F4"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
