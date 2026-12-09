@@ -50,7 +50,10 @@ function accountForm(edit) {
       if (obj.config && typeof obj.config === "object") sources.push(obj.config);
       if (obj.credentials && typeof obj.credentials === "object") sources.push(obj.credentials);
     }
+    let profileName = "";
     for (const line of text.split("\n")) {
+      const section = line.match(/^\s*\[([^\]]+)\]\s*$/);
+      if (section) { if (!profileName && section[1].trim().toLowerCase() !== "default") profileName = section[1].trim(); continue; }
       const m = line.match(/^\s*([\w .-]+)\s*=\s*(.*?)\s*$/);
       if (m && !m[1].startsWith("#")) values[normKey(m[1])] = m[2].replace(/^["']|["']$/g, "");
       const c = line.match(/^\s*(?:export\s+)?([\w .-]+)\s*:\s*(.*?)\s*$/);
@@ -68,7 +71,7 @@ function accountForm(edit) {
     const jsonKey = values.privatekey || values.apiprivatekey;
     if (key) inputs.privateKey.value = key[0].trim();
     else if (jsonKey && jsonKey.includes("-----BEGIN")) inputs.privateKey.value = jsonKey.trim();
-    if (!inputs.name.value.trim() && inputs.region.value.trim()) inputs.name.value = "OCI-" + inputs.region.value.trim();
+    if (!inputs.name.value.trim()) inputs.name.value = profileName || (inputs.region.value.trim() ? "OCI-" + inputs.region.value.trim() : "OCI账号");
     const count = Object.values(aliases).filter(keys => keys.some(k => values[normKey(k)])).length + ((key || (jsonKey && jsonKey.includes("-----BEGIN"))) ? 1 : 0);
     if (!count) throw new Error("未识别到 OCI 配置。请粘贴 config/控制台片段，或同时选择 config 与 PEM 私钥文件。");
     if (values.keyfile && !inputs.privateKey.value.trim()) throw new Error("识别到 key_file 路径，但浏览器无法读取服务器本地路径；请同时选择对应的 .pem 私钥文件。");
@@ -83,19 +86,23 @@ function accountForm(edit) {
         const n = parseImport(source.value, inputs);
         toast("已自动识别并填入 " + n + " 项 OCI 配置", "ok");
       };
-      const parseBtn = h("button", { class: "btn pri sm", onclick: act(parse) }, "解析并自动填入");
-      source.onchange = act(() => { if (source.value.trim()) parse(); });
+      const autoParse = () => {
+        if (!source.value.trim()) return;
+        try { parseImport(source.value, inputs); } catch { /* 输入尚未完整时继续等待后续内容 */ }
+      };
+      source.addEventListener("input", autoParse);
+      source.addEventListener("paste", () => queueMicrotask(autoParse));
       picker.onchange = act(async () => {
         const files = Array.from(picker.files || []);
         if (!files.length) return;
         let joined = source.value.trim();
         for (const file of files) joined += (joined ? "\n\n" : "") + "# " + file.name + "\n" + await file.text();
         source.value = joined;
-        try { parse(); } catch (e) { toast(e.message || String(e), "err"); }
+        autoParse();
       });
       return h("div", { class: "full" },
-        h("div", { class: "row", style: "margin:8px 0" }, picker, parseBtn),
-        h("p", { class: "small muted" }, "支持 OCI config、控制台片段、JSON、RSA PKCS#1 / PKCS#8 PEM。可同时选择 config 和私钥文件；私钥仅在浏览器读取后加密保存。"));
+        h("div", { class: "row", style: "margin:8px 0" }, picker),
+        h("p", { class: "small muted" }, "粘贴或输入时自动识别并填入下方字段，无需点击解析。支持 OCI config、控制台片段、JSON、RSA PKCS#1 / PKCS#8 PEM；私钥仅在浏览器读取后加密保存。"));
     }
   });
 }
@@ -107,7 +114,7 @@ export async function accounts(box) {
       table([
         { title: "名称", render: (r) => h("b", null, r.name) }, { title: "区域", key: "region" },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) },
-        { title: "套餐", render: (r) => h("select", { onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "已更新" }) }, ["unknown", "free", "trial", "paid"].map((v) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, v))) },
+        { title: "套餐", render: (r) => h("select", { title: "OCI API 不提供可可靠识别 Free Tier / Trial / Paid 的套餐字段，请按控制台“升级和管理付款”页面选择", onchange: act(async (e) => { await api("/api/accounts/" + r.id + "/plan-type", "POST", { planType: e.target.value }); }, { ok: "套餐已更新" }) }, [["unknown","未识别（手动选择）"],["free","Free Tier"],["trial","Trial"],["paid","Pay As You Go / Paid"]].map(([v,l]) => h("option", { value: v, selected: v === (r.plan_type || "unknown") }, l))) },
         { title: "状态", render: (r) => h("span", null, stateBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "操作", render: (r) => h("div", { class: "row" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
@@ -117,7 +124,19 @@ export async function accounts(box) {
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
   };
-  const add = async () => { const v = await accountForm(); if (!v) return; try { await api("/api/accounts", "POST", v); toast("已添加", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
+  const add = async () => {
+    const v = await accountForm(); if (!v) return;
+    delete v.importText;
+    try {
+      const created = await api("/api/accounts", "POST", v);
+      await api("/api/accounts/" + created.id + "/test", "POST");
+      toast("账号已保存，OCI 认证校验成功", "ok");
+      await load(); await reloadAccounts();
+    } catch (e) {
+      toast("账号已保存，但自动校验未通过：" + (e?.message || String(e)), "err");
+      await load(); await reloadAccounts();
+    }
+  };
   const edit = async (r) => { const v = await accountForm(r); if (!v) return; if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("已保存", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
   const clone = async (r) => {
     let regions = [];
