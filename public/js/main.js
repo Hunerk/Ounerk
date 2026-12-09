@@ -14,7 +14,7 @@ const NAV = [
 const ROUTES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, , l, fn]) => [k, { label: l, fn }])));
 
 const root = document.getElementById("root");
-let cleanup = null;
+let cleanup = null;\nlet activeNavGroup = "概览";\nlet setNavGroup = () => {};
 
 function loginView() {
   const pw = h("input", { type: "password", placeholder: "面板密码", autocomplete: "current-password", autofocus: true });
@@ -39,8 +39,27 @@ async function loadAccounts() {
 }
 
 function layout() {
-  const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "O"), h("span", { class: "brand-label" }, "Ounerk"), h("button", { type:"button", class:"side-collapse-btn", title:"折叠菜单", "aria-label":"折叠菜单" }, "‹")),
-    NAV.map(([g, items]) => [h("div", { class: "grp" }, g), items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, ic), h("span", { class: "nav-label" }, l)))]));
+  const navSections = new Map();
+  const navNodes = NAV.map(([g, items]) => {
+    const links = h("div", { class: "nav-items" }, items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, ic), h("span", { class: "nav-label" }, l))));
+    const header = h("button", { type: "button", class: "grp", "aria-expanded": "false", onclick: () => setNavGroup(activeNavGroup === g ? null : g) }, h("span", null, g), h("span", { class: "nav-group-chevron" }, "⌄"));
+    const section = h("div", { class: "nav-section" }, header, links);
+    navSections.set(g, { section, header, links });
+    return section;
+  });
+  const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "O"), h("span", { class: "brand-label" }, "Ounerk"), h("button", { type:"button", class:"side-collapse-btn", title:"折叠菜单", "aria-label":"折叠菜单" }, "‹")), navNodes);
+  const initialKey = (location.hash.replace(/^#\//, "").split("?")[0]) || "dashboard";
+  activeNavGroup = NAV.find(([, items]) => items.some(([key]) => key === initialKey))?.[0] || "概览";
+  setNavGroup = (group) => {
+    activeNavGroup = group;
+    navSections.forEach(({ section, header, links }, name) => {
+      const expanded = name === group;
+      section.classList.toggle("expanded", expanded);
+      header.setAttribute("aria-expanded", String(expanded));
+      links.hidden = !expanded;
+    });
+  };
+  setNavGroup(activeNavGroup);
   const collapsed = localStorage.getItem("ounerk.sidebar.collapsed") === "1";
   const layoutRoot = h("div", { class: "layout" + (collapsed ? " sidebar-collapsed" : "") });
   const sel = h("select", { title: "当前 OCI 账号", onchange: (e) => { store.accountId = e.target.value; route(); } });
@@ -90,7 +109,7 @@ function layout() {
 async function route() {
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const key = (location.hash.replace(/^#\//, "").split("?")[0]) || "dashboard";
-  const r = ROUTES[key] || ROUTES.dashboard;
+  const r = ROUTES[key] || ROUTES.dashboard;\n  const activeGroup = NAV.find(([, items]) => items.some(([itemKey]) => itemKey === key))?.[0] || "概览";\n  setNavGroup(activeGroup);
   document.querySelectorAll(".side a").forEach((a) => a.classList.toggle("on", a.dataset.k === (ROUTES[key] ? key : "dashboard")));
   const box = document.getElementById("page");
   mount(box, h("div", { class: "empty" }, h("span", { class: "spin" })));
