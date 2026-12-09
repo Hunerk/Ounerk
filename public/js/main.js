@@ -39,7 +39,7 @@ async function loadAccounts() {
 }
 
 function layout() {
-  const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "O"), h("span", { class: "brand-label" }, "Ounerk")),
+  const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "O"), h("span", { class: "brand-label" }, "Ounerk"), h("button", { type:"button", class:"side-collapse-btn", title:"折叠菜单", "aria-label":"折叠菜单" }, "‹")),
     NAV.map(([g, items]) => [h("div", { class: "grp" }, g), items.map(([k, ic, l]) => h("a", { href: "#/" + k, "data-k": k, title: l, onclick: () => side.classList.remove("open") }, h("span", { class: "nav-icon" }, ic), h("span", { class: "nav-label" }, l)))]));
   const collapsed = localStorage.getItem("ounerk.sidebar.collapsed") === "1";
   const layoutRoot = h("div", { class: "layout" + (collapsed ? " sidebar-collapsed" : "") });
@@ -47,6 +47,7 @@ function layout() {
   const fillSel = () => mount(sel, store.accounts.length ? store.accounts.map((a) => h("option", { value: a.id, selected: a.id === store.accountId }, a.name + " · " + a.region)) : h("option", { value: "" }, "（尚无账号）"));
   fillSel();
   let toggle;
+  const sideToggle = side.querySelector(".side-collapse-btn");
   const applySidebarState = (value) => {
     const isCollapsed = !!value;
     layoutRoot.classList.toggle("sidebar-collapsed", isCollapsed);
@@ -63,6 +64,9 @@ function layout() {
       el.style.textAlign = isCollapsed ? "center" : "";
     });
     localStorage.setItem("ounerk.sidebar.collapsed", isCollapsed ? "1" : "0");
+    sideToggle.textContent = isCollapsed ? "›" : "‹";
+    sideToggle.title = isCollapsed ? "展开菜单" : "折叠菜单";
+    sideToggle.setAttribute("aria-label", sideToggle.title);
     if (toggle) {
       toggle.textContent = isCollapsed ? "展开菜单" : "收起菜单";
       toggle.title = isCollapsed ? "展开侧栏" : "折叠侧栏";
@@ -71,6 +75,7 @@ function layout() {
   };
   toggle = h("button", { type: "button", class: "btn sidebar-toggle", title: collapsed ? "展开侧栏" : "折叠侧栏", "aria-expanded": String(!collapsed) }, collapsed ? "展开菜单" : "收起菜单");
   toggle.addEventListener("click", () => applySidebarState(!layoutRoot.classList.contains("sidebar-collapsed")));
+  sideToggle.addEventListener("click", () => applySidebarState(!layoutRoot.classList.contains("sidebar-collapsed")));
   const top = h("div", { class: "top" },
     h("button", { class: "btn menu-btn", onclick: () => side.classList.toggle("open") }, "☰"),
     toggle, sel, h("span", { class: "sp" }),
