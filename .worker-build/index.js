@@ -5047,11 +5047,11 @@ var require_crypto2 = __commonJS({
         __name(this, "ChaChaPolyCipherNative");
       }
       constructor(config) {
-        const enc4 = config.outbound;
-        this.outSeqno = enc4.seqno;
-        this._onWrite = enc4.onWrite;
-        this._encKeyMain = enc4.cipherKey.slice(0, 32);
-        this._encKeyPktLen = enc4.cipherKey.slice(32);
+        const enc5 = config.outbound;
+        this.outSeqno = enc5.seqno;
+        this._onWrite = enc5.onWrite;
+        this._encKeyMain = enc5.cipherKey.slice(0, 32);
+        this._encKeyPktLen = enc5.cipherKey.slice(32);
         this._dead = false;
       }
       free() {
@@ -5106,10 +5106,10 @@ var require_crypto2 = __commonJS({
         __name(this, "ChaChaPolyCipherBinding");
       }
       constructor(config) {
-        const enc4 = config.outbound;
-        this.outSeqno = enc4.seqno;
-        this._onWrite = enc4.onWrite;
-        this._instance = new ChaChaPolyCipher(enc4.cipherKey);
+        const enc5 = config.outbound;
+        this.outSeqno = enc5.seqno;
+        this._onWrite = enc5.onWrite;
+        this._instance = new ChaChaPolyCipher(enc5.cipherKey);
         this._dead = false;
       }
       free() {
@@ -5144,12 +5144,12 @@ var require_crypto2 = __commonJS({
         __name(this, "AESGCMCipherNative");
       }
       constructor(config) {
-        const enc4 = config.outbound;
-        this.outSeqno = enc4.seqno;
-        this._onWrite = enc4.onWrite;
-        this._encSSLName = enc4.cipherInfo.sslName;
-        this._encKey = enc4.cipherKey;
-        this._encIV = enc4.cipherIV;
+        const enc5 = config.outbound;
+        this.outSeqno = enc5.seqno;
+        this._onWrite = enc5.onWrite;
+        this._encSSLName = enc5.cipherInfo.sslName;
+        this._encKey = enc5.cipherKey;
+        this._encIV = enc5.cipherIV;
         this._dead = false;
       }
       free() {
@@ -5191,13 +5191,13 @@ var require_crypto2 = __commonJS({
         __name(this, "AESGCMCipherBinding");
       }
       constructor(config) {
-        const enc4 = config.outbound;
-        this.outSeqno = enc4.seqno;
-        this._onWrite = enc4.onWrite;
+        const enc5 = config.outbound;
+        this.outSeqno = enc5.seqno;
+        this._onWrite = enc5.onWrite;
         this._instance = new AESGCMCipher(
-          enc4.cipherInfo.sslName,
-          enc4.cipherKey,
-          enc4.cipherIV
+          enc5.cipherInfo.sslName,
+          enc5.cipherKey,
+          enc5.cipherIV
         );
         this._dead = false;
       }
@@ -5233,22 +5233,22 @@ var require_crypto2 = __commonJS({
         __name(this, "GenericCipherNative");
       }
       constructor(config) {
-        const enc4 = config.outbound;
-        this.outSeqno = enc4.seqno;
-        this._onWrite = enc4.onWrite;
-        this._encBlockLen = enc4.cipherInfo.blockLen;
+        const enc5 = config.outbound;
+        this.outSeqno = enc5.seqno;
+        this._onWrite = enc5.onWrite;
+        this._encBlockLen = enc5.cipherInfo.blockLen;
         this._cipherInstance = createCipheriv(
-          enc4.cipherInfo.sslName,
-          enc4.cipherKey,
-          enc4.cipherIV
+          enc5.cipherInfo.sslName,
+          enc5.cipherKey,
+          enc5.cipherIV
         );
-        this._macSSLName = enc4.macInfo.sslName;
-        this._macKey = enc4.macKey;
-        this._macActualLen = enc4.macInfo.actualLen;
-        this._macETM = enc4.macInfo.isETM;
+        this._macSSLName = enc5.macInfo.sslName;
+        this._macKey = enc5.macKey;
+        this._macActualLen = enc5.macInfo.actualLen;
+        this._macETM = enc5.macInfo.isETM;
         this._aadLen = this._macETM ? 4 : 0;
         this._dead = false;
-        const discardLen = enc4.cipherInfo.discardLen;
+        const discardLen = enc5.cipherInfo.discardLen;
         if (discardLen) {
           let discard = DISCARD_CACHE.get(discardLen);
           if (discard === void 0) {
@@ -5314,20 +5314,20 @@ var require_crypto2 = __commonJS({
         __name(this, "GenericCipherBinding");
       }
       constructor(config) {
-        const enc4 = config.outbound;
-        this.outSeqno = enc4.seqno;
-        this._onWrite = enc4.onWrite;
-        this._encBlockLen = enc4.cipherInfo.blockLen;
-        this._macLen = enc4.macInfo.len;
-        this._macActualLen = enc4.macInfo.actualLen;
-        this._aadLen = enc4.macInfo.isETM ? 4 : 0;
+        const enc5 = config.outbound;
+        this.outSeqno = enc5.seqno;
+        this._onWrite = enc5.onWrite;
+        this._encBlockLen = enc5.cipherInfo.blockLen;
+        this._macLen = enc5.macInfo.len;
+        this._macActualLen = enc5.macInfo.actualLen;
+        this._aadLen = enc5.macInfo.isETM ? 4 : 0;
         this._instance = new GenericCipher(
-          enc4.cipherInfo.sslName,
-          enc4.cipherKey,
-          enc4.cipherIV,
-          enc4.macInfo.sslName,
-          enc4.macKey,
-          enc4.macInfo.isETM
+          enc5.cipherInfo.sslName,
+          enc5.cipherKey,
+          enc5.cipherIV,
+          enc5.macInfo.sslName,
+          enc5.macKey,
+          enc5.macInfo.isETM
         );
         this._dead = false;
       }
@@ -20181,16 +20181,223 @@ var require_lib2 = __commonJS({
   }
 });
 
-// src/subscription.ts
+// src/analytics.ts
 var enc = encodeURIComponent;
+var REGION_RE = /^[a-z]{2}-[a-z]+-\d$/;
+var OCID_RE = /^ocid1\.[a-z]+\.[a-z0-9]+\.[a-z0-9-]*\.[a-z0-9]+$/i;
+var INTERVAL_SEC = { "1m": 60, "5m": 300, "1h": 3600, "1d": 86400 };
+var MAX_POINTS = 2e3;
+var withRegion = /* @__PURE__ */ __name((c, region) => region && REGION_RE.test(region) ? { ...c, region } : c, "withRegion");
+async function summarizeVnic(c, compartmentId, query, start, end) {
+  const subtree = compartmentId === c.tenancyOCID ? "&compartmentIdInSubtree=true" : "";
+  const x = await signedRequest(
+    c,
+    "POST",
+    "/20180401/metrics/actions/summarizeMetricsData?compartmentId=" + enc(compartmentId) + subtree,
+    JSON.stringify({ namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }),
+    "telemetry"
+  );
+  if (!x.response.ok) throw new Error("OCI Monitoring " + x.response.status + ": " + x.text.slice(0, 500));
+  return JSON.parse(x.text);
+}
+__name(summarizeVnic, "summarizeVnic");
+async function monthOutboundBytes(c) {
+  const now = /* @__PURE__ */ new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const data = await summarizeVnic(c, c.compartmentOCID, "VnicToNetworkBytes[1d].groupBy(resourceId).sum()", start, now);
+  return data.reduce((n, m) => n + (m.aggregatedDatapoints || []).reduce((a, p2) => a + Number(p2.value || 0), 0), 0);
+}
+__name(monthOutboundBytes, "monthOutboundBytes");
+async function trafficMeta(env, c, u) {
+  const region = u.searchParams.get("region") || c.region;
+  const cc = withRegion(c, region);
+  const compartmentId = u.searchParams.get("compartmentId") || c.compartmentOCID;
+  if (!OCID_RE.test(compartmentId)) throw new Error("\u533A\u95F4 OCID \u65E0\u6548");
+  const regions = await signedRequest(c, "GET", "/20160918/tenancies/" + enc(c.tenancyOCID) + "/regionSubscriptions", void 0, "identity").then((x) => x.response.ok ? JSON.parse(x.text) : [], () => []);
+  const comps = await signedRequest(c, "GET", "/20160918/compartments?compartmentId=" + enc(c.tenancyOCID) + "&compartmentIdInSubtree=true&accessLevel=ANY&lifecycleState=ACTIVE&limit=200", void 0, "identity").then((x) => x.response.ok ? JSON.parse(x.text) : [], () => []);
+  const [instances, attachments] = await Promise.all([
+    listAll(cc, "/20160918/instances?compartmentId=" + enc(compartmentId) + "&limit=100"),
+    listAll(cc, "/20160918/vnicAttachments?compartmentId=" + enc(compartmentId) + "&limit=100")
+  ]);
+  const live = attachments.filter((a) => a.vnicId && a.lifecycleState === "ATTACHED");
+  return {
+    region,
+    compartmentId,
+    regions: (regions.length ? regions : [{ regionName: c.region, isHomeRegion: true }]).map((r) => ({ name: r.regionName, isHome: !!r.isHomeRegion })),
+    compartments: [{ id: c.tenancyOCID, name: "\u6839\u533A\u95F4\uFF08\u542B\u5168\u90E8\u5B50\u533A\u95F4\uFF09" }, ...comps.map((x) => ({ id: x.id, name: x.name }))],
+    instances: instances.filter((i) => i.lifecycleState !== "TERMINATED").map((i) => ({ id: i.id, name: i.displayName, state: i.lifecycleState })),
+    vnics: live.map((a) => ({ vnicId: a.vnicId, instanceId: a.instanceId, name: a.displayName || "", nicIndex: a.nicIndex ?? 0 }))
+  };
+}
+__name(trafficMeta, "trafficMeta");
+async function trafficQuery(c, b) {
+  const cc = withRegion(c, b.region);
+  const compartmentId = String(b.compartmentId || c.compartmentOCID);
+  if (!OCID_RE.test(compartmentId)) throw new Error("\u533A\u95F4 OCID \u65E0\u6548");
+  const interval = String(b.interval || "1h");
+  const sec = INTERVAL_SEC[interval];
+  if (!sec) throw new Error("\u95F4\u9694\u53EA\u652F\u6301 1m / 5m / 1h / 1d");
+  const start = new Date(b.start), end = new Date(b.end || Date.now());
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) throw new Error("\u65F6\u95F4\u8303\u56F4\u65E0\u6548");
+  const points = Math.ceil((end.getTime() - start.getTime()) / 1e3 / sec);
+  if (points > MAX_POINTS) throw new Error("\u8BE5\u65F6\u95F4\u8303\u56F4\u5728 " + interval + " \u95F4\u9694\u4E0B\u6709 " + points + " \u4E2A\u6570\u636E\u70B9\uFF08\u4E0A\u9650 " + MAX_POINTS + "\uFF09\uFF0C\u8BF7\u7F29\u77ED\u65F6\u95F4\u8303\u56F4\u6216\u589E\u5927\u95F4\u9694");
+  const [instances, attachments] = await Promise.all([
+    listAll(cc, "/20160918/instances?compartmentId=" + enc(compartmentId) + "&limit=100"),
+    listAll(cc, "/20160918/vnicAttachments?compartmentId=" + enc(compartmentId) + "&limit=100")
+  ]);
+  const instName = new Map(instances.map((i) => [i.id, i.displayName]));
+  const v2i = new Map(attachments.filter((a) => a.vnicId).map((a) => [a.vnicId, a.instanceId]));
+  let filter = "";
+  let allowed = null;
+  if (b.vnicId) {
+    if (!OCID_RE.test(String(b.vnicId))) throw new Error("VNIC OCID \u65E0\u6548");
+    filter = '{resourceId = "' + b.vnicId + '"}';
+    allowed = /* @__PURE__ */ new Set([String(b.vnicId)]);
+  } else if (b.instanceId) {
+    allowed = new Set(attachments.filter((a) => a.instanceId === b.instanceId && a.vnicId).map((a) => a.vnicId));
+    if (!allowed.size) return emptyTraffic(start, end, interval);
+  }
+  const q = /* @__PURE__ */ __name((metric) => metric + "[" + interval + "]" + filter + ".groupBy(resourceId).sum()", "q");
+  const [inb, outb] = await Promise.all([
+    summarizeVnic(cc, compartmentId, q("VnicFromNetworkBytes"), start, end),
+    summarizeVnic(cc, compartmentId, q("VnicToNetworkBytes"), start, end)
+  ]);
+  const inSeries = /* @__PURE__ */ new Map(), outSeries = /* @__PURE__ */ new Map();
+  const per = /* @__PURE__ */ new Map();
+  const eat = /* @__PURE__ */ __name((data, dir, series) => {
+    for (const m of data) {
+      const id = m.dimensions?.resourceId;
+      if (!id) continue;
+      if (allowed && !allowed.has(id)) continue;
+      const row = per.get(id) || { inbound: 0, outbound: 0, peakOut: 0 };
+      for (const p2 of m.aggregatedDatapoints || []) {
+        const t = Date.parse(p2.timestamp), v = Number(p2.value || 0);
+        if (Number.isNaN(t)) continue;
+        series.set(t, (series.get(t) || 0) + v);
+        row[dir] += v;
+        if (dir === "outbound" && v > row.peakOut) row.peakOut = v;
+      }
+      per.set(id, row);
+    }
+  }, "eat");
+  eat(inb, "inbound", inSeries);
+  eat(outb, "outbound", outSeries);
+  const toPts = /* @__PURE__ */ __name((m) => [...m.entries()].sort((a, b2) => a[0] - b2[0]).map(([t, v]) => ({ t, v })), "toPts");
+  const outPts = toPts(outSeries), inPts = toPts(inSeries);
+  const peak = outPts.reduce((best, p2) => p2.v > best.v ? p2 : best, { t: 0, v: 0 });
+  const totalIn = inPts.reduce((n, p2) => n + p2.v, 0), totalOut = outPts.reduce((n, p2) => n + p2.v, 0);
+  const seconds = Math.max(1, (end.getTime() - start.getTime()) / 1e3);
+  const vnics = [...per.entries()].map(([vnicId, r]) => {
+    const instanceId = v2i.get(vnicId) || null;
+    return { vnicId, instanceId, instanceName: instanceId ? instName.get(instanceId) || null : null, inboundBytes: r.inbound, outboundBytes: r.outbound, totalBytes: r.inbound + r.outbound, peakOutBytes: r.peakOut };
+  }).sort((a, b2) => b2.totalBytes - a.totalBytes);
+  return {
+    start: start.toISOString(),
+    end: end.toISOString(),
+    interval,
+    intervalSeconds: sec,
+    series: { inbound: inPts, outbound: outPts },
+    totals: { inboundBytes: totalIn, outboundBytes: totalOut, totalBytes: totalIn + totalOut, peakOutBytes: peak.v, peakOutAt: peak.v ? peak.t : null, avgOutBytesPerSec: totalOut / seconds },
+    vnics
+  };
+}
+__name(trafficQuery, "trafficQuery");
+var emptyTraffic = /* @__PURE__ */ __name((start, end, interval) => ({
+  start: start.toISOString(),
+  end: end.toISOString(),
+  interval,
+  intervalSeconds: INTERVAL_SEC[interval] || 3600,
+  series: { inbound: [], outbound: [] },
+  totals: { inboundBytes: 0, outboundBytes: 0, totalBytes: 0, peakOutBytes: 0, peakOutAt: null, avgOutBytesPerSec: 0 },
+  vnics: []
+}), "emptyTraffic");
+var REPORTS = {
+  service: { groupBy: ["service"], label: /* @__PURE__ */ __name((r) => r.service || "\uFF08\u672A\u5206\u7C7B\uFF09", "label") },
+  service_sku: { groupBy: ["service", "skuName"], label: /* @__PURE__ */ __name((r) => (r.service || "-") + " / " + (r.skuName || "-"), "label") },
+  compartment: { groupBy: ["compartmentName"], label: /* @__PURE__ */ __name((r) => r.compartmentName || r.compartmentPath || "\uFF08\u6839\u533A\u95F4\uFF09", "label") },
+  resource: { groupBy: ["resourceId"], label: /* @__PURE__ */ __name((r) => r.resourceId || "\uFF08\u65E0\u8D44\u6E90\uFF09", "label") },
+  region: { groupBy: ["region"], label: /* @__PURE__ */ __name((r) => r.region || "\uFF08\u5168\u5C40\uFF09", "label") }
+};
+var ymd = /^\d{4}-\d{2}-\d{2}$/;
+async function usageHome(env, id, c) {
+  const m = await env.DB.prepare("SELECT home_region FROM oci_account_meta WHERE account_id=?").bind(id).first().catch(() => null);
+  return withRegion(c, m?.home_region || c.region);
+}
+__name(usageHome, "usageHome");
+async function costQuery(env, id, c0, b) {
+  const c = await usageHome(env, id, c0);
+  const report = REPORTS[String(b.report || "service")];
+  if (!report) throw new Error("\u4E0D\u652F\u6301\u7684\u62A5\u544A\u7C7B\u578B");
+  const granularity = ["DAILY", "MONTHLY", "TOTAL"].includes(b.granularity) ? String(b.granularity) : "DAILY";
+  const queryType = b.queryType === "USAGE" ? "USAGE" : "COST";
+  if (!ymd.test(String(b.startDate)) || !ymd.test(String(b.endDate))) throw new Error("\u65E5\u671F\u683C\u5F0F\u5E94\u4E3A YYYY-MM-DD");
+  let start = /* @__PURE__ */ new Date(b.startDate + "T00:00:00Z");
+  const last = /* @__PURE__ */ new Date(b.endDate + "T00:00:00Z");
+  if (Number.isNaN(start.getTime()) || Number.isNaN(last.getTime()) || last < start) throw new Error("\u65E5\u671F\u8303\u56F4\u65E0\u6548");
+  let end = new Date(last.getTime() + 864e5);
+  if (granularity === "MONTHLY") {
+    start = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+    end = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 1));
+  }
+  if ((end.getTime() - start.getTime()) / 864e5 > 366) throw new Error("\u67E5\u8BE2\u8303\u56F4\u4E0D\u80FD\u8D85\u8FC7 366 \u5929");
+  const groupBy = [...report.groupBy, ...queryType === "USAGE" ? ["unit"] : []];
+  const details = {
+    tenantId: c.tenancyOCID,
+    timeUsageStarted: start.toISOString(),
+    timeUsageEnded: end.toISOString(),
+    granularity: granularity === "TOTAL" ? "DAILY" : granularity,
+    isAggregateByTime: granularity === "TOTAL",
+    queryType,
+    groupBy
+  };
+  const rows = [];
+  let page = "", truncated = false;
+  for (let i = 0; i < 6; i++) {
+    const x = await signedRequest(c, "POST", "/20200107/usage?limit=500" + (page ? "&page=" + enc(page) : ""), JSON.stringify(details), "usageapi");
+    if (!x.response.ok) {
+      const hint = x.response.status === 404 || x.response.status === 401 || x.response.status === 403 ? "\uFF08\u9700\u8981 Cost Management / Usage \u8BFB\u53D6\u6743\u9650\uFF1BFree Tier \u8D26\u53F7\u53EF\u80FD\u4E0D\u5F00\u653E\u8BE5\u63A5\u53E3\uFF09" : "";
+      throw new Error("OCI Usage " + x.response.status + hint + ": " + x.text.slice(0, 400));
+    }
+    const body = JSON.parse(x.text);
+    for (const r of body.items || []) {
+      const amount = Number(r.computedAmount || 0), qty = Number(r.computedQuantity || 0);
+      if (!amount && !qty) continue;
+      rows.push({ time: r.timeUsageStarted, label: report.label(r), amount, qty, unit: r.unit || null, currency: r.currency || null });
+    }
+    page = x.response.headers.get("opc-next-page") || "";
+    if (!page) break;
+    if (i === 5) truncated = true;
+  }
+  return { report: b.report || "service", granularity, queryType, start: b.startDate, end: b.endDate, currency: rows.find((r) => r.currency)?.currency || null, usageRegion: c.region, rows, truncated };
+}
+__name(costQuery, "costQuery");
+async function handleAnalytics(req, env, u) {
+  const m = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/(traffic\/meta|traffic|cost)$/);
+  if (!m) return null;
+  const id = m[1], kind = m[2];
+  try {
+    const c = await readAccount(env, id);
+    if (!c) return fjson({ error: "OCI \u914D\u7F6E\u4E0D\u5B58\u5728" }, 404);
+    if (kind === "traffic/meta" && req.method === "GET") return fjson(await trafficMeta(env, c, u));
+    if (kind === "traffic" && req.method === "POST") return fjson(await trafficQuery(c, await req.json()));
+    if (kind === "cost" && req.method === "POST") return fjson(await costQuery(env, id, c, await req.json()));
+    return fjson({ error: "\u4E0D\u652F\u6301\u7684\u8BF7\u6C42\u65B9\u6CD5" }, 405);
+  } catch (e) {
+    return fjson({ error: e instanceof Error ? e.message : "\u8BF7\u6C42\u5931\u8D25" }, 502);
+  }
+}
+__name(handleAnalytics, "handleAnalytics");
+
+// src/subscription.ts
+var enc2 = encodeURIComponent;
 async function findHomeRegion(c) {
-  const regs = await signedRequest(c, "GET", "/20160918/tenancies/" + enc(c.tenancyOCID) + "/regionSubscriptions", void 0, "identity");
+  const regs = await signedRequest(c, "GET", "/20160918/tenancies/" + enc2(c.tenancyOCID) + "/regionSubscriptions", void 0, "identity");
   if (regs.response.ok) {
     const list = JSON.parse(regs.text);
     const home = list.find((r) => r.isHomeRegion)?.regionName;
     if (home) return home;
   }
-  const ten = await signedRequest(c, "GET", "/20160918/tenancies/" + enc(c.tenancyOCID), void 0, "identity");
+  const ten = await signedRequest(c, "GET", "/20160918/tenancies/" + enc2(c.tenancyOCID), void 0, "identity");
   if (ten.response.ok) {
     const key2 = JSON.parse(ten.text).homeRegionKey;
     if (key2) {
@@ -20207,13 +20414,13 @@ __name(findHomeRegion, "findHomeRegion");
 async function detectSubscription(c) {
   const home = await findHomeRegion(c);
   const host = "osp-oci-integ.osp." + home + ".oci.oraclecloud.com";
-  const q = "ospHomeRegion=" + enc(home) + "&compartmentId=" + enc(c.tenancyOCID);
+  const q = "ospHomeRegion=" + enc2(home) + "&compartmentId=" + enc2(c.tenancyOCID);
   const ls = await signedRequest(c, "GET", "/20191001/subscriptions?" + q, void 0, "osp", host);
   if (!ls.response.ok) throw new Error("OSP \u8BA2\u9605\u5217\u8868 " + ls.response.status + ": " + ls.text.slice(0, 240));
   const body = JSON.parse(ls.text);
   const items = Array.isArray(body) ? body : body.items || [];
   if (!items.length) throw new Error("\u8BE5\u79DF\u6237\u6CA1\u6709\u8BA2\u9605\u8BB0\u5F55");
-  const dt = await signedRequest(c, "GET", "/20191001/subscriptions/" + enc(items[0].id) + "?" + q, void 0, "osp", host);
+  const dt = await signedRequest(c, "GET", "/20191001/subscriptions/" + enc2(items[0].id) + "?" + q, void 0, "osp", host);
   if (!dt.response.ok) throw new Error("OSP \u8BA2\u9605\u8BE6\u60C5 " + dt.response.status + ": " + dt.text.slice(0, 240));
   const s = JSON.parse(dt.text);
   const raw = typeof s.planType === "string" ? s.planType : null;
@@ -21247,45 +21454,6 @@ async function handleOciFeatures(req, env) {
       await env.DB.prepare("DELETE FROM domain_monitors WHERE id=?").bind(dm[1]).run();
       return fjson({ ok: true });
     }
-    const traffic = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/traffic$/);
-    if (traffic && req.method === "POST") {
-      const c = await readAccount(env, traffic[1]);
-      if (!c) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
-      const b = await req.json(), start = new Date(b.start || Date.now() - 7 * 864e5), end = new Date(b.end || Date.now());
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return fjson({ error: "\u65F6\u95F4\u8303\u56F4\u65E0\u6548" }, 400);
-      const attachments = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID));
-      const vnicIds = attachments.map((x) => x.vnicId).filter(Boolean);
-      const rows = [];
-      for (const vnicId of vnicIds.slice(0, 100)) {
-        const queries = ["VnicFromNetworkBytes", "VnicToNetworkBytes"];
-        const values = [];
-        for (const metric of queries) {
-          const query = metric + '[1h]{resourceId = "' + vnicId + '"}.sum()';
-          const x = await signedRequest(c, "POST", "/20180401/metrics/actions/summarizeMetricsData", JSON.stringify({
-            compartmentId: c.compartmentOCID,
-            summarizeMetricsDataDetails: { namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }
-          }), "monitoring");
-          if (!x.response.ok) throw new Error("OCI Monitoring " + x.response.status + ": " + x.text.slice(0, 400));
-          const points = JSON.parse(x.text);
-          values.push((points || []).reduce((sum, item) => sum + (item.aggregatedDatapoints || []).reduce((a, p2) => a + Number(p2.value || 0), 0), 0));
-        }
-        rows.push({ vnicId, inboundBytes: values[0] || 0, outboundBytes: values[1] || 0, totalBytes: (values[0] || 0) + (values[1] || 0) });
-      }
-      return fjson({ start: start.toISOString(), end: end.toISOString(), items: rows, totalBytes: rows.reduce((a, x) => a + x.totalBytes, 0) });
-    }
-    const cost = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/cost$/);
-    if (cost && req.method === "POST") {
-      const c = await readAccount(env, cost[1]);
-      if (!c) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
-      const b = await req.json();
-      const start = /* @__PURE__ */ new Date(b.startDate + "T00:00:00Z"), end = /* @__PURE__ */ new Date(b.endDate + "T00:00:00Z");
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return fjson({ error: "\u65E5\u671F\u8303\u56F4\u65E0\u6548" }, 400);
-      end.setUTCDate(end.getUTCDate() + 1);
-      const body = { tenantId: c.tenancyOCID, timeUsageStarted: start.toISOString(), timeUsageEnded: end.toISOString(), granularity: b.granularity || "DAILY", queryType: "COST", groupBy: ["service", "skuName"], isAggregateByTime: false };
-      const x = await signedRequest(c, "POST", "/20200107/usage", JSON.stringify(body), "usageapi");
-      if (!x.response.ok) return fjson({ error: "OCI Usage " + x.response.status + ": " + x.text.slice(0, 700) }, 502);
-      return fjson({ result: JSON.parse(x.text) });
-    }
     if (u.pathname === "/api/object-storage/namespace" && req.method === "GET") {
       const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
       if (!c) return fjson({ error: "OCI Profile \u4E0D\u5B58\u5728" }, 404);
@@ -21581,24 +21749,7 @@ async function runMonitoringRules(env) {
         }
         await env.DB.prepare("UPDATE monitoring_rules SET settings_json=?,last_triggered_at=?,updated_at=? WHERE id=?").bind(JSON.stringify({ ...settings, states: next }), nowSec(), nowSec(), rule.id).run();
       } else if (rule.rule_type === "traffic-guard" && Number(rule.threshold) > 0) {
-        const attachments = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID));
-        const start = new Date(Date.UTC((/* @__PURE__ */ new Date()).getUTCFullYear(), (/* @__PURE__ */ new Date()).getUTCMonth(), 1));
-        const end = /* @__PURE__ */ new Date();
-        let total = 0;
-        for (const a of attachments.slice(0, 80)) {
-          if (!a.vnicId) continue;
-          for (const metric of ["VnicFromNetworkBytes", "VnicToNetworkBytes"]) {
-            const query = metric + '[1d]{resourceId = "' + a.vnicId + '"}.sum()';
-            const x = await signedRequest(c, "POST", "/20180401/metrics/actions/summarizeMetricsData", JSON.stringify({
-              compartmentId: c.compartmentOCID,
-              summarizeMetricsDataDetails: { namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }
-            }), "monitoring");
-            if (x.response.ok) {
-              const rows = JSON.parse(x.text);
-              total += (rows || []).reduce((n, row) => n + (row.aggregatedDatapoints || []).reduce((a2, p2) => a2 + Number(p2.value || 0), 0), 0);
-            }
-          }
-        }
+        const total = await monthOutboundBytes(c).catch(() => 0);
         const gb = total / 1e9;
         if (gb >= Number(rule.threshold)) {
           if (rule.action === "shutdown") {
@@ -21606,10 +21757,10 @@ async function runMonitoringRules(env) {
             for (const inst of instances.filter((x) => x.lifecycleState === "RUNNING")) {
               await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(inst.id) + "?action=STOP", "{}");
             }
-            await notifyTelegram(env, "Ounerk \u6D41\u91CF\u5B88\u62A4\uFF1A\u8D26\u53F7 " + c.name + " \u672C\u6708\u6D41\u91CF\u7EA6 " + gb.toFixed(1) + " GB\uFF0C\u5DF2\u63D0\u4EA4\u505C\u6B62\u8FD0\u884C\u5B9E\u4F8B\u8BF7\u6C42\u3002").catch(() => false);
+            await notifyTelegram(env, "Ounerk \u6D41\u91CF\u5B88\u62A4\uFF1A\u8D26\u53F7 " + c.name + " \u672C\u6708\u51FA\u7AD9\u6D41\u91CF\u7EA6 " + gb.toFixed(1) + " GB\uFF0C\u5DF2\u63D0\u4EA4\u505C\u6B62\u8FD0\u884C\u5B9E\u4F8B\u8BF7\u6C42\u3002").catch(() => false);
             await env.DB.prepare("UPDATE monitoring_rules SET enabled=0,last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
           } else {
-            await notifyTelegram(env, "Ounerk \u6D41\u91CF\u63D0\u9192\uFF1A\u8D26\u53F7 " + c.name + " \u672C\u6708\u6D41\u91CF\u7EA6 " + gb.toFixed(1) + " GB\uFF0C\u5DF2\u8FBE\u5230\u9608\u503C " + rule.threshold + " GB\u3002").catch(() => false);
+            await notifyTelegram(env, "Ounerk \u6D41\u91CF\u63D0\u9192\uFF1A\u8D26\u53F7 " + c.name + " \u672C\u6708\u51FA\u7AD9\u6D41\u91CF\u7EA6 " + gb.toFixed(1) + " GB\uFF0C\u5DF2\u8FBE\u5230\u9608\u503C " + rule.threshold + " GB\u3002").catch(() => false);
           }
         }
       }
@@ -21858,7 +22009,7 @@ __name(generateEd25519Keypair, "generateEd25519Keypair");
 // src/extras.ts
 var APP_VERSION = "1.0.0";
 var ocidOk = /* @__PURE__ */ __name((s, kind) => new RegExp("^ocid1\\." + kind + "\\.[A-Za-z0-9._-]+$").test(s), "ocidOk");
-var enc2 = encodeURIComponent;
+var enc3 = encodeURIComponent;
 async function oci(c, method, path, body, service = "iaas") {
   const x = await signedRequest(c, method, path, body === void 0 ? void 0 : JSON.stringify(body), service);
   if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 600));
@@ -21866,7 +22017,7 @@ async function oci(c, method, path, body, service = "iaas") {
 }
 __name(oci, "oci");
 async function overview(c) {
-  const comp = enc2(c.compartmentOCID);
+  const comp = enc3(c.compartmentOCID);
   const [instances, attachments] = await Promise.all([
     listAll(c, "/20160918/instances?compartmentId=" + comp + "&limit=100"),
     listAll(c, "/20160918/vnicAttachments?compartmentId=" + comp + "&limit=100")
@@ -21875,7 +22026,7 @@ async function overview(c) {
   const vnics = /* @__PURE__ */ new Map();
   await Promise.all(live.slice(0, 40).map(async (a) => {
     try {
-      vnics.set(a.vnicId, await oci(c, "GET", "/20160918/vnics/" + enc2(a.vnicId)));
+      vnics.set(a.vnicId, await oci(c, "GET", "/20160918/vnics/" + enc3(a.vnicId)));
     } catch {
     }
   }));
@@ -21904,13 +22055,13 @@ async function overview(c) {
 __name(overview, "overview");
 async function ensureNetwork(env, c) {
   const comp = c.compartmentOCID;
-  const subnets = await listAll(c, "/20160918/subnets?compartmentId=" + enc2(comp));
+  const subnets = await listAll(c, "/20160918/subnets?compartmentId=" + enc3(comp));
   const existing = subnets.find((s) => !s.prohibitPublicIpOnVnic && s.lifecycleState === "AVAILABLE");
   if (existing) return { created: false, subnet: existing };
   const vcn = await oci(c, "POST", "/20160918/vcns", { compartmentId: comp, displayName: "ounerk-vcn", cidrBlocks: ["10.0.0.0/16"], dnsLabel: "ounerk" + hexid(2) });
   const igw = await oci(c, "POST", "/20160918/internetGateways", { compartmentId: comp, vcnId: vcn.id, isEnabled: true, displayName: "ounerk-igw" });
-  await oci(c, "PUT", "/20160918/routeTables/" + enc2(vcn.defaultRouteTableId), { routeRules: [{ destination: "0.0.0.0/0", destinationType: "CIDR_BLOCK", networkEntityId: igw.id }] });
-  await oci(c, "PUT", "/20160918/securityLists/" + enc2(vcn.defaultSecurityListId), {
+  await oci(c, "PUT", "/20160918/routeTables/" + enc3(vcn.defaultRouteTableId), { routeRules: [{ destination: "0.0.0.0/0", destinationType: "CIDR_BLOCK", networkEntityId: igw.id }] });
+  await oci(c, "PUT", "/20160918/securityLists/" + enc3(vcn.defaultSecurityListId), {
     ingressSecurityRules: [{ protocol: "all", source: "0.0.0.0/0", isStateless: false, description: "Ounerk allow all" }],
     egressSecurityRules: [{ protocol: "all", destination: "0.0.0.0/0", isStateless: false }]
   });
@@ -21929,13 +22080,13 @@ async function ensureNetwork(env, c) {
 }
 __name(ensureNetwork, "ensureNetwork");
 async function openAllPorts(env, c, sid) {
-  const old = await oci(c, "GET", "/20160918/securityLists/" + enc2(sid));
+  const old = await oci(c, "GET", "/20160918/securityLists/" + enc3(sid));
   const has = /* @__PURE__ */ __name((src) => (old.ingressSecurityRules || []).some((r) => r.protocol === "all" && r.source === src && !r.tcpOptions && !r.udpOptions), "has");
   const base = (old.ingressSecurityRules || []).slice();
   const add = ["0.0.0.0/0", "::/0"].filter((s) => !has(s));
   if (!add.length) return { changed: false, item: old };
   const mk = /* @__PURE__ */ __name((src) => ({ protocol: "all", source: src, sourceType: "CIDR_BLOCK", isStateless: false, description: "Ounerk open all" }), "mk");
-  const put = /* @__PURE__ */ __name((rules) => oci(c, "PUT", "/20160918/securityLists/" + enc2(sid), { displayName: old.displayName, ingressSecurityRules: rules, egressSecurityRules: old.egressSecurityRules }), "put");
+  const put = /* @__PURE__ */ __name((rules) => oci(c, "PUT", "/20160918/securityLists/" + enc3(sid), { displayName: old.displayName, ingressSecurityRules: rules, egressSecurityRules: old.egressSecurityRules }), "put");
   let item;
   try {
     item = await put([...base, ...add.map(mk)]);
@@ -22018,7 +22169,7 @@ async function handleExtras(req, env, u) {
     }
     if (sub === "overview" && req.method === "GET") return fjson({ items: await overview(c) });
     if (sub === "availability-domains" && req.method === "GET") {
-      return fjson({ items: await listAll(c, "/20160918/availabilityDomains?compartmentId=" + enc2(c.tenancyOCID), "identity") });
+      return fjson({ items: await listAll(c, "/20160918/availabilityDomains?compartmentId=" + enc3(c.tenancyOCID), "identity") });
     }
     if (sub === "images" && req.method === "GET") {
       const q = new URLSearchParams({ compartmentId: c.compartmentOCID, sortBy: "TIMECREATED", sortOrder: "DESC", lifecycleState: "AVAILABLE", limit: "60" });
@@ -22042,7 +22193,7 @@ async function handleExtras(req, env, u) {
       const uid = iam[1];
       if (!ocidOk(uid, "user")) return fjson({ error: "\u7528\u6237 OCID \u65E0\u6548" }, 400);
       const b = await req.json();
-      const base = "/20160918/users/" + enc2(uid);
+      const base = "/20160918/users/" + enc3(uid);
       switch (b.action) {
         case "reset-password": {
           if (b.confirm !== true) return fjson({ error: "\u91CD\u7F6E\u5BC6\u7801\u9700\u8981\u4E8C\u6B21\u786E\u8BA4" }, 400);
@@ -22055,7 +22206,7 @@ async function handleExtras(req, env, u) {
         case "clear-mfa": {
           if (b.confirm !== true) return fjson({ error: "\u6E05\u9664 MFA \u9700\u8981\u4E8C\u6B21\u786E\u8BA4" }, 400);
           const devs = await listAll(c, base + "/mfaTotpDevices", "identity");
-          for (const d of devs) await oci(c, "DELETE", base + "/mfaTotpDevices/" + enc2(d.id), void 0, "identity");
+          for (const d of devs) await oci(c, "DELETE", base + "/mfaTotpDevices/" + enc3(d.id), void 0, "identity");
           await audit(env, "IAM_USER_CLEAR_MFA", uid, { count: devs.length });
           return fjson({ ok: true, removed: devs.length });
         }
@@ -22065,7 +22216,7 @@ async function handleExtras(req, env, u) {
           const fp = String(b.fingerprint || "");
           if (!/^[0-9a-f:]{47}$/i.test(fp)) return fjson({ error: "\u6307\u7EB9\u683C\u5F0F\u65E0\u6548" }, 400);
           if (b.confirm !== true) return fjson({ error: "\u5220\u9664 API Key \u9700\u8981\u4E8C\u6B21\u786E\u8BA4" }, 400);
-          await oci(c, "DELETE", base + "/apiKeys/" + enc2(fp), void 0, "identity");
+          await oci(c, "DELETE", base + "/apiKeys/" + enc3(fp), void 0, "identity");
           await audit(env, "IAM_USER_DELETE_API_KEY", uid, { fingerprint: fp });
           return fjson({ ok: true });
         }
@@ -22876,13 +23027,14 @@ var INLINE_UI = { "js/main.js": { "body": `import { api, h, mount, store, toast,
 import * as P1 from "./pages-core.js";
 import * as P2 from "./pages-infra.js";
 import * as P3 from "./pages-tools.js";
+import * as P4 from "./pages-stats.js";
 
 const NAV = [
   ["\u6982\u89C8", [["dashboard", "\u{1F3E0}", "\u4EEA\u8868\u76D8", P1.dashboard], ["accounts", "\u{1F511}", "OCI \u8D26\u53F7", P1.accounts]]],
   ["\u8BA1\u7B97", [["instances", "\u{1F5A5}\uFE0F", "\u5B9E\u4F8B", P1.instances], ["tasks", "\u23F1\uFE0F", "\u5F00\u673A / \u6362 IP \u4EFB\u52A1", P1.tasks]]],
   ["\u8D44\u6E90", [["network", "\u{1F310}", "\u7F51\u7EDC", P2.network], ["storage", "\u{1F4BE}", "\u5B58\u50A8\u5377", P2.storage], ["ips", "\u{1F4CC}", "\u9884\u7559 IP", P2.reservedIps], ["objects", "\u{1F4E6}", "\u5BF9\u8C61\u5B58\u50A8", P2.objects]]],
   ["\u8FD0\u7EF4", [["ssh", "\u2328\uFE0F", "SSH / SFTP", P3.ssh], ["console", "\u{1F4FA}", "VNC / \u4E32\u884C\u63A7\u5236\u53F0", P3.consolePage], ["dns", "\u2601\uFE0F", "Cloudflare DNS", P3.dns]]],
-  ["\u7EDF\u8BA1", [["traffic", "\u{1F4C8}", "\u6D41\u91CF\u7EDF\u8BA1", P2.traffic], ["cost", "\u{1F4B0}", "\u8D39\u7528\u5206\u6790", P2.cost], ["quotas", "\u{1F4CA}", "\u914D\u989D", P2.quotas], ["tenant", "\u{1F465}", "\u79DF\u6237 / IAM", P2.tenant]]],
+  ["\u7EDF\u8BA1", [["traffic", "\u{1F4C8}", "\u6D41\u91CF\u7EDF\u8BA1", P4.traffic], ["cost", "\u{1F4B0}", "\u8D39\u7528\u5206\u6790", P4.cost], ["quotas", "\u{1F4CA}", "\u914D\u989D", P2.quotas], ["tenant", "\u{1F465}", "\u79DF\u6237 / IAM", P2.tenant]]],
   ["\u7CFB\u7EDF", [["monitor", "\u{1F514}", "\u76D1\u63A7", P3.monitor], ["logs", "\u{1F4DC}", "\u65E5\u5FD7", P3.logs], ["settings", "\u2699\uFE0F", "\u7CFB\u7EDF\u8BBE\u7F6E", P3.settings]]]
 ];
 const ROUTES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, , l, fn]) => [k, { label: l, fn }])));
@@ -23051,7 +23203,7 @@ async function boot() {
 boot();
 window.__reloadAccounts = async () => { await loadAccounts(); window.__refreshAccountSelect?.(); };
 export { toast, fail };
-`, "type": "text/javascript; charset=utf-8" }, "js/pages-core.js": { "body": `import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";
+`, "type": "text/javascript; charset=utf-8" }, "js/core.js": { "body": '// Ounerk \u524D\u7AEF\u6838\u5FC3\uFF1AAPI\u3001DOM \u6784\u9020\u3001\u5F39\u7A97\u3001\u8868\u5355\u3001\u8868\u683C\u3002\u65E0\u6784\u5EFA\u6B65\u9AA4\uFF0C\u539F\u751F ES Module\u3002\nexport const store = {\n  get accountId() { return localStorage.getItem("ounerk.account") || ""; },\n  set accountId(v) { localStorage.setItem("ounerk.account", v || ""); },\n  accounts: []\n};\n\nconst csrf = () => { const m = document.cookie.match(/(?:^|; )ounerk_csrf=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; };\n\nexport async function api(path, method = "GET", data) {\n  const headers = {};\n  if (data !== undefined) headers["content-type"] = "application/json";\n  if (method !== "GET") headers["X-CSRF-Token"] = csrf();\n  const r = await fetch(path, { method, headers, credentials: "same-origin", body: data === undefined ? undefined : JSON.stringify(data) });\n  let d = {};\n  try { d = await r.json(); } catch { /* \u975E JSON */ }\n  if (r.status === 401 && !path.startsWith("/api/auth/")) { location.reload(); }\n  if (!r.ok) throw new Error(d.error || "\u8BF7\u6C42\u5931\u8D25 " + r.status);\n  return d;\n}\n\nexport function h(tag, props, ...kids) {\n  const el = document.createElement(tag);\n  for (const [k, v] of Object.entries(props || {})) {\n    if (v === undefined || v === null || v === false) continue;\n    if (k === "class") el.className = v;\n    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);\n    else if (k === "value") el.value = v;\n    else if (k === "html") el.innerHTML = v;\n    else if (v === true) el.setAttribute(k, "");\n    else el.setAttribute(k, v);\n  }\n  const add = (c) => {\n    if (c === null || c === undefined || c === false) return;\n    if (Array.isArray(c)) c.forEach(add);\n    else el.append(c.nodeType ? c : document.createTextNode(String(c)));\n  };\n  kids.forEach(add);\n  return el;\n}\nexport const $ = (s, r = document) => r.querySelector(s);\nexport const mount = (el, ...kids) => { el.replaceChildren(); kids.flat().forEach((k) => k && el.append(k)); };\n\nexport function toast(msg, type = "") {\n  let box = $("#toasts");\n  if (!box) { box = h("div", { id: "toasts" }); document.body.append(box); }\n  const t = h("div", { class: "toast " + type }, msg);\n  box.append(t);\n  setTimeout(() => t.remove(), type === "err" ? 7000 : 3200);\n}\nexport const fail = (e) => toast(e instanceof Error ? e.message : String(e), "err");\n\n/** \u5305\u88C5\u6309\u94AE\u70B9\u51FB\uFF1A\u6267\u884C\u671F\u95F4\u7981\u7528\uFF0C\u9519\u8BEF\u81EA\u52A8\u63D0\u793A\u3002 */\nexport function act(fn, { ok } = {}) {\n  return async (ev) => {\n    const b = ev?.currentTarget; if (b) b.disabled = true;\n    try { const r = await fn(ev); if (ok) toast(typeof ok === "function" ? ok(r) : ok, "ok"); return r; }\n    catch (e) { fail(e); }\n    finally { if (b) b.disabled = false; }\n  };\n}\n\nexport function modal({ title, body, actions = [], size = "", onClose }) {\n  const ovl = h("div", { class: "ovl" });\n  const close = () => { ovl.remove(); onClose && onClose(); };\n  const dlg = h("div", { class: "dlg " + size },\n    h("header", null, h("span", null, title), h("button", { class: "btn sm", onclick: close }, "\u2715")),\n    h("div", { class: "bd" }, body),\n    actions.length ? h("footer", null, actions.map((a) => h("button", { class: "btn " + (a.cls || ""), onclick: async (ev) => { ev.currentTarget.disabled = true; try { await a.run(close); } catch (e) { fail(e); } finally { ev.currentTarget.disabled = false; } } }, a.label))) : null);\n  ovl.append(dlg);\n  ovl.addEventListener("mousedown", (e) => { if (e.target === ovl && !size.includes("keep")) { /* \u70B9\u51FB\u906E\u7F69\u4E0D\u5173\u95ED\uFF0C\u907F\u514D\u8BEF\u89E6\u4E22\u5931\u8868\u5355 */ } });\n  document.body.append(ovl);\n  return { close, el: dlg };\n}\n\nexport function confirmBox(msg, { danger = true, label = "\u786E\u8BA4" } = {}) {\n  return new Promise((resolve) => {\n    let done = false;\n    const m = modal({ title: "\u8BF7\u786E\u8BA4", body: h("p", { style: "white-space:pre-wrap" }, msg), onClose: () => { if (!done) resolve(false); },\n      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(false); c(); } }, { label, cls: danger ? "dan" : "pri", run: (c) => { done = true; resolve(true); c(); } }] });\n    return m;\n  });\n}\n\n/** fields: {name,label,type(text|password|number|select|textarea|checkbox),value,options:[[v,l]],placeholder,hint,full,required} */\nexport function formDialog(title, fields, { submit = "\u786E\u5B9A", size = "", extra } = {}) {\n  return new Promise((resolve) => {\n    let done = false;\n    const inputs = {};\n    const rows = fields.map((f) => {\n      let el;\n      if (f.type === "select") el = h("select", null, (f.options || []).map(([v, l]) => h("option", { value: v, selected: String(v) === String(f.value ?? "") }, l)));\n      else if (f.type === "textarea") el = h("textarea", { placeholder: f.placeholder || "", value: f.value ?? "" });\n      else if (f.type === "checkbox") { el = h("input", { type: "checkbox" }); el.checked = !!f.value; }\n      else el = h("input", { type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "", autocomplete: "off", step: f.step });\n      inputs[f.name] = el;\n      return h("label", { class: "f " + (f.full || f.type === "textarea" ? "full" : "") },\n        f.type === "checkbox" ? h("div", { class: "row" }, el, h("b", null, f.label)) : h("span", null, f.label + (f.required ? " *" : "")),\n        f.type === "checkbox" ? null : el, f.hint ? h("span", { class: "small" }, f.hint) : null);\n    });\n    const collect = () => {\n      const out = {};\n      for (const f of fields) {\n        const el = inputs[f.name];\n        out[f.name] = f.type === "checkbox" ? el.checked : f.type === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value;\n        if (f.required && (out[f.name] === "" || out[f.name] === undefined)) throw new Error("\u8BF7\u586B\u5199\uFF1A" + f.label);\n      }\n      return out;\n    };\n    modal({ title, size, body: h("div", null, h("div", { class: "fgrid" }, rows), extra ? extra(inputs) : null),\n      onClose: () => { if (!done) resolve(null); },\n      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(null); c(); } },\n        { label: submit, cls: "pri", run: (c) => { const v = collect(); done = true; resolve(v); c(); } }] });\n  });\n}\n\nexport function table(cols, rows, { empty = "\u6682\u65E0\u6570\u636E" } = {}) {\n  if (!rows || !rows.length) return h("div", { class: "empty card" }, empty);\n  return h("div", { class: "twrap" }, h("table", null,\n    h("thead", null, h("tr", null, cols.map((c) => h("th", null, c.title)))),\n    h("tbody", null, rows.map((r) => h("tr", null, cols.map((c) => h("td", { class: c.cls || "", "data-label": c.title }, c.render ? c.render(r) : r[c.key] ?? "-")))))));\n}\n\nexport function tabs(items, initial, onChange) {\n  const bar = h("div", { class: "tabs" });\n  const render = (cur) => mount(bar, items.map(([k, l]) => h("button", { class: k === cur ? "on" : "", onclick: () => { render(k); onChange(k); } }, l)));\n  render(initial);\n  return bar;\n}\n\nexport const badge = (text, kind = "") => h("span", { class: "badge " + kind }, text);\nconst stateKind = (s) => ({ RUNNING: "ok", AVAILABLE: "ok", ACTIVE: "ok", ATTACHED: "ok", valid: "ok", completed: "ok", success: "ok", STOPPED: "warn", STOPPING: "warn", STARTING: "info", PROVISIONING: "info", CREATING_IMAGE: "info", TERMINATING: "warn", TERMINATED: "err", failed: "err", error: "err", invalid: "err", running: "info", paused: "warn", warn: "warn" }[s] || "");\nexport const stateBadge = (s) => badge(s === "valid" ? "\u6709\u6548" : s || "-", stateKind(s));\n\nexport const fmtBytes = (n) => { n = Number(n) || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 2 : 0) + " " + u[i]; };\nexport const fmtTime = (t) => { if (!t) return "-"; const d = typeof t === "number" ? new Date(t * 1000) : new Date(t); return isNaN(d) ? "-" : d.toLocaleString(); };\nexport const short = (s, n = 14) => (s && s.length > n + 6 ? s.slice(0, n) + "\u2026" + s.slice(-6) : s || "-");\nexport const copyable = (text, label) => h("span", { class: "mono", style: "cursor:pointer", title: "\u70B9\u51FB\u590D\u5236", onclick: () => { navigator.clipboard?.writeText(text).then(() => toast("\u5DF2\u590D\u5236", "ok")); } }, label ?? text);\n\nexport function download(name, content, type = "application/octet-stream") {\n  const a = h("a", { href: URL.createObjectURL(new Blob([content], { type })), download: name });\n  document.body.append(a); a.click(); a.remove();\n}\n\nexport function requireAccount(box) {\n  if (store.accountId) return true;\n  mount(box, h("div", { class: "card empty" }, "\u8BF7\u5148\u5728\u300COCI \u8D26\u53F7\u300D\u9875\u6DFB\u52A0\u8D26\u53F7\uFF0C\u5E76\u5728\u53F3\u4E0A\u89D2\u9009\u62E9\u5F53\u524D\u8D26\u53F7\u3002", h("div", null, h("a", { href: "#/accounts" }, "\u524D\u5F80\u6DFB\u52A0"))));\n  return false;\n}\nexport const acc = () => "/api/accounts/" + store.accountId;\n', "type": "text/javascript; charset=utf-8" }, "js/pages-core.js": { "body": `import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";
 
 const reloadAccounts = () => window.__reloadAccounts?.();
 const ociStatusBadge = (status) => status === "valid" ? badge("\u6709\u6548", "ok") : stateBadge(status);
@@ -23622,8 +23774,293 @@ export async function tasks(box) {
   await load();
   return () => { alive = false; clearTimeout(timer); };
 }
-`, "type": "text/javascript; charset=utf-8" }, "js/pages-infra.js": { "body": 'import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtBytes, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";\n\nconst gb = (n) => (Number(n) / 1073741824).toFixed(2);\n\n/* ============================================================== \u7F51\u7EDC */\nexport async function network(box) {\n  if (!requireAccount(box)) return;\n  const load = async () => {\n    const d = await api(acc() + "/network");\n    const vcnName = Object.fromEntries(d.vcns.map((v) => [v.id, v.displayName]));\n    mount(box, h("h1", null, "\u7F51\u7EDC", h("button", { class: "btn pri", onclick: act(addVcn) }, "\uFF0B VCN"), h("button", { class: "btn", onclick: act(addSubnet) }, "\uFF0B \u5B50\u7F51"),\n      h("button", { class: "btn", onclick: act(async () => { const r = await api(acc() + "/ensure-network", "POST"); toast(r.created ? "\u5DF2\u521B\u5EFA\u5B8C\u6574\u516C\u7F51\u7F51\u7EDC" : "\u5DF2\u5B58\u5728\u53EF\u7528\u516C\u7F51\u5B50\u7F51", "ok"); load(); }) }, "\u4E00\u952E\u521B\u5EFA\u516C\u7F51\u7F51\u7EDC")),\n      h("h2", null, "VCN"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "CIDR", render: (v) => (v.cidrBlocks || [v.cidrBlock]).join(", ") }, { title: "\u72B6\u6001", render: (v) => stateBadge(v.lifecycleState) },\n        { title: "", render: (v) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664 VCN\u300C" + v.displayName + "\u300D\uFF1F\u9700\u5148\u5220\u9664\u5176\u5B50\u7F51/\u7F51\u5173\u3002")) { await api(acc() + "/vcns/" + v.id + "?confirm=true", "DELETE"); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } }) }, "\u5220\u9664") }], d.vcns),\n      h("h2", null, "\u5B50\u7F51"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "VCN", render: (s) => vcnName[s.vcnId] || short(s.vcnId) }, { title: "CIDR", key: "cidrBlock" }, { title: "\u516C\u7F51", render: (s) => s.prohibitPublicIpOnVnic ? badge("\u79C1\u6709") : badge("\u516C\u5171", "ok") },\n        { title: "", render: (s) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u5B50\u7F51\u300C" + s.displayName + "\u300D\uFF1F")) { await api(acc() + "/subnets/" + s.id + "?confirm=true", "DELETE"); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } }) }, "\u5220\u9664") }], d.subnets),\n      h("h2", null, "\u5B89\u5168\u5217\u8868"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "VCN", render: (s) => vcnName[s.vcnId] || short(s.vcnId) }, { title: "\u5165\u7AD9/\u51FA\u7AD9\u89C4\u5219", render: (s) => (s.ingressSecurityRules?.length ?? "?") + " / " + (s.egressSecurityRules?.length ?? "?") },\n        { title: "", render: (s) => h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => rules(s.id) }, "\u89C4\u5219"), h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("\u653E\u884C\u8BE5\u5B89\u5168\u5217\u8868\u7684\u5168\u90E8\u5165\u7AD9\u7AEF\u53E3\uFF080.0.0.0/0 \u4E0E ::/0\uFF0C\u6240\u6709\u534F\u8BAE\uFF09\uFF1F\\n\u4EC5\u5EFA\u8BAE\u5728\u5DF2\u6709\u4E3B\u673A\u9632\u706B\u5899\u65F6\u4F7F\u7528\u3002", { label: "\u653E\u884C\u6240\u6709" })) { const r = await api(acc() + "/security-lists/" + s.id + "/open-all", "POST", { confirm: true }); toast(r.changed ? "\u5DF2\u653E\u884C\u6240\u6709\u7AEF\u53E3" : "\u5DF2\u662F\u5168\u5F00\u72B6\u6001", "ok"); load(); } }) }, "\u4E00\u952E\u653E\u884C\u6240\u6709\u7AEF\u53E3")) }], d.securityLists));\n  };\n  const addVcn = async () => { const v = await formDialog("\u521B\u5EFA VCN", [{ name: "displayName", label: "\u540D\u79F0", required: true, value: "ounerk-vcn" }, { name: "cidrBlock", label: "CIDR", value: "10.0.0.0/16", required: true }, { name: "dnsLabel", label: "DNS \u6807\u7B7E\uFF08\u53EF\u7A7A\uFF09" }]); if (v) { await api(acc() + "/vcns", "POST", v); toast("\u5DF2\u521B\u5EFA", "ok"); load(); } };\n  const addSubnet = async () => {\n    const d = await api(acc() + "/network");\n    const v = await formDialog("\u521B\u5EFA\u5B50\u7F51", [{ name: "vcnId", label: "VCN", type: "select", options: d.vcns.map((x) => [x.id, x.displayName]) }, { name: "displayName", label: "\u540D\u79F0", required: true, value: "ounerk-subnet" }, { name: "cidrBlock", label: "CIDR", value: "10.0.0.0/24", required: true }, { name: "prohibit", label: "\u79C1\u6709\u5B50\u7F51\uFF08\u7981\u6B62\u516C\u7F51 IP\uFF09", type: "checkbox" }]);\n    if (!v) return; await api(acc() + "/subnets", "POST", { vcnId: v.vcnId, displayName: v.displayName, cidrBlock: v.cidrBlock, prohibitPublicIpOnVnic: v.prohibit }); toast("\u5DF2\u521B\u5EFA", "ok"); load();\n  };\n  const PROTO = { all: "\u5168\u90E8", "6": "TCP", "17": "UDP", "1": "ICMP", "58": "ICMPv6" };\n  const rules = async (id) => {\n    const body = h("div"); const m = modal({ title: "\u5B89\u5168\u5217\u8868\u89C4\u5219", size: "wide", body });\n    let sl;\n    const save = async (patch) => { await api(acc() + "/security-lists/" + id, "PATCH", patch); toast("\u5DF2\u4FDD\u5B58", "ok"); await draw(); load(); };\n    const portOf = (r) => { const o = r.tcpOptions || r.udpOptions; const p = o?.destinationPortRange; return p ? (p.min === p.max ? p.min : p.min + "-" + p.max) : "\u5168\u90E8"; };\n    const draw = async () => {\n      sl = (await api(acc() + "/security-lists/" + id)).item;\n      const tbl = (list, key, dir) => table([{ title: "\u534F\u8BAE", render: (r) => PROTO[r.protocol] || r.protocol }, { title: dir === "in" ? "\u6765\u6E90" : "\u76EE\u6807", render: (r) => r.source || r.destination }, { title: "\u7AEF\u53E3", render: portOf }, { title: "\u65E0\u72B6\u6001", render: (r) => r.isStateless ? "\u662F" : "\u5426" },\n        { title: "", render: (r) => h("button", { class: "btn sm dan", onclick: act(async () => { await save({ [key]: list.filter((x) => x !== r) }); }) }, "\u5220") }], list, { empty: "\u65E0\u89C4\u5219" });\n      mount(body, h("p", { class: "mono" }, sl.displayName), h("h2", null, "\u5165\u7AD9"), tbl(sl.ingressSecurityRules.map((r, i) => r), "ingressSecurityRules", "in"),\n        h("div", { class: "row", style: "margin:10px 0" }, h("button", { class: "btn", onclick: act(async () => {\n          const v = await formDialog("\u6DFB\u52A0\u5165\u7AD9\u89C4\u5219", [{ name: "protocol", label: "\u534F\u8BAE", type: "select", options: Object.entries(PROTO) }, { name: "source", label: "\u6765\u6E90 CIDR", value: "0.0.0.0/0" }, { name: "min", label: "\u8D77\u59CB\u7AEF\u53E3", type: "number" }, { name: "max", label: "\u7ED3\u675F\u7AEF\u53E3\uFF08\u7A7A=\u540C\u8D77\u59CB\uFF09", type: "number" }, { name: "desc", label: "\u8BF4\u660E" }]);\n          if (!v) return; const rule = { protocol: v.protocol, source: v.source, sourceType: "CIDR_BLOCK", isStateless: false, description: v.desc || undefined };\n          if ((v.protocol === "6" || v.protocol === "17") && v.min !== "") { const opt = { destinationPortRange: { min: v.min, max: v.max === "" ? v.min : v.max } }; rule[v.protocol === "6" ? "tcpOptions" : "udpOptions"] = opt; }\n          await save({ ingressSecurityRules: [...sl.ingressSecurityRules, rule] });\n        }) }, "\uFF0B \u5165\u7AD9\u89C4\u5219")),\n        h("h2", null, "\u51FA\u7AD9"), tbl(sl.egressSecurityRules, "egressSecurityRules", "out"));\n    };\n    draw().catch(fail);\n  };\n  await load();\n}\n\n/* ============================================================== \u5B58\u50A8\u5377 */\nexport async function storage(box) {\n  if (!requireAccount(box)) return;\n  const load = async () => {\n    const [d, ov] = await Promise.all([api(acc() + "/volumes"), api(acc() + "/overview").catch(() => ({ items: [] }))]);\n    const inst = Object.fromEntries(ov.items.map((i) => [i.id, i]));\n    const att = (id, key) => d.attachments.find((a) => a[key] === id && a.lifecycleState !== "DETACHED");\n    const resize = async (r, boot) => {\n      const v = await formDialog("\u8C03\u6574" + (boot ? "\u542F\u52A8\u5377" : "\u5757\u5B58\u50A8\u5377"), [{ name: "sizeInGBs", label: "\u65B0\u5BB9\u91CF GB\uFF08\u53EA\u80FD\u589E\u5927\uFF1B\u542F\u52A8\u5377\u8C03\u6574\u540E\u9700\u5728\u7CFB\u7EDF\u5185\u6269\u5C55\u5206\u533A\uFF09", type: "number", value: r.sizeInGBs }, { name: "vpusPerGB", label: "\u6027\u80FD VPU/GB\uFF080 \u4F4E\u6210\u672C / 10 \u5747\u8861 / 20 \u9AD8\u6027\u80FD\uFF09", type: "number", value: r.vpusPerGB }]);\n      if (!v) return; await api(acc() + "/" + (boot ? "boot-volumes/" : "volumes/") + r.id, "PATCH", v); toast("\u5DF2\u63D0\u4EA4", "ok"); load();\n    };\n    const del = async (r, boot) => { if (await confirmBox("\u5220\u9664" + (boot ? "\u542F\u52A8\u5377" : "\u5757\u5B58\u50A8\u5377") + "\u300C" + r.displayName + "\u300D\uFF1F\u6570\u636E\u4E0D\u53EF\u6062\u590D\u3002")) { await api(acc() + "/" + (boot ? "boot-volumes/" : "volumes/") + r.id + "?confirm=true", "DELETE"); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } };\n    mount(box, h("h1", null, "\u5B58\u50A8\u5377", h("button", { class: "btn", onclick: load }, "\u5237\u65B0")),\n      h("h2", null, "\u542F\u52A8\u5377"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "\u5BB9\u91CF", render: (r) => r.sizeInGBs + " GB" }, { title: "VPU", key: "vpusPerGB" }, { title: "\u72B6\u6001", render: (r) => stateBadge(r.lifecycleState) },\n        { title: "\u6302\u8F7D\u5B9E\u4F8B", render: (r) => { const a = att(r.id, "bootVolumeId"); return a ? (inst[a.instanceId]?.displayName || short(a.instanceId)) : h("span", { class: "muted" }, "\u672A\u6302\u8F7D"); } },\n        { title: "", render: (r) => h("div", { class: "row" }, h("button", { class: "btn sm", onclick: act(() => resize(r, true)) }, "\u8C03\u6574"), h("button", { class: "btn sm dan", onclick: act(() => del(r, true)) }, "\u5220\u9664")) }], d.bootVolumes),\n      h("h2", null, "\u5757\u5B58\u50A8\u5377"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "\u5BB9\u91CF", render: (r) => r.sizeInGBs + " GB" }, { title: "VPU", key: "vpusPerGB" }, { title: "\u72B6\u6001", render: (r) => stateBadge(r.lifecycleState) },\n        { title: "\u6302\u8F7D", render: (r) => { const a = att(r.id, "volumeId"); return a ? (inst[a.instanceId]?.displayName || short(a.instanceId)) : h("span", { class: "muted" }, "\u672A\u6302\u8F7D"); } },\n        { title: "", render: (r) => { const a = att(r.id, "volumeId"); return h("div", { class: "row" },\n          a ? h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("\u5206\u79BB\u8BE5\u5377\uFF1F\u8BF7\u5148\u5728\u7CFB\u7EDF\u5185\u5378\u8F7D\u3002")) { await api(acc() + "/volume-attachments?attachmentId=" + encodeURIComponent(a.id), "DELETE"); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } }) }, "\u5206\u79BB")\n            : h("button", { class: "btn sm", onclick: act(async () => { const v = await formDialog("\u6302\u8F7D\u5230\u5B9E\u4F8B", [{ name: "instanceId", label: "\u5B9E\u4F8B", type: "select", options: ov.items.map((i) => [i.id, i.displayName]) }, { name: "type", label: "\u7C7B\u578B", type: "select", options: [["iscsi", "iSCSI"], ["paravirtualized", "\u534A\u865A\u62DF\u5316"]] }]); if (v) { await api(acc() + "/volume-attachments", "POST", v); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } }) }, "\u6302\u8F7D"),\n          h("button", { class: "btn sm", onclick: act(() => resize(r, false)) }, "\u8C03\u6574"), h("button", { class: "btn sm dan", onclick: act(() => del(r, false)) }, "\u5220\u9664")); } }], d.volumes, { empty: "\u6CA1\u6709\u5757\u5B58\u50A8\u5377" }));\n  };\n  await load();\n}\n\n/* ============================================================== \u9884\u7559 IP */\nexport async function reservedIps(box) {\n  if (!requireAccount(box)) return;\n  const load = async () => {\n    const [d, ov] = await Promise.all([api(acc() + "/reserved-ips"), api(acc() + "/overview").catch(() => ({ items: [] }))]);\n    const items = d.items.filter((i) => String(i.lifetime).toUpperCase() === "RESERVED");\n    mount(box, h("h1", null, "\u9884\u7559 IP", h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("\u521B\u5EFA\u9884\u7559 IPv4", [{ name: "displayName", label: "\u540D\u79F0", value: "ounerk-reserved" }]); if (v) { const r = await api(acc() + "/reserved-ips", "POST", v); toast("\u5DF2\u521B\u5EFA " + r.item.ipAddress, "ok"); load(); } }) }, "\uFF0B \u521B\u5EFA")),\n      h("p", { class: "muted small" }, "\u9884\u7559 IP \u5728\u8D26\u53F7\u5185\u72EC\u7ACB\u5B58\u5728\uFF0C\u53EF\u7ED1\u5B9A\u5230\u5B9E\u4F8B\u7684\u4E3B VNIC\uFF1B\u914D\u5408\u300C\u6362 IP\u300D\u53EF\u4FDD\u7559\u6EE1\u610F\u7684 IP\u3002\u672A\u7ED1\u5B9A\u7684\u9884\u7559 IP \u53EF\u80FD\u4EA7\u751F\u8D39\u7528\u3002"),\n      table([{ title: "IP", render: (r) => copyable(r.ipAddress) }, { title: "\u540D\u79F0", key: "displayName" }, { title: "\u72B6\u6001", render: (r) => stateBadge(r.lifecycleState) }, { title: "\u7ED1\u5B9A", render: (r) => r.privateIpId ? badge("\u5DF2\u7ED1\u5B9A", "ok") : badge("\u7A7A\u95F2", "warn") },\n        { title: "", render: (r) => h("div", { class: "row" },\n          h("button", { class: "btn sm", onclick: act(async () => {\n            const v = await formDialog("\u7ED1\u5B9A\u5230\u5B9E\u4F8B\uFF08\u4F1A\u66FF\u6362\u8BE5\u5B9E\u4F8B\u5F53\u524D\u516C\u7F51 IP\uFF09", [{ name: "instanceId", label: "\u5B9E\u4F8B", type: "select", options: ov.items.map((i) => [i.id, i.displayName + (i.publicIp ? " \xB7 " + i.publicIp : "")]) }]); if (!v) return;\n            const ips = await api(acc() + "/instances/" + v.instanceId + "/ips"); const p = ips.privateIps.find((x) => x.isPrimary) || ips.privateIps[0];\n            await api(acc() + "/reserved-ips/" + r.id, "POST", { privateIpId: p.id }); toast("\u5DF2\u7ED1\u5B9A", "ok"); load();\n          }) }, "\u7ED1\u5B9A"),\n          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u9884\u7559 IP " + r.ipAddress + "\uFF1F")) { await api(acc() + "/reserved-ips/" + r.id + "?confirm=true", "DELETE"); toast("\u5DF2\u5220\u9664", "ok"); load(); } }) }, "\u5220\u9664")) }], items, { empty: "\u6CA1\u6709\u9884\u7559 IP" }));\n  };\n  await load();\n}\n\n/* ============================================================== \u5BF9\u8C61\u5B58\u50A8 */\nexport async function objects(box) {\n  if (!requireAccount(box)) return;\n  const aid = store.accountId;\n  const { namespace } = await api("/api/object-storage/namespace?accountId=" + aid);\n  let bucket = "";\n  const q = (o) => "?" + new URLSearchParams({ accountId: aid, namespace, ...o });\n  const loadBuckets = async () => {\n    const d = await api("/api/object-storage/buckets" + q({}));\n    mount(box, h("h1", null, h("span", { class: "object-storage-icon", "aria-hidden": "true" }, "\u{1F4E6}"), "\u5BF9\u8C61\u5B58\u50A8", h("span", { class: "badge" }, "namespace: " + namespace), h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("\u521B\u5EFA Bucket", [{ name: "name", label: "\u540D\u79F0", required: true }, { name: "publicAccessType", label: "\u516C\u5F00\u8BBF\u95EE", type: "select", options: [["NoPublicAccess", "\u4E0D\u516C\u5F00"], ["ObjectRead", "\u516C\u5F00\u8BFB\u53D6\u5BF9\u8C61"]] }]); if (v) { await api("/api/object-storage/buckets", "POST", { accountId: aid, namespace, ...v }); toast("\u5DF2\u521B\u5EFA", "ok"); loadBuckets(); } }) }, "\uFF0B Bucket")),\n      table([{ title: "\u540D\u79F0", render: (b) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); bucket = b.name; loadObjects(); } }, b.name) }, { title: "\u521B\u5EFA\u65F6\u95F4", render: (b) => fmtTime(b.timeCreated) },\n        { title: "", render: (b) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664 Bucket\u300C" + b.name + "\u300D\uFF1F\u5FC5\u987B\u4E3A\u7A7A\u3002")) { await api("/api/object-storage/buckets" + q({ bucket: b.name, confirm: "true" }), "DELETE"); loadBuckets(); } }) }, "\u5220\u9664") }], d.items, { empty: "\u6CA1\u6709 Bucket" }));\n  };\n  const loadObjects = async () => {\n    const d = await api("/api/object-storage/objects" + q({ bucket }));\n    mount(box, h("h1", null, h("a", { href: "#", onclick: (e) => { e.preventDefault(); loadBuckets(); } }, "Buckets"), " / " + bucket,\n      h("button", { class: "btn pri", onclick: () => { const i = h("input", { type: "file" }); i.onchange = act(async () => { const f = i.files[0]; if (f.size > 4 * 1024 * 1024) throw new Error("\u5355\u6587\u4EF6\u4E0A\u9650 4 MB"); const buf = new Uint8Array(await f.arrayBuffer()); let s = ""; buf.forEach((b) => (s += String.fromCharCode(b))); await api("/api/object-storage/object", "PUT", { accountId: aid, namespace, bucket, objectName: f.name, dataBase64: btoa(s), contentType: f.type || "application/octet-stream" }); toast("\u5DF2\u4E0A\u4F20", "ok"); loadObjects(); }); i.click(); } }, "\u4E0A\u4F20\uFF08\u22644MB\uFF09")),\n      table([{ title: "\u5BF9\u8C61", key: "name" }, { title: "\u5927\u5C0F", render: (o) => fmtBytes(o.size) }, { title: "\u4FEE\u6539\u65F6\u95F4", render: (o) => fmtTime(o.timeModified) },\n        { title: "", render: (o) => h("div", { class: "row" }, h("button", { class: "btn sm", onclick: act(async () => { const r = await api("/api/object-storage/object" + q({ bucket, objectName: o.name })); const bin = atob(r.dataBase64); const u8 = Uint8Array.from(bin, (c) => c.charCodeAt(0)); download(o.name.split("/").pop(), u8, r.contentType); }) }, "\u4E0B\u8F7D"),\n          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u5BF9\u8C61 " + o.name + "\uFF1F")) { await api("/api/object-storage/object" + q({ bucket, objectName: o.name }), "DELETE"); loadObjects(); } }) }, "\u5220\u9664")) }], d.items?.objects || d.items || [], { empty: "Bucket \u4E3A\u7A7A" }));\n  };\n  await loadBuckets();\n}\n\n/* ============================================================== \u6D41\u91CF */\nexport async function traffic(box) {\n  if (!requireAccount(box)) return;\n  const end = new Date(), start = new Date(Date.now() - 30 * 86400000);\n  const s = h("input", { type: "datetime-local", value: start.toISOString().slice(0, 16) }), e = h("input", { type: "datetime-local", value: end.toISOString().slice(0, 16) });\n  const out = h("div");\n  const run = act(async () => {\n    mount(out, h("div", { class: "empty" }, h("span", { class: "spin" })));\n    const [d, net, ov] = await Promise.all([api(acc() + "/traffic", "POST", { start: new Date(s.value + "Z").toISOString(), end: new Date(e.value + "Z").toISOString() }), api(acc() + "/network"), api(acc() + "/overview")]);\n    const inst = Object.fromEntries(ov.items.map((i) => [i.id, i.displayName])); const v2i = Object.fromEntries(net.vnicAttachments.map((a) => [a.vnicId, a.instanceId]));\n    mount(out, h("div", { class: "grid" }, h("div", { class: "card" }, h("div", { class: "stat" }, gb(d.totalBytes) + " GB"), h("div", { class: "muted" }, "\u533A\u95F4\u5185\u603B\u6D41\u91CF\uFF08\u5165+\u51FA\uFF09")),\n      h("div", { class: "card" }, h("div", { class: "stat" }, gb(d.items.reduce((a, x) => a + x.outboundBytes, 0)) + " GB"), h("div", { class: "muted" }, "\u51FA\u7AD9\uFF08Free Tier \u6BCF\u6708 10 TB \u51FA\u7AD9\u989D\u5EA6\uFF09"))),\n      table([{ title: "\u5B9E\u4F8B", render: (r) => inst[v2i[r.vnicId]] || short(r.vnicId) }, { title: "\u5165\u7AD9", render: (r) => gb(r.inboundBytes) + " GB" }, { title: "\u51FA\u7AD9", render: (r) => gb(r.outboundBytes) + " GB" }, { title: "\u5408\u8BA1", render: (r) => gb(r.totalBytes) + " GB" }], d.items.sort((a, b) => b.totalBytes - a.totalBytes)));\n  });\n  mount(box, h("h1", null, "\u6D41\u91CF\u7EDF\u8BA1"), h("div", { class: "card row" }, h("label", { class: "f", style: "margin:0" }, h("span", null, "\u5F00\u59CB\uFF08UTC\uFF09"), s), h("label", { class: "f", style: "margin:0" }, h("span", null, "\u7ED3\u675F\uFF08UTC\uFF09"), e), h("button", { class: "btn pri", onclick: run }, "\u67E5\u8BE2")), out);\n  run({ currentTarget: null });\n}\n\n/* ============================================================== \u8D39\u7528 */\nexport async function cost(box) {\n  if (!requireAccount(box)) return;\n  const iso = (d) => d.toISOString().slice(0, 10);\n  const s = h("input", { type: "date", value: iso(new Date(Date.now() - 30 * 86400000)) }), e = h("input", { type: "date", value: iso(new Date()) });\n  const out = h("div");\n  const run = act(async () => {\n    mount(out, h("div", { class: "empty" }, h("span", { class: "spin" })));\n    const d = (await api(acc() + "/cost", "POST", { startDate: s.value, endDate: e.value, granularity: "DAILY" })).result;\n    const items = d.items || []; const cur = items.find((i) => i.currency)?.currency || "";\n    const by = {}; for (const i of items) { const k = (i.service || "-") + " / " + (i.skuName || "-"); by[k] = (by[k] || 0) + Number(i.computedAmount || 0); }\n    const rows = Object.entries(by).map(([k, v]) => ({ k, v })).sort((a, b) => b.v - a.v); const total = rows.reduce((a, r) => a + r.v, 0);\n    mount(out, h("div", { class: "card" }, h("div", { class: "stat" }, total.toFixed(4) + " " + cur), h("div", { class: "muted" }, "\u533A\u95F4\u603B\u8D39\u7528\uFF08Free Tier \u8303\u56F4\u5185\u901A\u5E38\u4E3A 0\uFF09")),\n      table([{ title: "\u670D\u52A1 / SKU", key: "k" }, { title: "\u91D1\u989D", render: (r) => r.v.toFixed(4) + " " + cur }], rows, { empty: "\u8BE5\u533A\u95F4\u6CA1\u6709\u8BA1\u8D39\u8BB0\u5F55" }));\n  });\n  mount(box, h("h1", null, "\u8D39\u7528\u5206\u6790"), h("div", { class: "card row" }, s, e, h("button", { class: "btn pri", onclick: run }, "\u67E5\u8BE2")), out);\n  run({ currentTarget: null });\n}\n\n/* ============================================================== \u914D\u989D */\nexport async function quotas(box) {\n  if (!requireAccount(box)) return;\n  mount(box, h("div", { class: "empty" }, h("span", { class: "spin" })));\n  const d = await api(acc() + "/quotas");\n  const q = h("input", { placeholder: "\u641C\u7D22\u670D\u52A1 / \u540D\u79F0\uFF08\u5982 standard-a1-core\uFF09" }); const out = h("div");\n  const draw = () => { const k = q.value.trim().toLowerCase(); const rows = d.items.filter((r) => !k || (r.service + r.name + r.description).toLowerCase().includes(k)); mount(out, table([{ title: "\u670D\u52A1", key: "service" }, { title: "\u9650\u989D\u540D", render: (r) => h("span", { class: "mono" }, r.name) }, { title: "\u8BF4\u660E", key: "description" }, { title: "\u53EF\u7528\u57DF", render: (r) => (r.availabilityDomain || "-").split(":").pop() }, { title: "\u503C", key: "value" }], rows.slice(0, 300))); };\n  q.oninput = draw; mount(box, h("h1", null, "\u914D\u989D / \u670D\u52A1\u9650\u989D"), h("div", { class: "card" }, q), out); draw();\n}\n\n/* ============================================================== \u79DF\u6237 / IAM */\nexport async function tenant(box) {\n  if (!requireAccount(box)) return;\n  const load = async () => {\n    const d = await api(acc() + "/tenant");\n    mount(box, h("h1", null, "\u79DF\u6237 / IAM", h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("\u521B\u5EFA IAM \u7528\u6237", [{ name: "name", label: "\u7528\u6237\u540D", required: true }, { name: "email", label: "\u90AE\u7BB1", required: true }, { name: "description", label: "\u63CF\u8FF0" }]); if (v) { await api(acc() + "/iam/users", "POST", v); toast("\u5DF2\u521B\u5EFA", "ok"); load(); } }) }, "\uFF0B \u7528\u6237")),\n      h("div", { class: "card" }, h("b", null, d.tenancy?.name || "Tenancy"), h("div", { class: "mono" }, d.tenancy?.id), h("div", { class: "small muted" }, "\u4E3B\u533A\u57DF\uFF1A" + (d.tenancy?.homeRegionKey || "-"))),\n      h("h2", null, "\u5DF2\u8BA2\u9605\u533A\u57DF"), table([{ title: "Region", key: "regionName" }, { title: "Key", key: "regionKey" }, { title: "\u72B6\u6001", render: (r) => stateBadge(r.status) }, { title: "\u4E3B\u533A\u57DF", render: (r) => r.isHomeRegion ? badge("Home", "info") : "" }], d.regions),\n      h("h2", null, "\u7528\u6237"),\n      table([{ title: "\u540D\u79F0", render: (u) => h("div", null, h("b", null, u.name), h("div", { class: "small muted" }, u.email || "")) }, { title: "\u72B6\u6001", render: (u) => stateBadge(u.lifecycleState) }, { title: "MFA", render: (u) => u.isMfaActivated ? badge("\u5DF2\u542F\u7528", "ok") : badge("\u672A\u542F\u7528") },\n        { title: "\u64CD\u4F5C", render: (u) => h("div", { class: "row" },\n          h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("\u91CD\u7F6E\u300C" + u.name + "\u300D\u7684\u63A7\u5236\u53F0\u5BC6\u7801\uFF1F", { danger: false })) { const r = await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "reset-password", confirm: true }); modal({ title: "\u65B0\u5BC6\u7801\uFF08\u53EA\u663E\u793A\u4E00\u6B21\uFF09", body: h("div", null, h("p", { class: "mono" }, r.password), h("p", { class: "small muted" }, "OCI \u4F1A\u8981\u6C42\u9996\u6B21\u767B\u5F55\u65F6\u4FEE\u6539\u3002")) }); } }) }, "\u91CD\u7F6E\u5BC6\u7801"),\n          h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("\u6E05\u9664\u8BE5\u7528\u6237\u6240\u6709 MFA \u8BBE\u5907\uFF1F")) { const r = await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "clear-mfa", confirm: true }); toast("\u5DF2\u6E05\u9664 " + r.removed + " \u4E2A\u8BBE\u5907", "ok"); load(); } }) }, "\u6E05\u9664 MFA"),\n          h("button", { class: "btn sm", onclick: act(async () => { const r = await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "list-keys" }); modal({ title: "API Keys \u2014 " + u.name, size: "wide", body: table([{ title: "\u6307\u7EB9", render: (k) => h("span", { class: "mono" }, k.fingerprint) }, { title: "\u72B6\u6001", render: (k) => stateBadge(k.lifecycleState) }, { title: "", render: (k) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8BE5 API Key\uFF1F\u82E5\u662F\u9762\u677F\u5F53\u524D\u4F7F\u7528\u7684 Key\uFF0C\u9762\u677F\u5C06\u5931\u53BB\u8BBF\u95EE\u6743\u9650\u3002")) { await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "delete-key", fingerprint: k.fingerprint, confirm: true }); toast("\u5DF2\u5220\u9664", "ok"); } }) }, "\u5220\u9664") }], r.items) }); }) }, "API Keys"),\n          h("button", { class: "btn sm", onclick: act(async () => { await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "unblock" }); toast("\u5DF2\u89E3\u9664\u9501\u5B9A", "ok"); }) }, "\u89E3\u9501"),\n          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u7528\u6237\u300C" + u.name + "\u300D\uFF1F")) { await api(acc() + "/iam/users/" + u.id + "?confirm=true", "DELETE"); load(); } }) }, "\u5220\u9664")) }], d.users));\n  };\n  await load();\n}\n', "type": "text/javascript; charset=utf-8" }, "css/app.css": { "body": ':root{--bg:#f5f6f8;--panel:#fff;--panel2:#f0f2f5;--text:#1b1f27;--muted:#667085;--line:#e3e6ec;--brand:#f97316;--brand-ink:#fff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--info:#2563eb;--shadow:0 1px 3px rgba(16,24,40,.08),0 6px 20px rgba(16,24,40,.06);--r:12px}\n@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--text:#e8eaf0;--muted:#98a2b3;--line:#2a303c;--shadow:0 1px 3px rgba(0,0,0,.5)}}\n*{box-sizing:border-box}html,body{margin:0;height:100%}\nbody{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}\na{color:var(--info)}button,input,select,textarea{font:inherit;color:inherit}\n.hide{display:none!important}\n.layout{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100%;transition:grid-template-columns .18s ease}.layout.sidebar-collapsed{grid-template-columns:68px minmax(0,1fr)}\n.side{width:auto;min-width:0;background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}\n.brand{display:flex;align-items:center;gap:10px;padding:6px 10px 14px;font-weight:700;font-size:17px}\n.brand i{width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-style:normal}\n.side a{display:flex;gap:9px;align-items:center;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none}\n.side a:hover{background:var(--panel2)}.side a.on{background:var(--brand);color:var(--brand-ink)}\n.side .grp{font-size:11px;color:var(--muted);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.06em}\n.main{flex:1;min-width:0;display:flex;flex-direction:column}\n.top{display:flex;gap:10px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;padding-top:calc(10px + env(safe-area-inset-top,0px))}\n.top .sp{flex:1}.top select{max-width:260px}\n.btn.menu-btn{display:none}\n.page{padding:18px;max-width:1280px;width:100%}\nh1{font-size:20px;margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}\nh1 .btn{font-size:14px;font-weight:400}\nh2{font-size:15px;margin:18px 0 8px}\n.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px;margin-bottom:14px}\n.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}\n.stat{font-size:26px;font-weight:700}.muted{color:var(--muted)}.small{font-size:12px}\n.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.sp{justify-content:space-between}\n.btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}\n.btn:hover{background:var(--panel2)}.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}\n.btn.dan{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,var(--line))}.btn.sm{padding:3px 8px;font-size:12px}\n.btn:disabled{opacity:.5;cursor:not-allowed}\ninput,select,textarea{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);outline:none}\ninput:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}\ntextarea{min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}\ninput[type=checkbox]{width:auto}\nlabel.f{display:block;margin-bottom:10px}label.f>span{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}\n.twrap{overflow:auto;border:1px solid var(--line);border-radius:10px}\ntable{border-collapse:collapse;width:100%;min-width:560px}\nth,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}\nth{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap}tr:last-child td{border-bottom:0}\n.badge{display:inline-block;white-space:nowrap;flex-shrink:0;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--panel2);color:var(--muted)}\n.badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}\n.badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}\n.badge.err{background:color-mix(in srgb,var(--err) 16%,transparent);color:var(--err)}\n.badge.info{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}\n.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}\n.ovl{position:fixed;inset:0;background:rgba(10,12,18,.55);display:grid;place-items:center;z-index:50;padding:12px}\n.dlg{background:var(--panel);border-radius:14px;width:min(640px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)}\n.dlg.wide{width:min(980px,100%)}.dlg.full{width:min(1200px,100%)}\n.dlg header{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center}\n.dlg .bd{padding:14px 16px;overflow:auto}.dlg footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}\n.fgrid{display:grid;gap:0 12px;grid-template-columns:repeat(2,minmax(0,1fr))}.fgrid .full{grid-column:1/-1}\n#toasts{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:99}\n.toast{background:var(--text);color:var(--bg);padding:9px 14px;border-radius:10px;box-shadow:var(--shadow);max-width:360px;word-break:break-word}\n.toast.err{background:var(--err);color:#fff}.toast.ok{background:var(--ok);color:#fff}\n.login{min-height:100vh;display:grid;place-items:center;padding:16px}.login .card{width:min(380px,100%)}\n.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow:auto}\n.tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}\n.tabs button.on{color:var(--brand);border-color:var(--brand);font-weight:600}\n.term{background:#0b0e14;border-radius:10px;padding:6px;height:60vh;min-height:300px}\n.logbox{background:#0b0e14;color:#d6deeb;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}\n.logbox .e{color:#ff7b72}.logbox .w{color:#e3b341}.logbox .s{color:#56d364}\n.vnc{background:#000;height:68vh;border-radius:10px;overflow:hidden}\n.empty{padding:28px;text-align:center;color:var(--muted)}\n.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:s .8s linear infinite}\n@keyframes s{to{transform:rotate(360deg)}}\n@media(max-width:860px){\n .side{position:fixed;left:0;top:0;bottom:0;z-index:40;transform:translateX(-100%);transition:transform .2s;box-shadow:var(--shadow)}\n .side.open{transform:none}.btn.menu-btn{display:inline-flex}.page{padding:12px}.fgrid{grid-template-columns:1fr}\n}\n\n/* \u4FA7\u680F\u6298\u53E0\uFF1A\u7531 Grid \u5217\u5BBD\u9A71\u52A8\uFF0C\u4E3B\u5185\u5BB9\u540C\u6B65\u6269\u5C55 */\n.sidebar-toggle{display:inline-flex!important;visibility:visible!important;min-width:92px;justify-content:center;flex:none}\n.layout.sidebar-collapsed .side{padding-left:8px;padding-right:8px;overflow-x:hidden}\n.layout.sidebar-collapsed .side .brand{justify-content:center;padding-left:4px;padding-right:4px}\n.layout.sidebar-collapsed .side .brand-label,\n.layout.sidebar-collapsed .side .nav-group-label,\n.layout.sidebar-collapsed .side .nav-label{display:none}\n.layout.sidebar-collapsed .side .grp{justify-content:center;padding:9px 0}\n.layout.sidebar-collapsed .side .nav-group-left{justify-content:center;width:100%}\n.layout.sidebar-collapsed .side .nav-group-icon{width:100%;flex-basis:100%;font-size:22px}\n.layout.sidebar-collapsed .side a{justify-content:center;padding:10px 6px}\n.layout.sidebar-collapsed .side a .nav-icon{font-size:20px;width:28px;text-align:center}\n.side .nav-groups{display:grid;grid-template-columns:max-content;width:max-content;max-width:100%;min-width:0;align-self:flex-start}.side .nav-section{width:100%;min-width:0;margin:2px 0}\n.side .grp{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:0;border-radius:7px;background:transparent;color:var(--text);font-family:inherit;font-size:14px;font-weight:500;line-height:1.4;text-align:left;cursor:pointer}\n.side .grp:hover,.side .nav-section.expanded>.grp{background:var(--panel2)}\n.side .nav-group-left{display:flex;align-items:center;gap:11px;min-width:0}\n.side .nav-group-icon{width:25px;flex:0 0 25px;text-align:center;font-size:22px;line-height:1;color:var(--muted)}\n.side .nav-group-label{white-space:nowrap}\n.side .nav-group-chevron{color:var(--muted);font-size:21px;font-weight:400;line-height:1;transition:transform .16s ease}\n.side .nav-section.expanded .nav-group-chevron{transform:rotate(90deg)}\n.side .nav-items{display:grid;gap:3px;padding:2px 0 6px}\n.side .nav-items[hidden]{display:grid;visibility:hidden;height:0;overflow:hidden;padding:0}\n.layout.sidebar-collapsed .side .nav-group-chevron{display:none}\n.side .nav-items{width:100%;min-width:0;max-width:100%}\n.side .nav-items a{width:100%;min-width:0;box-sizing:border-box;padding-top:6px;padding-bottom:6px}\n.side .nav-items a .nav-label{font-size:14px;white-space:nowrap}\n.side .nav-items a.on{width:100%;max-width:100%;box-sizing:border-box}\n.object-storage-icon{display:inline-grid;place-items:center;width:28px;height:28px;font-size:22px;line-height:1;vertical-align:middle}\n.launch-dialog{width:min(920px,calc(100vw - 28px));max-height:94vh}\n.launch-dialog .bd{padding:16px;background:var(--bg);overflow:auto}\n.launch-form{display:grid;gap:14px}\n.launch-section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}\n.launch-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}\n.launch-section-head strong{font-size:14px}\n.launch-section .fgrid{gap:0 14px}\n.launch-section .f{min-width:0}\n.launch-spec-presets{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 8px}\n.launch-presets{display:flex;gap:7px;flex-wrap:wrap}\n.launch-tools{margin:-4px 0 10px}\n.launch-dialog .dlg footer{background:var(--panel);position:sticky;bottom:0}\n@media(max-width:640px){.launch-section-head{display:block}.launch-section-head .small{display:block;margin-top:3px}.launch-dialog .bd{padding:10px}.launch-section{padding:12px}}\n@media(max-width:860px){\n  .layout,.layout.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}\n  .side{width:216px;min-width:216px}\n}\n\n/* \u5B9E\u4F8B\u6A21\u677F\u5361\u7247\u4E0E\u4FA7\u680F\u5185\u53EF\u89C1\u6298\u53E0\u63A7\u4EF6 */\n.boot-template-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:4px 0 14px}\n.boot-template-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;padding:13px 14px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;min-height:94px}\n.boot-template-card:hover{border-color:var(--brand)}\n.boot-template-card.selected{border:2px solid var(--brand);background:var(--panel2);padding:12px 13px}\n.boot-template-card strong{font-size:14px}\n.boot-template-card>span{font-size:12px;color:var(--muted)}\n.boot-template-card .template-paid{color:var(--warn);font-weight:600}\n.boot-template-card .template-free{color:var(--ok)}\n.boot-custom-shape{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n@media(max-width:640px){.boot-template-grid{grid-template-columns:1fr}}\n\n.boot-disk-presets{margin:6px 0 12px}.boot-disk-presets>.small{margin-bottom:6px}\n\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n\n.side .nav-group-icon svg{width:22px;height:22px;display:block;fill:currentColor}\n\n/* ===== \u7EDF\u4E00\u56FE\u6807 + \u6536\u8D77\u6001\u5BF9\u9F50\uFF08\u8986\u76D6\u4E0A\u65B9\u65E7\u89C4\u5219\uFF09 ===== */\n.nav-icon,.nav-group-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:0;line-height:0}\n.nav-icon{width:22px;height:22px}.nav-group-icon{width:24px;height:24px;flex-basis:24px}\n.nav-icon svg.ic,.nav-group-icon svg.ic{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}\n.layout.sidebar-collapsed .side .nav-groups{width:100%;max-width:100%;align-self:stretch;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px}\n.layout.sidebar-collapsed .side .nav-section{width:100%;margin:0;display:flex;flex-direction:column;align-items:center}\n.layout.sidebar-collapsed .side .grp{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;gap:0;justify-content:center;border-radius:10px}\n.layout.sidebar-collapsed .side .nav-group-left{width:auto;justify-content:center;gap:0}\n.layout.sidebar-collapsed .side .brand{flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:2px 0 12px}\n.layout.sidebar-collapsed .side-collapse-btn{position:static;right:auto;top:auto;width:36px;height:28px;margin:0 auto}\n.layout.sidebar-collapsed .side .nav-items{width:44px;justify-items:center}\n.layout.sidebar-collapsed .side .nav-items a{width:44px;min-width:44px;height:40px;padding:0;justify-content:center}\n.layout.sidebar-collapsed .side .nav-items a .nav-icon{width:22px}\n\n/* \u5B50\u83DC\u5355\u56FE\u6807\u6BD4\u4E3B\u83DC\u5355\u56FE\u6807\u5C0F\u4E00\u6863\uFF0820px \u2192 17px\uFF0C\u7EA6 0.85 \u500D\uFF09 */\n.nav-items a .nav-icon svg.ic{width:17px;height:17px}\n\n/* Task running status emphasis */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:68px;height:24px;padding:0 10px;line-height:24px;text-align:center;vertical-align:middle}\n\n/* Enlarge green valid-status pills */\n.badge.ok{font-size:13px;padding:3px 12px;line-height:1.35}\n\n/* \u8D26\u53F7\u8BE6\u60C5\uFF1A\u5185\u5BB9\u5BBD\u5EA6\u81EA\u9002\u5E94\uFF0C\u5B57\u6BB5\u548C\u503C\u7EDF\u4E00\u5DE6\u5BF9\u9F50 */\n.dlg.compact{width:fit-content;max-width:calc(100vw - 28px)}\n.dlg.compact .bd{width:fit-content;max-width:calc(100vw - 60px);box-sizing:border-box}\n.account-detail-content{width:fit-content;max-width:min(520px,calc(100vw - 64px));}\n\n/* \u8D26\u53F7\u8BE6\u60C5\u5F39\u7A97\uFF08\u53C2\u7167 oci-helper-serverless \u7684\u5E03\u5C40\uFF09 */\n.dlg.detail{width:min(600px,calc(100vw - 28px))}\n.acct-detail{padding:2px 6px 0}\n.acct-detail .kv-hero{margin:22px 0 14px;padding-left:22px}\n.acct-detail .kv-hero-val{font-size:18px;font-weight:700;margin-top:6px}\n.acct-detail .kv-row{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:start;padding:15px 0;border-bottom:1px solid var(--line);text-align:left}\n.acct-detail .kv-row:last-child{border-bottom:0}\n.acct-detail .kv-k{color:var(--muted)}\n.acct-detail .kv-v{min-width:0;overflow-wrap:anywhere}\n\n/* \u4EFB\u52A1\u72B6\u6001\u80F6\u56CA\uFF1A\u5BBD\u5EA6\u6BD4\u539F\u6765\u77ED 15%\uFF0868px \u2192 58px\uFF09\uFF0C\u6587\u5B57\u5782\u76F4\u5C45\u4E2D */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:58px;min-width:58px;height:24px;padding:0 0 2px;line-height:1;font-size:12px;text-align:center;vertical-align:middle}\n\n\n/* ===== \u79FB\u52A8\u7AEF\u9002\u914D\uFF1A\u8868\u683C\u884C\u5361\u7247\u5316\uFF0C\u907F\u514D\u6A2A\u5411\u6EDA\u52A8 ===== */\n@media (max-width: 760px) {\n  html, body { min-width: 320px; width: 100%; overflow-x: hidden; }\n  .layout, .layout.sidebar-collapsed { display: block; min-height: 100dvh; }\n  .main { width: 100%; min-width: 0; }\n  .top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 7px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; }\n  .top .menu-btn { display: inline-flex; flex: 0 0 auto; }\n  .top .sidebar-toggle { display: none !important; }\n  .top select { flex: 1 1 140px; width: auto; min-width: 0; max-width: none; }\n  .top .sp { display: none; }\n  .top > .btn { flex: 0 0 auto; padding: 6px 9px; }\n  .page { width: 100%; max-width: 100%; min-width: 0; padding: 10px; overflow-x: clip; }\n  h1 { gap: 7px; font-size: 18px; }\n  h1 .btn { font-size: 12px; padding: 6px 9px; }\n  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }\n  .card { min-width: 0; padding: 11px; margin-bottom: 10px; }\n  .stat { font-size: 22px; }\n  .row { min-width: 0; }\n  .twrap { overflow: visible; border: 0; border-radius: 0; }\n  .twrap > table { display: block; width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0 9px; }\n  .twrap > table > thead { display: none; }\n  .twrap > table > tbody { display: grid; gap: 9px; width: 100%; }\n  .twrap > table > tbody > tr { display: block; min-width: 0; width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); box-shadow: var(--shadow); }\n  .twrap > table > tbody > tr > td { display: grid; grid-template-columns: minmax(78px, 30%) minmax(0, 1fr); gap: 8px; align-items: start; min-width: 0; width: 100%; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; word-break: break-word; }\n  .twrap > table > tbody > tr > td:last-child { border-bottom: 0; }\n  .twrap > table > tbody > tr > td::before { content: attr(data-label); color: var(--muted); font-size: 12px; line-height: 1.5; font-weight: 500; }\n  .twrap td .mono { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }\n  .twrap td .row { flex-wrap: wrap !important; white-space: normal !important; gap: 6px !important; min-width: 0 !important; }\n  .twrap td .btn { white-space: normal; max-width: 100%; }\n  .twrap td [style*="white-space:nowrap"] { white-space: normal !important; }\n  .ovl { place-items: end center; padding: 0; }\n  .dlg, .dlg.wide, .dlg.full, .dlg.detail, .dlg.compact { width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 16px 16px 0 0; margin: 0; }\n  .dlg header { padding: 12px 14px; }\n  .dlg .bd { min-width: 0; max-width: 100%; padding: 12px 14px; overflow-x: hidden; }\n  .dlg footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }\n  .dlg footer .btn { flex: 1 1 auto; justify-content: center; }\n  .fgrid { grid-template-columns: minmax(0, 1fr); }\n  .fgrid .full { grid-column: auto; }\n  .acct-detail { padding: 0; }\n  .acct-detail .kv-hero { margin: 14px 0 12px; padding-left: 0; }\n  .acct-detail .kv-row { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 11px 0; }\n  .launch-dialog { width: 100%; max-height: 94dvh; }\n  .launch-dialog .bd { padding: 9px; }\n  .launch-section { padding: 10px; }\n  .boot-template-grid { grid-template-columns: minmax(0, 1fr); }\n  .term, .logbox, .vnc { max-width: 100%; }\n  #toasts { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }\n  .toast { max-width: 100%; }\n}\n@media (max-width: 380px) {\n  .grid { grid-template-columns: minmax(0, 1fr); }\n  .twrap > table > tbody > tr > td { grid-template-columns: minmax(68px, 28%) minmax(0, 1fr); gap: 6px; }\n}\n', "type": "text/css; charset=utf-8" }, "js/core.js": { "body": '// Ounerk \u524D\u7AEF\u6838\u5FC3\uFF1AAPI\u3001DOM \u6784\u9020\u3001\u5F39\u7A97\u3001\u8868\u5355\u3001\u8868\u683C\u3002\u65E0\u6784\u5EFA\u6B65\u9AA4\uFF0C\u539F\u751F ES Module\u3002\nexport const store = {\n  get accountId() { return localStorage.getItem("ounerk.account") || ""; },\n  set accountId(v) { localStorage.setItem("ounerk.account", v || ""); },\n  accounts: []\n};\n\nconst csrf = () => { const m = document.cookie.match(/(?:^|; )ounerk_csrf=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; };\n\nexport async function api(path, method = "GET", data) {\n  const headers = {};\n  if (data !== undefined) headers["content-type"] = "application/json";\n  if (method !== "GET") headers["X-CSRF-Token"] = csrf();\n  const r = await fetch(path, { method, headers, credentials: "same-origin", body: data === undefined ? undefined : JSON.stringify(data) });\n  let d = {};\n  try { d = await r.json(); } catch { /* \u975E JSON */ }\n  if (r.status === 401 && !path.startsWith("/api/auth/")) { location.reload(); }\n  if (!r.ok) throw new Error(d.error || "\u8BF7\u6C42\u5931\u8D25 " + r.status);\n  return d;\n}\n\nexport function h(tag, props, ...kids) {\n  const el = document.createElement(tag);\n  for (const [k, v] of Object.entries(props || {})) {\n    if (v === undefined || v === null || v === false) continue;\n    if (k === "class") el.className = v;\n    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);\n    else if (k === "value") el.value = v;\n    else if (k === "html") el.innerHTML = v;\n    else if (v === true) el.setAttribute(k, "");\n    else el.setAttribute(k, v);\n  }\n  const add = (c) => {\n    if (c === null || c === undefined || c === false) return;\n    if (Array.isArray(c)) c.forEach(add);\n    else el.append(c.nodeType ? c : document.createTextNode(String(c)));\n  };\n  kids.forEach(add);\n  return el;\n}\nexport const $ = (s, r = document) => r.querySelector(s);\nexport const mount = (el, ...kids) => { el.replaceChildren(); kids.flat().forEach((k) => k && el.append(k)); };\n\nexport function toast(msg, type = "") {\n  let box = $("#toasts");\n  if (!box) { box = h("div", { id: "toasts" }); document.body.append(box); }\n  const t = h("div", { class: "toast " + type }, msg);\n  box.append(t);\n  setTimeout(() => t.remove(), type === "err" ? 7000 : 3200);\n}\nexport const fail = (e) => toast(e instanceof Error ? e.message : String(e), "err");\n\n/** \u5305\u88C5\u6309\u94AE\u70B9\u51FB\uFF1A\u6267\u884C\u671F\u95F4\u7981\u7528\uFF0C\u9519\u8BEF\u81EA\u52A8\u63D0\u793A\u3002 */\nexport function act(fn, { ok } = {}) {\n  return async (ev) => {\n    const b = ev?.currentTarget; if (b) b.disabled = true;\n    try { const r = await fn(ev); if (ok) toast(typeof ok === "function" ? ok(r) : ok, "ok"); return r; }\n    catch (e) { fail(e); }\n    finally { if (b) b.disabled = false; }\n  };\n}\n\nexport function modal({ title, body, actions = [], size = "", onClose }) {\n  const ovl = h("div", { class: "ovl" });\n  const close = () => { ovl.remove(); onClose && onClose(); };\n  const dlg = h("div", { class: "dlg " + size },\n    h("header", null, h("span", null, title), h("button", { class: "btn sm", onclick: close }, "\u2715")),\n    h("div", { class: "bd" }, body),\n    actions.length ? h("footer", null, actions.map((a) => h("button", { class: "btn " + (a.cls || ""), onclick: async (ev) => { ev.currentTarget.disabled = true; try { await a.run(close); } catch (e) { fail(e); } finally { ev.currentTarget.disabled = false; } } }, a.label))) : null);\n  ovl.append(dlg);\n  ovl.addEventListener("mousedown", (e) => { if (e.target === ovl && !size.includes("keep")) { /* \u70B9\u51FB\u906E\u7F69\u4E0D\u5173\u95ED\uFF0C\u907F\u514D\u8BEF\u89E6\u4E22\u5931\u8868\u5355 */ } });\n  document.body.append(ovl);\n  return { close, el: dlg };\n}\n\nexport function confirmBox(msg, { danger = true, label = "\u786E\u8BA4" } = {}) {\n  return new Promise((resolve) => {\n    let done = false;\n    const m = modal({ title: "\u8BF7\u786E\u8BA4", body: h("p", { style: "white-space:pre-wrap" }, msg), onClose: () => { if (!done) resolve(false); },\n      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(false); c(); } }, { label, cls: danger ? "dan" : "pri", run: (c) => { done = true; resolve(true); c(); } }] });\n    return m;\n  });\n}\n\n/** fields: {name,label,type(text|password|number|select|textarea|checkbox),value,options:[[v,l]],placeholder,hint,full,required} */\nexport function formDialog(title, fields, { submit = "\u786E\u5B9A", size = "", extra } = {}) {\n  return new Promise((resolve) => {\n    let done = false;\n    const inputs = {};\n    const rows = fields.map((f) => {\n      let el;\n      if (f.type === "select") el = h("select", null, (f.options || []).map(([v, l]) => h("option", { value: v, selected: String(v) === String(f.value ?? "") }, l)));\n      else if (f.type === "textarea") el = h("textarea", { placeholder: f.placeholder || "", value: f.value ?? "" });\n      else if (f.type === "checkbox") { el = h("input", { type: "checkbox" }); el.checked = !!f.value; }\n      else el = h("input", { type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "", autocomplete: "off", step: f.step });\n      inputs[f.name] = el;\n      return h("label", { class: "f " + (f.full || f.type === "textarea" ? "full" : "") },\n        f.type === "checkbox" ? h("div", { class: "row" }, el, h("b", null, f.label)) : h("span", null, f.label + (f.required ? " *" : "")),\n        f.type === "checkbox" ? null : el, f.hint ? h("span", { class: "small" }, f.hint) : null);\n    });\n    const collect = () => {\n      const out = {};\n      for (const f of fields) {\n        const el = inputs[f.name];\n        out[f.name] = f.type === "checkbox" ? el.checked : f.type === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value;\n        if (f.required && (out[f.name] === "" || out[f.name] === undefined)) throw new Error("\u8BF7\u586B\u5199\uFF1A" + f.label);\n      }\n      return out;\n    };\n    modal({ title, size, body: h("div", null, h("div", { class: "fgrid" }, rows), extra ? extra(inputs) : null),\n      onClose: () => { if (!done) resolve(null); },\n      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(null); c(); } },\n        { label: submit, cls: "pri", run: (c) => { const v = collect(); done = true; resolve(v); c(); } }] });\n  });\n}\n\nexport function table(cols, rows, { empty = "\u6682\u65E0\u6570\u636E" } = {}) {\n  if (!rows || !rows.length) return h("div", { class: "empty card" }, empty);\n  return h("div", { class: "twrap" }, h("table", null,\n    h("thead", null, h("tr", null, cols.map((c) => h("th", null, c.title)))),\n    h("tbody", null, rows.map((r) => h("tr", null, cols.map((c) => h("td", { class: c.cls || "", "data-label": c.title }, c.render ? c.render(r) : r[c.key] ?? "-")))))));\n}\n\nexport function tabs(items, initial, onChange) {\n  const bar = h("div", { class: "tabs" });\n  const render = (cur) => mount(bar, items.map(([k, l]) => h("button", { class: k === cur ? "on" : "", onclick: () => { render(k); onChange(k); } }, l)));\n  render(initial);\n  return bar;\n}\n\nexport const badge = (text, kind = "") => h("span", { class: "badge " + kind }, text);\nconst stateKind = (s) => ({ RUNNING: "ok", AVAILABLE: "ok", ACTIVE: "ok", ATTACHED: "ok", valid: "ok", completed: "ok", success: "ok", STOPPED: "warn", STOPPING: "warn", STARTING: "info", PROVISIONING: "info", CREATING_IMAGE: "info", TERMINATING: "warn", TERMINATED: "err", failed: "err", error: "err", invalid: "err", running: "info", paused: "warn", warn: "warn" }[s] || "");\nexport const stateBadge = (s) => badge(s === "valid" ? "\u6709\u6548" : s || "-", stateKind(s));\n\nexport const fmtBytes = (n) => { n = Number(n) || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 2 : 0) + " " + u[i]; };\nexport const fmtTime = (t) => { if (!t) return "-"; const d = typeof t === "number" ? new Date(t * 1000) : new Date(t); return isNaN(d) ? "-" : d.toLocaleString(); };\nexport const short = (s, n = 14) => (s && s.length > n + 6 ? s.slice(0, n) + "\u2026" + s.slice(-6) : s || "-");\nexport const copyable = (text, label) => h("span", { class: "mono", style: "cursor:pointer", title: "\u70B9\u51FB\u590D\u5236", onclick: () => { navigator.clipboard?.writeText(text).then(() => toast("\u5DF2\u590D\u5236", "ok")); } }, label ?? text);\n\nexport function download(name, content, type = "application/octet-stream") {\n  const a = h("a", { href: URL.createObjectURL(new Blob([content], { type })), download: name });\n  document.body.append(a); a.click(); a.remove();\n}\n\nexport function requireAccount(box) {\n  if (store.accountId) return true;\n  mount(box, h("div", { class: "card empty" }, "\u8BF7\u5148\u5728\u300COCI \u8D26\u53F7\u300D\u9875\u6DFB\u52A0\u8D26\u53F7\uFF0C\u5E76\u5728\u53F3\u4E0A\u89D2\u9009\u62E9\u5F53\u524D\u8D26\u53F7\u3002", h("div", null, h("a", { href: "#/accounts" }, "\u524D\u5F80\u6DFB\u52A0"))));\n  return false;\n}\nexport const acc = () => "/api/accounts/" + store.accountId;\n', "type": "text/javascript; charset=utf-8" } };
-var enc3 = new TextEncoder();
+`, "type": "text/javascript; charset=utf-8" }, "js/pages-infra.js": { "body": 'import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtBytes, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";\n\nconst gb = (n) => (Number(n) / 1073741824).toFixed(2);\n\n/* ============================================================== \u7F51\u7EDC */\nexport async function network(box) {\n  if (!requireAccount(box)) return;\n  const load = async () => {\n    const d = await api(acc() + "/network");\n    const vcnName = Object.fromEntries(d.vcns.map((v) => [v.id, v.displayName]));\n    mount(box, h("h1", null, "\u7F51\u7EDC", h("button", { class: "btn pri", onclick: act(addVcn) }, "\uFF0B VCN"), h("button", { class: "btn", onclick: act(addSubnet) }, "\uFF0B \u5B50\u7F51"),\n      h("button", { class: "btn", onclick: act(async () => { const r = await api(acc() + "/ensure-network", "POST"); toast(r.created ? "\u5DF2\u521B\u5EFA\u5B8C\u6574\u516C\u7F51\u7F51\u7EDC" : "\u5DF2\u5B58\u5728\u53EF\u7528\u516C\u7F51\u5B50\u7F51", "ok"); load(); }) }, "\u4E00\u952E\u521B\u5EFA\u516C\u7F51\u7F51\u7EDC")),\n      h("h2", null, "VCN"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "CIDR", render: (v) => (v.cidrBlocks || [v.cidrBlock]).join(", ") }, { title: "\u72B6\u6001", render: (v) => stateBadge(v.lifecycleState) },\n        { title: "", render: (v) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664 VCN\u300C" + v.displayName + "\u300D\uFF1F\u9700\u5148\u5220\u9664\u5176\u5B50\u7F51/\u7F51\u5173\u3002")) { await api(acc() + "/vcns/" + v.id + "?confirm=true", "DELETE"); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } }) }, "\u5220\u9664") }], d.vcns),\n      h("h2", null, "\u5B50\u7F51"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "VCN", render: (s) => vcnName[s.vcnId] || short(s.vcnId) }, { title: "CIDR", key: "cidrBlock" }, { title: "\u516C\u7F51", render: (s) => s.prohibitPublicIpOnVnic ? badge("\u79C1\u6709") : badge("\u516C\u5171", "ok") },\n        { title: "", render: (s) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u5B50\u7F51\u300C" + s.displayName + "\u300D\uFF1F")) { await api(acc() + "/subnets/" + s.id + "?confirm=true", "DELETE"); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } }) }, "\u5220\u9664") }], d.subnets),\n      h("h2", null, "\u5B89\u5168\u5217\u8868"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "VCN", render: (s) => vcnName[s.vcnId] || short(s.vcnId) }, { title: "\u5165\u7AD9/\u51FA\u7AD9\u89C4\u5219", render: (s) => (s.ingressSecurityRules?.length ?? "?") + " / " + (s.egressSecurityRules?.length ?? "?") },\n        { title: "", render: (s) => h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => rules(s.id) }, "\u89C4\u5219"), h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("\u653E\u884C\u8BE5\u5B89\u5168\u5217\u8868\u7684\u5168\u90E8\u5165\u7AD9\u7AEF\u53E3\uFF080.0.0.0/0 \u4E0E ::/0\uFF0C\u6240\u6709\u534F\u8BAE\uFF09\uFF1F\\n\u4EC5\u5EFA\u8BAE\u5728\u5DF2\u6709\u4E3B\u673A\u9632\u706B\u5899\u65F6\u4F7F\u7528\u3002", { label: "\u653E\u884C\u6240\u6709" })) { const r = await api(acc() + "/security-lists/" + s.id + "/open-all", "POST", { confirm: true }); toast(r.changed ? "\u5DF2\u653E\u884C\u6240\u6709\u7AEF\u53E3" : "\u5DF2\u662F\u5168\u5F00\u72B6\u6001", "ok"); load(); } }) }, "\u4E00\u952E\u653E\u884C\u6240\u6709\u7AEF\u53E3")) }], d.securityLists));\n  };\n  const addVcn = async () => { const v = await formDialog("\u521B\u5EFA VCN", [{ name: "displayName", label: "\u540D\u79F0", required: true, value: "ounerk-vcn" }, { name: "cidrBlock", label: "CIDR", value: "10.0.0.0/16", required: true }, { name: "dnsLabel", label: "DNS \u6807\u7B7E\uFF08\u53EF\u7A7A\uFF09" }]); if (v) { await api(acc() + "/vcns", "POST", v); toast("\u5DF2\u521B\u5EFA", "ok"); load(); } };\n  const addSubnet = async () => {\n    const d = await api(acc() + "/network");\n    const v = await formDialog("\u521B\u5EFA\u5B50\u7F51", [{ name: "vcnId", label: "VCN", type: "select", options: d.vcns.map((x) => [x.id, x.displayName]) }, { name: "displayName", label: "\u540D\u79F0", required: true, value: "ounerk-subnet" }, { name: "cidrBlock", label: "CIDR", value: "10.0.0.0/24", required: true }, { name: "prohibit", label: "\u79C1\u6709\u5B50\u7F51\uFF08\u7981\u6B62\u516C\u7F51 IP\uFF09", type: "checkbox" }]);\n    if (!v) return; await api(acc() + "/subnets", "POST", { vcnId: v.vcnId, displayName: v.displayName, cidrBlock: v.cidrBlock, prohibitPublicIpOnVnic: v.prohibit }); toast("\u5DF2\u521B\u5EFA", "ok"); load();\n  };\n  const PROTO = { all: "\u5168\u90E8", "6": "TCP", "17": "UDP", "1": "ICMP", "58": "ICMPv6" };\n  const rules = async (id) => {\n    const body = h("div"); const m = modal({ title: "\u5B89\u5168\u5217\u8868\u89C4\u5219", size: "wide", body });\n    let sl;\n    const save = async (patch) => { await api(acc() + "/security-lists/" + id, "PATCH", patch); toast("\u5DF2\u4FDD\u5B58", "ok"); await draw(); load(); };\n    const portOf = (r) => { const o = r.tcpOptions || r.udpOptions; const p = o?.destinationPortRange; return p ? (p.min === p.max ? p.min : p.min + "-" + p.max) : "\u5168\u90E8"; };\n    const draw = async () => {\n      sl = (await api(acc() + "/security-lists/" + id)).item;\n      const tbl = (list, key, dir) => table([{ title: "\u534F\u8BAE", render: (r) => PROTO[r.protocol] || r.protocol }, { title: dir === "in" ? "\u6765\u6E90" : "\u76EE\u6807", render: (r) => r.source || r.destination }, { title: "\u7AEF\u53E3", render: portOf }, { title: "\u65E0\u72B6\u6001", render: (r) => r.isStateless ? "\u662F" : "\u5426" },\n        { title: "", render: (r) => h("button", { class: "btn sm dan", onclick: act(async () => { await save({ [key]: list.filter((x) => x !== r) }); }) }, "\u5220") }], list, { empty: "\u65E0\u89C4\u5219" });\n      mount(body, h("p", { class: "mono" }, sl.displayName), h("h2", null, "\u5165\u7AD9"), tbl(sl.ingressSecurityRules.map((r, i) => r), "ingressSecurityRules", "in"),\n        h("div", { class: "row", style: "margin:10px 0" }, h("button", { class: "btn", onclick: act(async () => {\n          const v = await formDialog("\u6DFB\u52A0\u5165\u7AD9\u89C4\u5219", [{ name: "protocol", label: "\u534F\u8BAE", type: "select", options: Object.entries(PROTO) }, { name: "source", label: "\u6765\u6E90 CIDR", value: "0.0.0.0/0" }, { name: "min", label: "\u8D77\u59CB\u7AEF\u53E3", type: "number" }, { name: "max", label: "\u7ED3\u675F\u7AEF\u53E3\uFF08\u7A7A=\u540C\u8D77\u59CB\uFF09", type: "number" }, { name: "desc", label: "\u8BF4\u660E" }]);\n          if (!v) return; const rule = { protocol: v.protocol, source: v.source, sourceType: "CIDR_BLOCK", isStateless: false, description: v.desc || undefined };\n          if ((v.protocol === "6" || v.protocol === "17") && v.min !== "") { const opt = { destinationPortRange: { min: v.min, max: v.max === "" ? v.min : v.max } }; rule[v.protocol === "6" ? "tcpOptions" : "udpOptions"] = opt; }\n          await save({ ingressSecurityRules: [...sl.ingressSecurityRules, rule] });\n        }) }, "\uFF0B \u5165\u7AD9\u89C4\u5219")),\n        h("h2", null, "\u51FA\u7AD9"), tbl(sl.egressSecurityRules, "egressSecurityRules", "out"));\n    };\n    draw().catch(fail);\n  };\n  await load();\n}\n\n/* ============================================================== \u5B58\u50A8\u5377 */\nexport async function storage(box) {\n  if (!requireAccount(box)) return;\n  const load = async () => {\n    const [d, ov] = await Promise.all([api(acc() + "/volumes"), api(acc() + "/overview").catch(() => ({ items: [] }))]);\n    const inst = Object.fromEntries(ov.items.map((i) => [i.id, i]));\n    const att = (id, key) => d.attachments.find((a) => a[key] === id && a.lifecycleState !== "DETACHED");\n    const resize = async (r, boot) => {\n      const v = await formDialog("\u8C03\u6574" + (boot ? "\u542F\u52A8\u5377" : "\u5757\u5B58\u50A8\u5377"), [{ name: "sizeInGBs", label: "\u65B0\u5BB9\u91CF GB\uFF08\u53EA\u80FD\u589E\u5927\uFF1B\u542F\u52A8\u5377\u8C03\u6574\u540E\u9700\u5728\u7CFB\u7EDF\u5185\u6269\u5C55\u5206\u533A\uFF09", type: "number", value: r.sizeInGBs }, { name: "vpusPerGB", label: "\u6027\u80FD VPU/GB\uFF080 \u4F4E\u6210\u672C / 10 \u5747\u8861 / 20 \u9AD8\u6027\u80FD\uFF09", type: "number", value: r.vpusPerGB }]);\n      if (!v) return; await api(acc() + "/" + (boot ? "boot-volumes/" : "volumes/") + r.id, "PATCH", v); toast("\u5DF2\u63D0\u4EA4", "ok"); load();\n    };\n    const del = async (r, boot) => { if (await confirmBox("\u5220\u9664" + (boot ? "\u542F\u52A8\u5377" : "\u5757\u5B58\u50A8\u5377") + "\u300C" + r.displayName + "\u300D\uFF1F\u6570\u636E\u4E0D\u53EF\u6062\u590D\u3002")) { await api(acc() + "/" + (boot ? "boot-volumes/" : "volumes/") + r.id + "?confirm=true", "DELETE"); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } };\n    mount(box, h("h1", null, "\u5B58\u50A8\u5377", h("button", { class: "btn", onclick: load }, "\u5237\u65B0")),\n      h("h2", null, "\u542F\u52A8\u5377"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "\u5BB9\u91CF", render: (r) => r.sizeInGBs + " GB" }, { title: "VPU", key: "vpusPerGB" }, { title: "\u72B6\u6001", render: (r) => stateBadge(r.lifecycleState) },\n        { title: "\u6302\u8F7D\u5B9E\u4F8B", render: (r) => { const a = att(r.id, "bootVolumeId"); return a ? (inst[a.instanceId]?.displayName || short(a.instanceId)) : h("span", { class: "muted" }, "\u672A\u6302\u8F7D"); } },\n        { title: "", render: (r) => h("div", { class: "row" }, h("button", { class: "btn sm", onclick: act(() => resize(r, true)) }, "\u8C03\u6574"), h("button", { class: "btn sm dan", onclick: act(() => del(r, true)) }, "\u5220\u9664")) }], d.bootVolumes),\n      h("h2", null, "\u5757\u5B58\u50A8\u5377"),\n      table([{ title: "\u540D\u79F0", key: "displayName" }, { title: "\u5BB9\u91CF", render: (r) => r.sizeInGBs + " GB" }, { title: "VPU", key: "vpusPerGB" }, { title: "\u72B6\u6001", render: (r) => stateBadge(r.lifecycleState) },\n        { title: "\u6302\u8F7D", render: (r) => { const a = att(r.id, "volumeId"); return a ? (inst[a.instanceId]?.displayName || short(a.instanceId)) : h("span", { class: "muted" }, "\u672A\u6302\u8F7D"); } },\n        { title: "", render: (r) => { const a = att(r.id, "volumeId"); return h("div", { class: "row" },\n          a ? h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("\u5206\u79BB\u8BE5\u5377\uFF1F\u8BF7\u5148\u5728\u7CFB\u7EDF\u5185\u5378\u8F7D\u3002")) { await api(acc() + "/volume-attachments?attachmentId=" + encodeURIComponent(a.id), "DELETE"); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } }) }, "\u5206\u79BB")\n            : h("button", { class: "btn sm", onclick: act(async () => { const v = await formDialog("\u6302\u8F7D\u5230\u5B9E\u4F8B", [{ name: "instanceId", label: "\u5B9E\u4F8B", type: "select", options: ov.items.map((i) => [i.id, i.displayName]) }, { name: "type", label: "\u7C7B\u578B", type: "select", options: [["iscsi", "iSCSI"], ["paravirtualized", "\u534A\u865A\u62DF\u5316"]] }]); if (v) { await api(acc() + "/volume-attachments", "POST", v); toast("\u5DF2\u63D0\u4EA4", "ok"); load(); } }) }, "\u6302\u8F7D"),\n          h("button", { class: "btn sm", onclick: act(() => resize(r, false)) }, "\u8C03\u6574"), h("button", { class: "btn sm dan", onclick: act(() => del(r, false)) }, "\u5220\u9664")); } }], d.volumes, { empty: "\u6CA1\u6709\u5757\u5B58\u50A8\u5377" }));\n  };\n  await load();\n}\n\n/* ============================================================== \u9884\u7559 IP */\nexport async function reservedIps(box) {\n  if (!requireAccount(box)) return;\n  const load = async () => {\n    const [d, ov] = await Promise.all([api(acc() + "/reserved-ips"), api(acc() + "/overview").catch(() => ({ items: [] }))]);\n    const items = d.items.filter((i) => String(i.lifetime).toUpperCase() === "RESERVED");\n    mount(box, h("h1", null, "\u9884\u7559 IP", h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("\u521B\u5EFA\u9884\u7559 IPv4", [{ name: "displayName", label: "\u540D\u79F0", value: "ounerk-reserved" }]); if (v) { const r = await api(acc() + "/reserved-ips", "POST", v); toast("\u5DF2\u521B\u5EFA " + r.item.ipAddress, "ok"); load(); } }) }, "\uFF0B \u521B\u5EFA")),\n      h("p", { class: "muted small" }, "\u9884\u7559 IP \u5728\u8D26\u53F7\u5185\u72EC\u7ACB\u5B58\u5728\uFF0C\u53EF\u7ED1\u5B9A\u5230\u5B9E\u4F8B\u7684\u4E3B VNIC\uFF1B\u914D\u5408\u300C\u6362 IP\u300D\u53EF\u4FDD\u7559\u6EE1\u610F\u7684 IP\u3002\u672A\u7ED1\u5B9A\u7684\u9884\u7559 IP \u53EF\u80FD\u4EA7\u751F\u8D39\u7528\u3002"),\n      table([{ title: "IP", render: (r) => copyable(r.ipAddress) }, { title: "\u540D\u79F0", key: "displayName" }, { title: "\u72B6\u6001", render: (r) => stateBadge(r.lifecycleState) }, { title: "\u7ED1\u5B9A", render: (r) => r.privateIpId ? badge("\u5DF2\u7ED1\u5B9A", "ok") : badge("\u7A7A\u95F2", "warn") },\n        { title: "", render: (r) => h("div", { class: "row" },\n          h("button", { class: "btn sm", onclick: act(async () => {\n            const v = await formDialog("\u7ED1\u5B9A\u5230\u5B9E\u4F8B\uFF08\u4F1A\u66FF\u6362\u8BE5\u5B9E\u4F8B\u5F53\u524D\u516C\u7F51 IP\uFF09", [{ name: "instanceId", label: "\u5B9E\u4F8B", type: "select", options: ov.items.map((i) => [i.id, i.displayName + (i.publicIp ? " \xB7 " + i.publicIp : "")]) }]); if (!v) return;\n            const ips = await api(acc() + "/instances/" + v.instanceId + "/ips"); const p = ips.privateIps.find((x) => x.isPrimary) || ips.privateIps[0];\n            await api(acc() + "/reserved-ips/" + r.id, "POST", { privateIpId: p.id }); toast("\u5DF2\u7ED1\u5B9A", "ok"); load();\n          }) }, "\u7ED1\u5B9A"),\n          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u9884\u7559 IP " + r.ipAddress + "\uFF1F")) { await api(acc() + "/reserved-ips/" + r.id + "?confirm=true", "DELETE"); toast("\u5DF2\u5220\u9664", "ok"); load(); } }) }, "\u5220\u9664")) }], items, { empty: "\u6CA1\u6709\u9884\u7559 IP" }));\n  };\n  await load();\n}\n\n/* ============================================================== \u5BF9\u8C61\u5B58\u50A8 */\nexport async function objects(box) {\n  if (!requireAccount(box)) return;\n  const aid = store.accountId;\n  const { namespace } = await api("/api/object-storage/namespace?accountId=" + aid);\n  let bucket = "";\n  const q = (o) => "?" + new URLSearchParams({ accountId: aid, namespace, ...o });\n  const loadBuckets = async () => {\n    const d = await api("/api/object-storage/buckets" + q({}));\n    mount(box, h("h1", null, h("span", { class: "object-storage-icon", "aria-hidden": "true" }, "\u{1F4E6}"), "\u5BF9\u8C61\u5B58\u50A8", h("span", { class: "badge" }, "namespace: " + namespace), h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("\u521B\u5EFA Bucket", [{ name: "name", label: "\u540D\u79F0", required: true }, { name: "publicAccessType", label: "\u516C\u5F00\u8BBF\u95EE", type: "select", options: [["NoPublicAccess", "\u4E0D\u516C\u5F00"], ["ObjectRead", "\u516C\u5F00\u8BFB\u53D6\u5BF9\u8C61"]] }]); if (v) { await api("/api/object-storage/buckets", "POST", { accountId: aid, namespace, ...v }); toast("\u5DF2\u521B\u5EFA", "ok"); loadBuckets(); } }) }, "\uFF0B Bucket")),\n      table([{ title: "\u540D\u79F0", render: (b) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); bucket = b.name; loadObjects(); } }, b.name) }, { title: "\u521B\u5EFA\u65F6\u95F4", render: (b) => fmtTime(b.timeCreated) },\n        { title: "", render: (b) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664 Bucket\u300C" + b.name + "\u300D\uFF1F\u5FC5\u987B\u4E3A\u7A7A\u3002")) { await api("/api/object-storage/buckets" + q({ bucket: b.name, confirm: "true" }), "DELETE"); loadBuckets(); } }) }, "\u5220\u9664") }], d.items, { empty: "\u6CA1\u6709 Bucket" }));\n  };\n  const loadObjects = async () => {\n    const d = await api("/api/object-storage/objects" + q({ bucket }));\n    mount(box, h("h1", null, h("a", { href: "#", onclick: (e) => { e.preventDefault(); loadBuckets(); } }, "Buckets"), " / " + bucket,\n      h("button", { class: "btn pri", onclick: () => { const i = h("input", { type: "file" }); i.onchange = act(async () => { const f = i.files[0]; if (f.size > 4 * 1024 * 1024) throw new Error("\u5355\u6587\u4EF6\u4E0A\u9650 4 MB"); const buf = new Uint8Array(await f.arrayBuffer()); let s = ""; buf.forEach((b) => (s += String.fromCharCode(b))); await api("/api/object-storage/object", "PUT", { accountId: aid, namespace, bucket, objectName: f.name, dataBase64: btoa(s), contentType: f.type || "application/octet-stream" }); toast("\u5DF2\u4E0A\u4F20", "ok"); loadObjects(); }); i.click(); } }, "\u4E0A\u4F20\uFF08\u22644MB\uFF09")),\n      table([{ title: "\u5BF9\u8C61", key: "name" }, { title: "\u5927\u5C0F", render: (o) => fmtBytes(o.size) }, { title: "\u4FEE\u6539\u65F6\u95F4", render: (o) => fmtTime(o.timeModified) },\n        { title: "", render: (o) => h("div", { class: "row" }, h("button", { class: "btn sm", onclick: act(async () => { const r = await api("/api/object-storage/object" + q({ bucket, objectName: o.name })); const bin = atob(r.dataBase64); const u8 = Uint8Array.from(bin, (c) => c.charCodeAt(0)); download(o.name.split("/").pop(), u8, r.contentType); }) }, "\u4E0B\u8F7D"),\n          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u5BF9\u8C61 " + o.name + "\uFF1F")) { await api("/api/object-storage/object" + q({ bucket, objectName: o.name }), "DELETE"); loadObjects(); } }) }, "\u5220\u9664")) }], d.items?.objects || d.items || [], { empty: "Bucket \u4E3A\u7A7A" }));\n  };\n  await loadBuckets();\n}\n\n/* ============================================================== \u914D\u989D */\nexport async function quotas(box) {\n  if (!requireAccount(box)) return;\n  mount(box, h("div", { class: "empty" }, h("span", { class: "spin" })));\n  const d = await api(acc() + "/quotas");\n  const q = h("input", { placeholder: "\u641C\u7D22\u670D\u52A1 / \u540D\u79F0\uFF08\u5982 standard-a1-core\uFF09" }); const out = h("div");\n  const draw = () => { const k = q.value.trim().toLowerCase(); const rows = d.items.filter((r) => !k || (r.service + r.name + r.description).toLowerCase().includes(k)); mount(out, table([{ title: "\u670D\u52A1", key: "service" }, { title: "\u9650\u989D\u540D", render: (r) => h("span", { class: "mono" }, r.name) }, { title: "\u8BF4\u660E", key: "description" }, { title: "\u53EF\u7528\u57DF", render: (r) => (r.availabilityDomain || "-").split(":").pop() }, { title: "\u503C", key: "value" }], rows.slice(0, 300))); };\n  q.oninput = draw; mount(box, h("h1", null, "\u914D\u989D / \u670D\u52A1\u9650\u989D"), h("div", { class: "card" }, q), out); draw();\n}\n\n/* ============================================================== \u79DF\u6237 / IAM */\nexport async function tenant(box) {\n  if (!requireAccount(box)) return;\n  const load = async () => {\n    const d = await api(acc() + "/tenant");\n    mount(box, h("h1", null, "\u79DF\u6237 / IAM", h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("\u521B\u5EFA IAM \u7528\u6237", [{ name: "name", label: "\u7528\u6237\u540D", required: true }, { name: "email", label: "\u90AE\u7BB1", required: true }, { name: "description", label: "\u63CF\u8FF0" }]); if (v) { await api(acc() + "/iam/users", "POST", v); toast("\u5DF2\u521B\u5EFA", "ok"); load(); } }) }, "\uFF0B \u7528\u6237")),\n      h("div", { class: "card" }, h("b", null, d.tenancy?.name || "Tenancy"), h("div", { class: "mono" }, d.tenancy?.id), h("div", { class: "small muted" }, "\u4E3B\u533A\u57DF\uFF1A" + (d.tenancy?.homeRegionKey || "-"))),\n      h("h2", null, "\u5DF2\u8BA2\u9605\u533A\u57DF"), table([{ title: "Region", key: "regionName" }, { title: "Key", key: "regionKey" }, { title: "\u72B6\u6001", render: (r) => stateBadge(r.status) }, { title: "\u4E3B\u533A\u57DF", render: (r) => r.isHomeRegion ? badge("Home", "info") : "" }], d.regions),\n      h("h2", null, "\u7528\u6237"),\n      table([{ title: "\u540D\u79F0", render: (u) => h("div", null, h("b", null, u.name), h("div", { class: "small muted" }, u.email || "")) }, { title: "\u72B6\u6001", render: (u) => stateBadge(u.lifecycleState) }, { title: "MFA", render: (u) => u.isMfaActivated ? badge("\u5DF2\u542F\u7528", "ok") : badge("\u672A\u542F\u7528") },\n        { title: "\u64CD\u4F5C", render: (u) => h("div", { class: "row" },\n          h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("\u91CD\u7F6E\u300C" + u.name + "\u300D\u7684\u63A7\u5236\u53F0\u5BC6\u7801\uFF1F", { danger: false })) { const r = await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "reset-password", confirm: true }); modal({ title: "\u65B0\u5BC6\u7801\uFF08\u53EA\u663E\u793A\u4E00\u6B21\uFF09", body: h("div", null, h("p", { class: "mono" }, r.password), h("p", { class: "small muted" }, "OCI \u4F1A\u8981\u6C42\u9996\u6B21\u767B\u5F55\u65F6\u4FEE\u6539\u3002")) }); } }) }, "\u91CD\u7F6E\u5BC6\u7801"),\n          h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("\u6E05\u9664\u8BE5\u7528\u6237\u6240\u6709 MFA \u8BBE\u5907\uFF1F")) { const r = await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "clear-mfa", confirm: true }); toast("\u5DF2\u6E05\u9664 " + r.removed + " \u4E2A\u8BBE\u5907", "ok"); load(); } }) }, "\u6E05\u9664 MFA"),\n          h("button", { class: "btn sm", onclick: act(async () => { const r = await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "list-keys" }); modal({ title: "API Keys \u2014 " + u.name, size: "wide", body: table([{ title: "\u6307\u7EB9", render: (k) => h("span", { class: "mono" }, k.fingerprint) }, { title: "\u72B6\u6001", render: (k) => stateBadge(k.lifecycleState) }, { title: "", render: (k) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8BE5 API Key\uFF1F\u82E5\u662F\u9762\u677F\u5F53\u524D\u4F7F\u7528\u7684 Key\uFF0C\u9762\u677F\u5C06\u5931\u53BB\u8BBF\u95EE\u6743\u9650\u3002")) { await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "delete-key", fingerprint: k.fingerprint, confirm: true }); toast("\u5DF2\u5220\u9664", "ok"); } }) }, "\u5220\u9664") }], r.items) }); }) }, "API Keys"),\n          h("button", { class: "btn sm", onclick: act(async () => { await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "unblock" }); toast("\u5DF2\u89E3\u9664\u9501\u5B9A", "ok"); }) }, "\u89E3\u9501"),\n          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u7528\u6237\u300C" + u.name + "\u300D\uFF1F")) { await api(acc() + "/iam/users/" + u.id + "?confirm=true", "DELETE"); load(); } }) }, "\u5220\u9664")) }], d.users));\n  };\n  await load();\n}\n', "type": "text/javascript; charset=utf-8" }, "js/pages-stats.js": { "body": `import { api, h, mount, store, toast, act, table, short, requireAccount, acc, download } from "./core.js";
+
+/* ============================================================== \u901A\u7528\uFF1A\u683C\u5F0F\u5316 / \u56FE\u8868 */
+const COLORS = ["#2563eb", "#16a34a", "#f97316", "#9333ea", "#0891b2", "#dc2626", "#ca8a04", "#db2777", "#64748b"];
+const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
+const fmtB = (n, digits = 2) => { n = Number(n) || 0; let i = 0; while (n >= 1000 && i < UNITS.length - 1) { n /= 1000; i++; } return (i ? n.toFixed(digits) : String(Math.round(n))) + " " + UNITS[i]; };
+const pad = (n) => String(n).padStart(2, "0");
+const fmtDT = (ms) => { const d = new Date(ms); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const toLocalInput = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+const toYmd = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+const niceCeil = (v) => { if (v <= 0) return 1; const e = Math.pow(10, Math.floor(Math.log10(v))); const f = v / e; const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]; return (steps.find((x) => f <= x + 1e-9) || 10) * e; };
+const svgNS = "http://www.w3.org/2000/svg";
+const S = (tag, attrs = {}, ...kids) => { const el = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); kids.forEach((k) => k && el.append(k)); return el; };
+const csvCell = (v) => { const s = String(v ?? ""); return /[",\\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+const exportCsv = (name, header, rows) => download(name, "\\ufeff" + [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\\n"), "text/csv;charset=utf-8");
+const money = (v, cur) => { try { return new Intl.NumberFormat("zh-CN", { style: "currency", currency: cur || "USD", minimumFractionDigits: 2, maximumFractionDigits: Math.abs(v) >= 1 ? 2 : 4 }).format(v); } catch { return v.toFixed(Math.abs(v) >= 1 ? 2 : 4) + " " + (cur || ""); } };
+
+function chartBox() { return h("div", { class: "chart" }); }
+function tooltipOf(box) { const t = h("div", { class: "chart-tip hide" }); box.append(t); return t; }
+function placeTip(box, tip, clientX, clientY) {
+  const r = box.getBoundingClientRect(); const w = tip.offsetWidth || 160;
+  let x = clientX - r.left + 14; if (x + w > r.width - 4) x = clientX - r.left - w - 14;
+  tip.style.left = Math.max(4, x) + "px"; tip.style.top = Math.max(4, clientY - r.top - 20) + "px";
+}
+
+/** \u6298\u7EBF/\u9762\u79EF\u56FE\uFF1Aseries = [{name,color,pts:[{t,v}]}]\uFF1BvalueFmt \u7528\u4E8E\u63D0\u793A\u6846\uFF0CaxisFmt(v, step) \u7528\u4E8E\u7EB5\u8F74\u3002 */
+function lineChart(box, { series, valueFmt = fmtB, height = 300 }) {
+  box.replaceChildren();
+  const hidden = new Set();
+  const legend = h("div", { class: "legend" });
+  const stage = h("div", { class: "chart-stage" });
+  box.append(legend, stage);
+  const tip = tooltipOf(stage);
+  const all = series.flatMap((s) => s.pts);
+  if (!all.length) { stage.append(h("div", { class: "empty" }, "\u8BE5\u65F6\u95F4\u8303\u56F4\u6CA1\u6709\u6570\u636E\uFF08\u5B9E\u4F8B\u53EF\u80FD\u521A\u521B\u5EFA\uFF0C\u6216\u7F3A\u5C11 Monitoring \u8BFB\u53D6\u6743\u9650\uFF09")); return; }
+  const draw = () => {
+    stage.querySelectorAll("svg").forEach((n) => n.remove());
+    const W = 1000, H = height, L = 70, R = 18, T = 14, B = 34, pw = W - L - R, ph = H - T - B;
+    const vis = series.filter((s) => !hidden.has(s.name));
+    const tMin = Math.min(...all.map((p) => p.t)), tMax = Math.max(...all.map((p) => p.t));
+    const vMax = niceCeil(Math.max(1, ...vis.flatMap((s) => s.pts.map((p) => p.v))));
+    let div = 1, unit = "B"; for (let i = UNITS.length - 1; i >= 0; i--) { if (vMax >= Math.pow(1000, i) || i === 0) { div = Math.pow(1000, i); unit = UNITS[i]; break; } }
+    const X = (t) => L + (tMax === tMin ? pw / 2 : ((t - tMin) / (tMax - tMin)) * pw), Y = (v) => T + ph - (v / vMax) * ph;
+    const svg = S("svg", { viewBox: "0 0 " + W + " " + H, class: "chart-svg", role: "img" });
+    for (let i = 0; i <= 5; i++) {
+      const v = (vMax / 5) * i, y = Y(v);
+      svg.append(S("line", { x1: L, x2: W - R, y1: y, y2: y, class: "grid-line" }));
+      const tx = S("text", { x: L - 8, y: y + 4, "text-anchor": "end", class: "axis-text" }); tx.textContent = (v / div).toFixed(div === 1 ? 0 : 1) + " " + unit; svg.append(tx);
+    }
+    const span = tMax - tMin;
+    for (let i = 0; i <= 5; i++) {
+      const t = tMin + (span / 5) * i, d = new Date(t);
+      const tx = S("text", { x: X(t), y: H - 10, "text-anchor": i === 0 ? "start" : i === 5 ? "end" : "middle", class: "axis-text" });
+      tx.textContent = span > 2 * 86400000 ? pad(d.getMonth() + 1) + "-" + pad(d.getDate()) : pad(d.getHours()) + ":" + pad(d.getMinutes()); svg.append(tx);
+    }
+    for (const s of vis) {
+      if (!s.pts.length) continue;
+      const line = s.pts.map((p, i) => (i ? "L" : "M") + X(p.t).toFixed(1) + " " + Y(p.v).toFixed(1)).join(" ");
+      svg.append(S("path", { d: line + " L" + X(s.pts[s.pts.length - 1].t).toFixed(1) + " " + Y(0) + " L" + X(s.pts[0].t).toFixed(1) + " " + Y(0) + " Z", fill: s.color, "fill-opacity": ".10" }));
+      svg.append(S("path", { d: line, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }));
+    }
+    const guide = S("line", { y1: T, y2: T + ph, class: "guide hide" }); svg.append(guide);
+    const ts = [...new Set(all.map((p) => p.t))].sort((a, b) => a - b);
+    const at = new Map(series.map((s) => [s.name, new Map(s.pts.map((p) => [p.t, p.v]))]));
+    svg.addEventListener("mousemove", (e) => {
+      const r = svg.getBoundingClientRect(); const x = ((e.clientX - r.left) / r.width) * W;
+      let lo = 0, hi = ts.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (X(ts[mid]) < x) lo = mid + 1; else hi = mid; }
+      const j = lo > 0 && Math.abs(X(ts[lo - 1]) - x) < Math.abs(X(ts[lo]) - x) ? lo - 1 : lo, t = ts[j];
+      guide.setAttribute("x1", X(t)); guide.setAttribute("x2", X(t)); guide.classList.remove("hide");
+      tip.replaceChildren(h("div", { class: "tip-t" }, fmtDT(t)), ...vis.map((s) => h("div", null, h("i", { class: "dot", style: "background:" + s.color }), s.name + "\uFF1A" + valueFmt(at.get(s.name).get(t) || 0))));
+      tip.classList.remove("hide"); placeTip(stage, tip, e.clientX, e.clientY);
+    });
+    svg.addEventListener("mouseleave", () => { guide.classList.add("hide"); tip.classList.add("hide"); });
+    stage.prepend(svg);
+  };
+  mount(legend, series.map((s) => h("button", { class: "chip", type: "button", onclick: (e) => { hidden.has(s.name) ? hidden.delete(s.name) : hidden.add(s.name); e.currentTarget.classList.toggle("off", hidden.has(s.name)); draw(); } }, h("i", { class: "dot", style: "background:" + s.color }), s.name)));
+  draw();
+}
+
+/** \u5806\u53E0\u67F1\u72B6\u56FE\uFF1Abuckets = [{label, parts:{key:value}}]\uFF1Bkeys = [{key,color}] */
+function stackedBars(box, { buckets, keys, valueFmt, height = 300 }) {
+  box.replaceChildren();
+  const legend = h("div", { class: "legend" }, keys.map((k) => h("span", { class: "chip static" }, h("i", { class: "dot", style: "background:" + k.color }), k.key)));
+  const stage = h("div", { class: "chart-stage" }); box.append(legend, stage);
+  const tip = tooltipOf(stage);
+  const totals = buckets.map((b) => keys.reduce((n, k) => n + (b.parts[k.key] || 0), 0));
+  const W = 1000, H = height, L = 76, R = 14, T = 14, B = 40, pw = W - L - R, ph = H - T - B;
+  const vMax = niceCeil(Math.max(0.0001, ...totals));
+  const svg = S("svg", { viewBox: "0 0 " + W + " " + H, class: "chart-svg", role: "img" });
+  for (let i = 0; i <= 5; i++) {
+    const v = (vMax / 5) * i, y = T + ph - (v / vMax) * ph;
+    svg.append(S("line", { x1: L, x2: W - R, y1: y, y2: y, class: "grid-line" }));
+    const tx = S("text", { x: L - 8, y: y + 4, "text-anchor": "end", class: "axis-text" }); tx.textContent = valueFmt(v, true); svg.append(tx);
+  }
+  const n = buckets.length, slot = pw / Math.max(1, n), bw = Math.min(46, slot * 0.72), every = Math.ceil(n / 12);
+  buckets.forEach((b, i) => {
+    const x = L + slot * i + (slot - bw) / 2; let acc = 0;
+    for (const k of keys) {
+      const v = b.parts[k.key] || 0; if (!v) continue;
+      const y1 = T + ph - ((acc + v) / vMax) * ph, hh = (v / vMax) * ph; acc += v;
+      svg.append(S("rect", { x, y: y1, width: bw, height: Math.max(0.5, hh), fill: k.color, rx: 1.5 }));
+    }
+    if (i % every === 0) { const tx = S("text", { x: x + bw / 2, y: H - 14, "text-anchor": "middle", class: "axis-text" }); tx.textContent = b.short; svg.append(tx); }
+    const hit = S("rect", { x: L + slot * i, y: T, width: slot, height: ph, fill: "transparent" });
+    hit.addEventListener("mousemove", (e) => {
+      tip.replaceChildren(h("div", { class: "tip-t" }, b.label + "  \u5408\u8BA1 " + valueFmt(totals[i])), ...keys.filter((k) => b.parts[k.key]).sort((a, c) => b.parts[c.key] - b.parts[a.key]).map((k) => h("div", null, h("i", { class: "dot", style: "background:" + k.color }), k.key + "\uFF1A" + valueFmt(b.parts[k.key]))));
+      tip.classList.remove("hide"); placeTip(stage, tip, e.clientX, e.clientY);
+    });
+    hit.addEventListener("mouseleave", () => tip.classList.add("hide"));
+    svg.append(hit);
+  });
+  stage.prepend(svg);
+}
+
+const statCard = (value, label, sub) => h("div", { class: "card stat-card" }, h("div", { class: "stat" }, value), h("div", { class: "muted" }, label), sub ? h("div", { class: "small muted" }, sub) : null);
+const sel = (opts, val) => h("select", null, opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(val ?? "") }, l)));
+const field = (label, el, cls = "") => h("label", { class: "f " + cls }, h("span", null, label), el);
+const chip = (label, fn) => h("button", { class: "chip", type: "button", onclick: fn }, label);
+const note = (t) => h("p", { class: "small muted", style: "margin:10px 2px 0" }, t);
+
+/* ============================================================== \u6D41\u91CF\u7EDF\u8BA1 */
+export async function traffic(box) {
+  if (!requireAccount(box)) return;
+  const FREE_TIER_OUT = 10e12;                                    // Free Tier / PAYG \u6BCF\u6708 10 TB \u51FA\u7AD9\u514D\u8D39\u989D\u5EA6
+  const now = new Date();
+  const q = { region: "", compartmentId: "", instanceId: "", vnicId: "", interval: "1h", start: new Date(now.getTime() - 7 * 86400000), end: now };
+  let meta = null, last = null;
+  const monthBox = h("div"), summary = h("div"), chartCard = h("div", { class: "card" }), tableBox = h("div");
+  const filters = h("div", { class: "card filters" });
+
+  const loadMeta = async () => {
+    const p = new URLSearchParams(); if (q.region) p.set("region", q.region); if (q.compartmentId) p.set("compartmentId", q.compartmentId);
+    meta = await api(acc() + "/traffic/meta" + (p.toString() ? "?" + p : ""));
+    q.region = meta.region; q.compartmentId = meta.compartmentId;
+    if (q.instanceId && !meta.instances.some((i) => i.id === q.instanceId)) { q.instanceId = ""; q.vnicId = ""; }
+  };
+  const drawFilters = () => {
+    const regionSel = sel(meta.regions.map((r) => [r.name, r.name + (r.isHome ? "\uFF08\u4E3B\u533A\u57DF\uFF09" : "")]), q.region);
+    const compSel = sel(meta.compartments.map((c) => [c.id, c.name]), q.compartmentId);
+    const instSel = sel([["", "\u5168\u90E8\u5B9E\u4F8B"], ...meta.instances.map((i) => [i.id, i.name + " \xB7 " + i.state])], q.instanceId);
+    const vn = meta.vnics.filter((v) => !q.instanceId || v.instanceId === q.instanceId);
+    const vnicSel = sel([["", "\u5168\u90E8 VNIC"], ...vn.map((v) => [v.vnicId, (v.nicIndex === 0 ? "\u4E3B\u7F51\u5361" : "\u7F51\u5361 " + v.nicIndex) + " \xB7 " + short(v.vnicId, 8)])], q.vnicId);
+    const intSel = sel([["1m", "1 \u5206\u949F"], ["5m", "5 \u5206\u949F"], ["1h", "1 \u5C0F\u65F6"], ["1d", "1 \u5929"]], q.interval);
+    const sIn = h("input", { type: "datetime-local", value: toLocalInput(q.start) }), eIn = h("input", { type: "datetime-local", value: toLocalInput(q.end) });
+    regionSel.onchange = act(async () => { q.region = regionSel.value; q.instanceId = ""; q.vnicId = ""; await loadMeta(); drawFilters(); });
+    compSel.onchange = act(async () => { q.compartmentId = compSel.value; q.instanceId = ""; q.vnicId = ""; await loadMeta(); drawFilters(); });
+    instSel.onchange = () => { q.instanceId = instSel.value; q.vnicId = ""; drawFilters(); };
+    vnicSel.onchange = () => { q.vnicId = vnicSel.value; };
+    intSel.onchange = () => { q.interval = intSel.value; };
+    const run = act(async () => { q.start = new Date(sIn.value); q.end = new Date(eIn.value); q.interval = intSel.value; q.vnicId = vnicSel.value; await query(); });
+    const preset = (label, ms, interval, fromMonth) => chip(label, () => { q.end = new Date(); q.start = fromMonth ? new Date(q.end.getFullYear(), q.end.getMonth(), 1) : new Date(q.end.getTime() - ms); q.interval = interval; drawFilters(); act(query)({ currentTarget: null }); });
+    mount(filters,
+      h("div", { class: "filter-row" }, field("\u533A\u57DF", regionSel), field("\u533A\u95F4", compSel), field("\u5B9E\u4F8B", instSel), field("VNIC", vnicSel), field("\u95F4\u9694", intSel), field("\u5F00\u59CB", sIn, "wide"), field("\u7ED3\u675F", eIn, "wide"), h("button", { class: "btn pri", style: "align-self:flex-end;margin-bottom:10px", onclick: run }, "\u67E5\u8BE2")),
+      h("div", { class: "row" }, h("span", { class: "small muted" }, "\u5FEB\u901F\u8303\u56F4\uFF1A"), preset("\u8FD1 1 \u5C0F\u65F6", 3600e3, "1m"), preset("\u8FD1 24 \u5C0F\u65F6", 86400e3, "5m"), preset("\u8FD1 7 \u5929", 7 * 86400e3, "1h"), preset("\u672C\u6708", 0, "1d", true), preset("\u8FD1 30 \u5929", 30 * 86400e3, "1d")));
+  };
+
+  const query = async () => {
+    mount(summary, h("div", { class: "empty" }, h("span", { class: "spin" })));
+    let d; try { d = await api(acc() + "/traffic", "POST", { region: q.region, compartmentId: q.compartmentId, instanceId: q.instanceId || undefined, vnicId: q.vnicId || undefined, interval: q.interval, start: q.start.toISOString(), end: q.end.toISOString() }); }
+    catch (e) { mount(summary, h("div", { class: "card" }, h("b", null, "\u67E5\u8BE2\u5931\u8D25"), h("p", null, e.message), h("p", { class: "small muted" }, "\u9700\u8981\u5BF9 oci_vcn \u6307\u6807\u7684\u8BFB\u53D6\u6743\u9650\uFF08read metrics\uFF09\u3002"))); mount(chartCard); mount(tableBox); return; }
+    last = d; render(d);
+  };
+
+  const render = (d) => {
+    const t = d.totals;
+    mount(summary, h("div", { class: "grid" },
+      statCard(fmtB(t.outboundBytes), "\u51FA\u7AD9\u603B\u91CF\uFF08\u8BA1\u8D39\uFF09", "\u533A\u95F4 " + fmtDT(Date.parse(d.start)) + " \u2192 " + fmtDT(Date.parse(d.end))),
+      statCard(fmtB(t.inboundBytes), "\u5165\u7AD9\u603B\u91CF\uFF08\u514D\u8D39\uFF09"),
+      statCard(fmtB(t.peakOutBytes), "\u51FA\u7AD9\u5CF0\u503C\uFF08\u6BCF" + ({ "1m": "\u5206\u949F", "5m": "5 \u5206\u949F", "1h": "\u5C0F\u65F6", "1d": "\u5929" }[d.interval]) + "\uFF09", t.peakOutAt ? fmtDT(t.peakOutAt) : "\u2014"),
+      statCard(((t.avgOutBytesPerSec * 8) / 1e6).toFixed(3) + " Mbps", "\u5E73\u5747\u51FA\u7AD9\u901F\u7387")));
+    const box2 = chartBox();
+    mount(chartCard,
+      h("div", { class: "row sp", style: "margin-bottom:8px" }, h("b", null, "\u{1F4CA} \u6D41\u91CF\u8D8B\u52BF"), h("div", { class: "row" },
+        h("button", { class: "btn sm", onclick: act(loadMonth) }, "\u21BB \u5237\u65B0\u6C47\u603B"),
+        h("button", { class: "btn sm", onclick: () => exportCsv("traffic-" + toYmd(new Date()) + ".csv", ["\u65F6\u95F4", "\u5165\u7AD9(\u5B57\u8282)", "\u51FA\u7AD9(\u5B57\u8282)"], (() => { const m = new Map(); d.series.inbound.forEach((p) => m.set(p.t, [p.t, p.v, 0])); d.series.outbound.forEach((p) => { const r = m.get(p.t) || [p.t, 0, 0]; r[2] = p.v; m.set(p.t, r); }); return [...m.values()].sort((a, b) => a[0] - b[0]).map((r) => [new Date(r[0]).toISOString(), r[1], r[2]]); })()) }, "\u5BFC\u51FA CSV"))),
+      box2, note("\u6570\u636E\u6E90\uFF1AOCI Monitoring\uFF08oci_vcn \u547D\u540D\u7A7A\u95F4 VnicToNetworkBytes / VnicFromNetworkBytes\uFF09\u3002\u9700\u8981\u76F8\u5E94\u6307\u6807\u8BFB\u53D6\u6743\u9650\uFF1B\u6307\u6807\u5B58\u5728\u6570\u5206\u949F\u5EF6\u8FDF\u3002"));
+    lineChart(box2, { series: [{ name: "\u51FA\u7AD9", color: COLORS[0], pts: d.series.outbound }, { name: "\u5165\u7AD9", color: COLORS[1], pts: d.series.inbound }] });
+    const sum = d.vnics.reduce((n, v) => n + v.totalBytes, 0) || 1;
+    mount(tableBox, h("h2", null, "\u6309\u7F51\u5361\u660E\u7EC6"), table([
+      { title: "\u5B9E\u4F8B", render: (v) => v.instanceName ? h("b", null, v.instanceName) : h("span", { class: "muted" }, "\uFF08\u672A\u77E5\uFF09") },
+      { title: "VNIC", render: (v) => h("span", { class: "mono", title: v.vnicId }, short(v.vnicId, 10)) },
+      { title: "\u51FA\u7AD9", render: (v) => fmtB(v.outboundBytes) }, { title: "\u5165\u7AD9", render: (v) => fmtB(v.inboundBytes) }, { title: "\u5408\u8BA1", render: (v) => fmtB(v.totalBytes) },
+      { title: "\u5360\u6BD4", render: (v) => h("div", { class: "share" }, h("div", { class: "bar" }, h("i", { style: "width:" + ((v.totalBytes / sum) * 100).toFixed(1) + "%" })), h("span", { class: "small" }, ((v.totalBytes / sum) * 100).toFixed(1) + "%")) }
+    ], d.vnics, { empty: "\u8BE5\u8303\u56F4\u5185\u6CA1\u6709\u7F51\u5361\u4EA7\u751F\u6D41\u91CF\u6570\u636E" }));
+  };
+
+  const loadMonth = async () => {
+    mount(monthBox, h("div", { class: "card" }, h("span", { class: "spin" })));
+    const ms = new Date(); const start = new Date(Date.UTC(ms.getUTCFullYear(), ms.getUTCMonth(), 1));
+    let d; try { d = await api(acc() + "/traffic", "POST", { region: q.region, compartmentId: q.compartmentId, interval: "1d", start: start.toISOString(), end: ms.toISOString() }); }
+    catch (e) { mount(monthBox, h("div", { class: "card muted" }, "\u672C\u6708\u6C47\u603B\u83B7\u53D6\u5931\u8D25\uFF1A" + e.message)); return; }
+    const used = d.totals.outboundBytes, pct = Math.min(100, (used / FREE_TIER_OUT) * 100);
+    const daysIn = new Date(ms.getUTCFullYear(), ms.getUTCMonth() + 1, 0).getDate(), elapsed = Math.max(1, ms.getUTCDate() - 1 + ms.getUTCHours() / 24);
+    const proj = (used / elapsed) * daysIn, tone = pct >= 90 ? "err" : pct >= 70 ? "warn" : "ok";
+    mount(monthBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "\u672C\u6708\u51FA\u7AD9\u7528\u91CF\uFF08UTC \u81EA\u7136\u6708\uFF09"), h("span", { class: "badge " + tone }, pct.toFixed(1) + "%")),
+      h("div", { class: "progress " + tone }, h("i", { style: "width:" + pct.toFixed(2) + "%" })),
+      h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "\u5DF2\u7528 " + fmtB(used) + " / \u514D\u8D39\u989D\u5EA6 10 TB"), h("span", null, "\u6309\u5F53\u524D\u901F\u5EA6\u9884\u8BA1\u6708\u5E95 " + fmtB(proj))),
+      note("\u514D\u8D39\u989D\u5EA6\u4EE5 Oracle \u5B98\u65B9\u4E3A\u51C6\uFF1B\u5165\u7AD9\u6D41\u91CF\u4E0D\u8BA1\u8D39\u3002\u7EDF\u8BA1\u8303\u56F4\uFF1A\u5F53\u524D\u533A\u57DF\u4E0E\u533A\u95F4\u5185\u7684\u5168\u90E8\u7F51\u5361\u3002")));
+  };
+
+  try { await loadMeta(); } catch (e) { mount(box, h("h1", null, "\u6D41\u91CF\u7EDF\u8BA1"), h("div", { class: "card" }, h("b", null, "\u65E0\u6CD5\u8BFB\u53D6\u5B9E\u4F8B/\u7F51\u5361\u4FE1\u606F"), h("p", null, e.message))); return; }
+  mount(box, h("h1", null, "\u6D41\u91CF\u7EDF\u8BA1", h("span", { class: "small muted", style: "font-weight:400" }, "VNIC \u5165\u7AD9 / \u51FA\u7AD9\u6D41\u91CF\u8D8B\u52BF")), monthBox, filters, summary, chartCard, tableBox);
+  drawFilters(); loadMonth(); query();
+}
+
+/* ============================================================== \u8D39\u7528\u5206\u6790 */
+export async function cost(box) {
+  if (!requireAccount(box)) return;
+  const q = { report: "service", granularity: "DAILY", queryType: "COST", start: "", end: "" };
+  const today = new Date(); q.start = toYmd(new Date(today.getFullYear(), today.getMonth(), 1)); q.end = toYmd(today);
+  const filters = h("div", { class: "card filters" }), out = h("div");
+  let last = null;
+
+  const drawFilters = () => {
+    const rep = sel([["service", "\u6309\u670D\u52A1\u5217\u51FA\u7684\u6210\u672C"], ["service_sku", "\u6309\u670D\u52A1 + SKU"], ["compartment", "\u6309\u533A\u95F4"], ["resource", "\u6309\u8D44\u6E90"], ["region", "\u6309\u533A\u57DF"]], q.report);
+    const gran = sel([["DAILY", "\u6309\u5929"], ["MONTHLY", "\u6309\u6708"], ["TOTAL", "\u533A\u95F4\u6C47\u603B"]], q.granularity);
+    const typ = sel([["COST", "\u8D39\u7528"], ["USAGE", "\u7528\u91CF"]], q.queryType);
+    const s = h("input", { type: "date", value: q.start }), e = h("input", { type: "date", value: q.end });
+    const run = act(async () => { q.report = rep.value; q.granularity = gran.value; q.queryType = typ.value; q.start = s.value; q.end = e.value; await query(); });
+    const range = (label, f) => chip(label, () => { const [a, b] = f(); q.start = toYmd(a); q.end = toYmd(b); drawFilters(); act(query)({ currentTarget: null }); });
+    const day = (n) => new Date(Date.now() - n * 86400000);
+    mount(filters,
+      h("div", { class: "filter-row" }, field("\u62A5\u544A\u7C7B\u578B", rep), field("\u7C92\u5EA6", gran), field("\u67E5\u8BE2\u7C7B\u578B", typ), field("\u5F00\u59CB\u65E5\u671F", s, "wide"), field("\u7ED3\u675F\u65E5\u671F", e, "wide"), h("button", { class: "btn pri", style: "align-self:flex-end;margin-bottom:10px", onclick: run }, "\u67E5\u8BE2")),
+      h("div", { class: "row" }, h("span", { class: "small muted" }, "\u5FEB\u901F\u8303\u56F4\uFF1A"),
+        range("\u672C\u6708", () => [new Date(today.getFullYear(), today.getMonth(), 1), today]), range("\u4E0A\u6708", () => [new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 0)]),
+        range("\u8FD1 30 \u5929", () => [day(29), today]), range("\u8FD1 90 \u5929", () => [day(89), today]), range("\u4ECA\u5E74", () => [new Date(today.getFullYear(), 0, 1), today])));
+  };
+
+  const query = async () => {
+    mount(out, h("div", { class: "empty" }, h("span", { class: "spin" })));
+    let d; try { d = await api(acc() + "/cost", "POST", { report: q.report, granularity: q.granularity, queryType: q.queryType, startDate: q.start, endDate: q.end }); }
+    catch (e) { mount(out, h("div", { class: "card" }, h("b", null, "\u67E5\u8BE2\u5931\u8D25"), h("p", null, e.message))); return; }
+    last = d; render(d);
+  };
+
+  const render = (d) => {
+    const isCost = d.queryType === "COST", val = (r) => (isCost ? r.amount : r.qty), cur = d.currency;
+    const fmt = (v, axis) => (isCost ? (axis ? (cur ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(v) : v.toFixed(2)) : money(v, cur)) : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)));
+    if (!d.rows.length) {
+      mount(out, h("div", { class: "card empty" }, "\u8BE5\u533A\u95F4\u6CA1\u6709" + (isCost ? "\u8BA1\u8D39" : "\u7528\u91CF") + "\u8BB0\u5F55\u3002", h("div", { class: "small", style: "margin-top:8px" }, "Free Tier \u8303\u56F4\u5185\u901A\u5E38\u6CA1\u6709\u8D39\u7528\uFF1BPAYG \u8D26\u53F7\u9700\u8981 Cost Management / Usage \u8BFB\u53D6\u6743\u9650\u3002\u5DF2\u4F7F\u7528\u4E3B\u533A\u57DF " + d.usageRegion + " \u7684 Usage API\u3002"))); return;
+    }
+    const byLabel = new Map(); for (const r of d.rows) byLabel.set(r.label, (byLabel.get(r.label) || 0) + val(r));
+    const ranked = [...byLabel.entries()].map(([label, v]) => ({ label, v, unit: d.rows.find((r) => r.label === label)?.unit })).sort((a, b) => b.v - a.v);
+    const total = ranked.reduce((n, r) => n + r.v, 0);
+    const units = new Set(d.rows.map((r) => r.unit).filter(Boolean));
+    const top = ranked.slice(0, 8).map((r) => r.label), keys = top.map((k, i) => ({ key: k, color: COLORS[i % COLORS.length] }));
+    if (ranked.length > 8) keys.push({ key: "\u5176\u4ED6", color: "#94a3b8" });
+    const keyOf = (label) => (top.includes(label) ? label : "\u5176\u4ED6");
+    const bucketKey = (t) => (d.granularity === "MONTHLY" ? String(t).slice(0, 7) : String(t).slice(0, 10));
+    const bmap = new Map(); for (const r of d.rows) { const k = bucketKey(r.time); const b = bmap.get(k) || {}; b[keyOf(r.label)] = (b[keyOf(r.label)] || 0) + val(r); bmap.set(k, b); }
+    const buckets = [...bmap.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, parts]) => ({ label: k, short: d.granularity === "MONTHLY" ? k : k.slice(5), parts, total: Object.values(parts).reduce((n, v) => n + v, 0) }));
+    const peak = buckets.reduce((best, b) => (b.total > best.total ? b : best), { total: 0, label: "" });
+    const dayCount = Math.max(1, Math.round((Date.parse(d.end) - Date.parse(d.start)) / 86400000) + 1);
+    const meaningfulTotal = isCost || units.size <= 1;
+    const box2 = chartBox();
+
+    mount(out, h("div", { class: "grid" },
+      statCard(meaningfulTotal ? fmt(total) + (!isCost && [...units][0] ? " " + [...units][0] : "") : "\u2014", isCost ? "\u533A\u95F4\u603B\u8D39\u7528" : "\u533A\u95F4\u603B\u7528\u91CF", d.start + " \u2192 " + d.end),
+      statCard(meaningfulTotal ? fmt(total / (d.granularity === "MONTHLY" ? Math.max(1, buckets.length) : dayCount)) : "\u2014", d.granularity === "MONTHLY" ? "\u6708\u5747" : "\u65E5\u5747"),
+      statCard(peak.label ? fmt(peak.total) : "\u2014", d.granularity === "TOTAL" ? "\u6700\u5927\u5355\u9879" : "\u5CF0\u503C", d.granularity === "TOTAL" ? ranked[0]?.label : peak.label),
+      statCard(String(ranked.length), "\u9879\u76EE\u6570", ({ service: "\u670D\u52A1", service_sku: "\u670D\u52A1/SKU", compartment: "\u533A\u95F4", resource: "\u8D44\u6E90", region: "\u533A\u57DF" })[d.report])),
+      d.truncated ? h("div", { class: "card", style: "border-color:var(--warn)" }, "\u7ED3\u679C\u8F83\u591A\uFF0C\u4EC5\u663E\u793A\u524D 3000 \u6761\u8BB0\u5F55\uFF0C\u8BF7\u7F29\u5C0F\u65E5\u671F\u8303\u56F4\u3002") : null,
+      h("div", { class: "card" },
+        h("div", { class: "row sp", style: "margin-bottom:8px" }, h("b", null, d.granularity === "TOTAL" ? "\u{1F4CA} \u6392\u540D" : "\u{1F4CA} " + (isCost ? "\u8D39\u7528" : "\u7528\u91CF") + "\u8D8B\u52BF\uFF08" + (d.granularity === "MONTHLY" ? "\u6309\u6708" : "\u6309\u5929") + "\uFF09"),
+          h("button", { class: "btn sm", onclick: () => exportCsv("cost-" + q.start + "_" + q.end + ".csv", ["\u65F6\u95F4", "\u540D\u79F0", isCost ? "\u91D1\u989D" : "\u7528\u91CF", "\u5355\u4F4D/\u5E01\u79CD"], d.rows.map((r) => [r.time, r.label, isCost ? r.amount : r.qty, isCost ? r.currency || "" : r.unit || ""])) }, "\u5BFC\u51FA CSV")),
+        box2,
+        note("\u6570\u636E\u6E90\uFF1AOCI Usage API\uFF08RequestSummarizedUsages\uFF09\uFF0C\u4F7F\u7528\u4E3B\u533A\u57DF " + d.usageRegion + "\u3002Free Tier \u8D26\u53F7\u53EF\u80FD\u6CA1\u6709\u8D39\u7528\u6570\u636E\uFF1B\u9700\u8981 Cost Management / Usage \u8BFB\u53D6\u6743\u9650\u3002")),
+      h("h2", null, "\u660E\u7EC6\uFF08\u6309" + ({ service: "\u670D\u52A1", service_sku: "\u670D\u52A1 / SKU", compartment: "\u533A\u95F4", resource: "\u8D44\u6E90", region: "\u533A\u57DF" })[d.report] + "\uFF09"),
+      table([
+        { title: "#", render: (r) => String(ranked.indexOf(r) + 1) },
+        { title: "\u540D\u79F0", render: (r) => h("span", { class: r.label.startsWith("ocid1.") ? "mono" : "", title: r.label }, r.label.startsWith("ocid1.") ? short(r.label, 16) : r.label) },
+        { title: isCost ? "\u91D1\u989D" : "\u7528\u91CF", render: (r) => fmt(r.v) + (!isCost && r.unit ? " " + r.unit : "") },
+        { title: "\u5360\u6BD4", render: (r) => { const p = meaningfulTotal && total ? (r.v / total) * 100 : 0; return h("div", { class: "share" }, h("div", { class: "bar" }, h("i", { style: "width:" + p.toFixed(1) + "%" })), h("span", { class: "small" }, p.toFixed(1) + "%")); } }
+      ], ranked.slice(0, 200)));
+
+    if (d.granularity === "TOTAL") {
+      const mx = Math.max(...ranked.map((r) => r.v), 0.0001);
+      box2.append(h("div", { class: "hbars" }, ranked.slice(0, 12).map((r, i) => h("div", { class: "hbar" }, h("span", { class: "hl", title: r.label }, r.label.startsWith("ocid1.") ? short(r.label, 14) : r.label), h("div", { class: "bar" }, h("i", { style: "width:" + ((r.v / mx) * 100).toFixed(1) + "%;background:" + COLORS[i % COLORS.length] })), h("span", { class: "hv" }, fmt(r.v))))));
+    } else stackedBars(box2, { buckets, keys, valueFmt: fmt });
+  };
+
+  mount(box, h("h1", null, "\u8D39\u7528\u5206\u6790", h("span", { class: "small muted", style: "font-weight:400" }, "OCI Usage API \xB7 \u8D39\u7528\u4E0E\u7528\u91CF")), filters, out);
+  drawFilters(); query();
+}
+`, "type": "text/javascript; charset=utf-8" }, "css/app.css": { "body": ':root{--bg:#f5f6f8;--panel:#fff;--panel2:#f0f2f5;--text:#1b1f27;--muted:#667085;--line:#e3e6ec;--brand:#f97316;--brand-ink:#fff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--info:#2563eb;--shadow:0 1px 3px rgba(16,24,40,.08),0 6px 20px rgba(16,24,40,.06);--r:12px}\n@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--text:#e8eaf0;--muted:#98a2b3;--line:#2a303c;--shadow:0 1px 3px rgba(0,0,0,.5)}}\n*{box-sizing:border-box}html,body{margin:0;height:100%}\nbody{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}\na{color:var(--info)}button,input,select,textarea{font:inherit;color:inherit}\n.hide{display:none!important}\n.layout{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100%;transition:grid-template-columns .18s ease}.layout.sidebar-collapsed{grid-template-columns:68px minmax(0,1fr)}\n.side{width:auto;min-width:0;background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}\n.brand{display:flex;align-items:center;gap:10px;padding:6px 10px 14px;font-weight:700;font-size:17px}\n.brand i{width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-style:normal}\n.side a{display:flex;gap:9px;align-items:center;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none}\n.side a:hover{background:var(--panel2)}.side a.on{background:var(--brand);color:var(--brand-ink)}\n.side .grp{font-size:11px;color:var(--muted);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.06em}\n.main{flex:1;min-width:0;display:flex;flex-direction:column}\n.top{display:flex;gap:10px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;padding-top:calc(10px + env(safe-area-inset-top,0px))}\n.top .sp{flex:1}.top select{max-width:260px}\n.btn.menu-btn{display:none}\n.page{padding:18px;max-width:1280px;width:100%}\nh1{font-size:20px;margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}\nh1 .btn{font-size:14px;font-weight:400}\nh2{font-size:15px;margin:18px 0 8px}\n.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px;margin-bottom:14px}\n.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}\n.stat{font-size:26px;font-weight:700}.muted{color:var(--muted)}.small{font-size:12px}\n.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.sp{justify-content:space-between}\n.btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}\n.btn:hover{background:var(--panel2)}.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}\n.btn.dan{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,var(--line))}.btn.sm{padding:3px 8px;font-size:12px}\n.btn:disabled{opacity:.5;cursor:not-allowed}\ninput,select,textarea{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);outline:none}\ninput:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}\ntextarea{min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}\ninput[type=checkbox]{width:auto}\nlabel.f{display:block;margin-bottom:10px}label.f>span{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}\n.twrap{overflow:auto;border:1px solid var(--line);border-radius:10px}\ntable{border-collapse:collapse;width:100%;min-width:560px}\nth,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}\nth{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap}tr:last-child td{border-bottom:0}\n.badge{display:inline-block;white-space:nowrap;flex-shrink:0;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--panel2);color:var(--muted)}\n.badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}\n.badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}\n.badge.err{background:color-mix(in srgb,var(--err) 16%,transparent);color:var(--err)}\n.badge.info{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}\n.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}\n.ovl{position:fixed;inset:0;background:rgba(10,12,18,.55);display:grid;place-items:center;z-index:50;padding:12px}\n.dlg{background:var(--panel);border-radius:14px;width:min(640px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)}\n.dlg.wide{width:min(980px,100%)}.dlg.full{width:min(1200px,100%)}\n.dlg header{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center}\n.dlg .bd{padding:14px 16px;overflow:auto}.dlg footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}\n.fgrid{display:grid;gap:0 12px;grid-template-columns:repeat(2,minmax(0,1fr))}.fgrid .full{grid-column:1/-1}\n#toasts{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:99}\n.toast{background:var(--text);color:var(--bg);padding:9px 14px;border-radius:10px;box-shadow:var(--shadow);max-width:360px;word-break:break-word}\n.toast.err{background:var(--err);color:#fff}.toast.ok{background:var(--ok);color:#fff}\n.login{min-height:100vh;display:grid;place-items:center;padding:16px}.login .card{width:min(380px,100%)}\n.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow:auto}\n.tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}\n.tabs button.on{color:var(--brand);border-color:var(--brand);font-weight:600}\n.term{background:#0b0e14;border-radius:10px;padding:6px;height:60vh;min-height:300px}\n.logbox{background:#0b0e14;color:#d6deeb;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}\n.logbox .e{color:#ff7b72}.logbox .w{color:#e3b341}.logbox .s{color:#56d364}\n.vnc{background:#000;height:68vh;border-radius:10px;overflow:hidden}\n.empty{padding:28px;text-align:center;color:var(--muted)}\n.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:s .8s linear infinite}\n@keyframes s{to{transform:rotate(360deg)}}\n@media(max-width:860px){\n .side{position:fixed;left:0;top:0;bottom:0;z-index:40;transform:translateX(-100%);transition:transform .2s;box-shadow:var(--shadow)}\n .side.open{transform:none}.btn.menu-btn{display:inline-flex}.page{padding:12px}.fgrid{grid-template-columns:1fr}\n}\n\n/* \u4FA7\u680F\u6298\u53E0\uFF1A\u7531 Grid \u5217\u5BBD\u9A71\u52A8\uFF0C\u4E3B\u5185\u5BB9\u540C\u6B65\u6269\u5C55 */\n.sidebar-toggle{display:inline-flex!important;visibility:visible!important;min-width:92px;justify-content:center;flex:none}\n.layout.sidebar-collapsed .side{padding-left:8px;padding-right:8px;overflow-x:hidden}\n.layout.sidebar-collapsed .side .brand{justify-content:center;padding-left:4px;padding-right:4px}\n.layout.sidebar-collapsed .side .brand-label,\n.layout.sidebar-collapsed .side .nav-group-label,\n.layout.sidebar-collapsed .side .nav-label{display:none}\n.layout.sidebar-collapsed .side .grp{justify-content:center;padding:9px 0}\n.layout.sidebar-collapsed .side .nav-group-left{justify-content:center;width:100%}\n.layout.sidebar-collapsed .side .nav-group-icon{width:100%;flex-basis:100%;font-size:22px}\n.layout.sidebar-collapsed .side a{justify-content:center;padding:10px 6px}\n.layout.sidebar-collapsed .side a .nav-icon{font-size:20px;width:28px;text-align:center}\n.side .nav-groups{display:grid;grid-template-columns:max-content;width:max-content;max-width:100%;min-width:0;align-self:flex-start}.side .nav-section{width:100%;min-width:0;margin:2px 0}\n.side .grp{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:0;border-radius:7px;background:transparent;color:var(--text);font-family:inherit;font-size:14px;font-weight:500;line-height:1.4;text-align:left;cursor:pointer}\n.side .grp:hover,.side .nav-section.expanded>.grp{background:var(--panel2)}\n.side .nav-group-left{display:flex;align-items:center;gap:11px;min-width:0}\n.side .nav-group-icon{width:25px;flex:0 0 25px;text-align:center;font-size:22px;line-height:1;color:var(--muted)}\n.side .nav-group-label{white-space:nowrap}\n.side .nav-group-chevron{color:var(--muted);font-size:21px;font-weight:400;line-height:1;transition:transform .16s ease}\n.side .nav-section.expanded .nav-group-chevron{transform:rotate(90deg)}\n.side .nav-items{display:grid;gap:3px;padding:2px 0 6px}\n.side .nav-items[hidden]{display:grid;visibility:hidden;height:0;overflow:hidden;padding:0}\n.layout.sidebar-collapsed .side .nav-group-chevron{display:none}\n.side .nav-items{width:100%;min-width:0;max-width:100%}\n.side .nav-items a{width:100%;min-width:0;box-sizing:border-box;padding-top:6px;padding-bottom:6px}\n.side .nav-items a .nav-label{font-size:14px;white-space:nowrap}\n.side .nav-items a.on{width:100%;max-width:100%;box-sizing:border-box}\n.object-storage-icon{display:inline-grid;place-items:center;width:28px;height:28px;font-size:22px;line-height:1;vertical-align:middle}\n.launch-dialog{width:min(920px,calc(100vw - 28px));max-height:94vh}\n.launch-dialog .bd{padding:16px;background:var(--bg);overflow:auto}\n.launch-form{display:grid;gap:14px}\n.launch-section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}\n.launch-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}\n.launch-section-head strong{font-size:14px}\n.launch-section .fgrid{gap:0 14px}\n.launch-section .f{min-width:0}\n.launch-spec-presets{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 8px}\n.launch-presets{display:flex;gap:7px;flex-wrap:wrap}\n.launch-tools{margin:-4px 0 10px}\n.launch-dialog .dlg footer{background:var(--panel);position:sticky;bottom:0}\n@media(max-width:640px){.launch-section-head{display:block}.launch-section-head .small{display:block;margin-top:3px}.launch-dialog .bd{padding:10px}.launch-section{padding:12px}}\n@media(max-width:860px){\n  .layout,.layout.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}\n  .side{width:216px;min-width:216px}\n}\n\n/* \u5B9E\u4F8B\u6A21\u677F\u5361\u7247\u4E0E\u4FA7\u680F\u5185\u53EF\u89C1\u6298\u53E0\u63A7\u4EF6 */\n.boot-template-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:4px 0 14px}\n.boot-template-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;padding:13px 14px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;min-height:94px}\n.boot-template-card:hover{border-color:var(--brand)}\n.boot-template-card.selected{border:2px solid var(--brand);background:var(--panel2);padding:12px 13px}\n.boot-template-card strong{font-size:14px}\n.boot-template-card>span{font-size:12px;color:var(--muted)}\n.boot-template-card .template-paid{color:var(--warn);font-weight:600}\n.boot-template-card .template-free{color:var(--ok)}\n.boot-custom-shape{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n@media(max-width:640px){.boot-template-grid{grid-template-columns:1fr}}\n\n.boot-disk-presets{margin:6px 0 12px}.boot-disk-presets>.small{margin-bottom:6px}\n\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n\n.side .nav-group-icon svg{width:22px;height:22px;display:block;fill:currentColor}\n\n/* ===== \u7EDF\u4E00\u56FE\u6807 + \u6536\u8D77\u6001\u5BF9\u9F50\uFF08\u8986\u76D6\u4E0A\u65B9\u65E7\u89C4\u5219\uFF09 ===== */\n.nav-icon,.nav-group-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:0;line-height:0}\n.nav-icon{width:22px;height:22px}.nav-group-icon{width:24px;height:24px;flex-basis:24px}\n.nav-icon svg.ic,.nav-group-icon svg.ic{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}\n.layout.sidebar-collapsed .side .nav-groups{width:100%;max-width:100%;align-self:stretch;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px}\n.layout.sidebar-collapsed .side .nav-section{width:100%;margin:0;display:flex;flex-direction:column;align-items:center}\n.layout.sidebar-collapsed .side .grp{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;gap:0;justify-content:center;border-radius:10px}\n.layout.sidebar-collapsed .side .nav-group-left{width:auto;justify-content:center;gap:0}\n.layout.sidebar-collapsed .side .brand{flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:2px 0 12px}\n.layout.sidebar-collapsed .side-collapse-btn{position:static;right:auto;top:auto;width:36px;height:28px;margin:0 auto}\n.layout.sidebar-collapsed .side .nav-items{width:44px;justify-items:center}\n.layout.sidebar-collapsed .side .nav-items a{width:44px;min-width:44px;height:40px;padding:0;justify-content:center}\n.layout.sidebar-collapsed .side .nav-items a .nav-icon{width:22px}\n\n/* \u5B50\u83DC\u5355\u56FE\u6807\u6BD4\u4E3B\u83DC\u5355\u56FE\u6807\u5C0F\u4E00\u6863\uFF0820px \u2192 17px\uFF0C\u7EA6 0.85 \u500D\uFF09 */\n.nav-items a .nav-icon svg.ic{width:17px;height:17px}\n\n/* Task running status emphasis */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:68px;height:24px;padding:0 10px;line-height:24px;text-align:center;vertical-align:middle}\n\n/* Enlarge green valid-status pills */\n.badge.ok{font-size:13px;padding:3px 12px;line-height:1.35}\n\n/* \u8D26\u53F7\u8BE6\u60C5\uFF1A\u5185\u5BB9\u5BBD\u5EA6\u81EA\u9002\u5E94\uFF0C\u5B57\u6BB5\u548C\u503C\u7EDF\u4E00\u5DE6\u5BF9\u9F50 */\n.dlg.compact{width:fit-content;max-width:calc(100vw - 28px)}\n.dlg.compact .bd{width:fit-content;max-width:calc(100vw - 60px);box-sizing:border-box}\n.account-detail-content{width:fit-content;max-width:min(520px,calc(100vw - 64px));}\n\n/* \u8D26\u53F7\u8BE6\u60C5\u5F39\u7A97\uFF08\u53C2\u7167 oci-helper-serverless \u7684\u5E03\u5C40\uFF09 */\n.dlg.detail{width:min(600px,calc(100vw - 28px))}\n.acct-detail{padding:2px 6px 0}\n.acct-detail .kv-hero{margin:22px 0 14px;padding-left:22px}\n.acct-detail .kv-hero-val{font-size:18px;font-weight:700;margin-top:6px}\n.acct-detail .kv-row{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:start;padding:15px 0;border-bottom:1px solid var(--line);text-align:left}\n.acct-detail .kv-row:last-child{border-bottom:0}\n.acct-detail .kv-k{color:var(--muted)}\n.acct-detail .kv-v{min-width:0;overflow-wrap:anywhere}\n\n/* \u4EFB\u52A1\u72B6\u6001\u80F6\u56CA\uFF1A\u5BBD\u5EA6\u6BD4\u539F\u6765\u77ED 15%\uFF0868px \u2192 58px\uFF09\uFF0C\u6587\u5B57\u5782\u76F4\u5C45\u4E2D */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:58px;min-width:58px;height:24px;padding:0 0 2px;line-height:1;font-size:12px;text-align:center;vertical-align:middle}\n\n\n/* ===== \u79FB\u52A8\u7AEF\u9002\u914D\uFF1A\u8868\u683C\u884C\u5361\u7247\u5316\uFF0C\u907F\u514D\u6A2A\u5411\u6EDA\u52A8 ===== */\n@media (max-width: 760px) {\n  html, body { min-width: 320px; width: 100%; overflow-x: hidden; }\n  .layout, .layout.sidebar-collapsed { display: block; min-height: 100dvh; }\n  .main { width: 100%; min-width: 0; }\n  .top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 7px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; }\n  .top .menu-btn { display: inline-flex; flex: 0 0 auto; }\n  .top .sidebar-toggle { display: none !important; }\n  .top select { flex: 1 1 140px; width: auto; min-width: 0; max-width: none; }\n  .top .sp { display: none; }\n  .top > .btn { flex: 0 0 auto; padding: 6px 9px; }\n  .page { width: 100%; max-width: 100%; min-width: 0; padding: 10px; overflow-x: clip; }\n  h1 { gap: 7px; font-size: 18px; }\n  h1 .btn { font-size: 12px; padding: 6px 9px; }\n  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }\n  .card { min-width: 0; padding: 11px; margin-bottom: 10px; }\n  .stat { font-size: 22px; }\n  .row { min-width: 0; }\n  .twrap { overflow: visible; border: 0; border-radius: 0; }\n  .twrap > table { display: block; width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0 9px; }\n  .twrap > table > thead { display: none; }\n  .twrap > table > tbody { display: grid; gap: 9px; width: 100%; }\n  .twrap > table > tbody > tr { display: block; min-width: 0; width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); box-shadow: var(--shadow); }\n  .twrap > table > tbody > tr > td { display: grid; grid-template-columns: minmax(78px, 30%) minmax(0, 1fr); gap: 8px; align-items: start; min-width: 0; width: 100%; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; word-break: break-word; }\n  .twrap > table > tbody > tr > td:last-child { border-bottom: 0; }\n  .twrap > table > tbody > tr > td::before { content: attr(data-label); color: var(--muted); font-size: 12px; line-height: 1.5; font-weight: 500; }\n  .twrap td .mono { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }\n  .twrap td .row { flex-wrap: wrap !important; white-space: normal !important; gap: 6px !important; min-width: 0 !important; }\n  .twrap td .btn { white-space: normal; max-width: 100%; }\n  .twrap td [style*="white-space:nowrap"] { white-space: normal !important; }\n  .ovl { place-items: end center; padding: 0; }\n  .dlg, .dlg.wide, .dlg.full, .dlg.detail, .dlg.compact { width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 16px 16px 0 0; margin: 0; }\n  .dlg header { padding: 12px 14px; }\n  .dlg .bd { min-width: 0; max-width: 100%; padding: 12px 14px; overflow-x: hidden; }\n  .dlg footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }\n  .dlg footer .btn { flex: 1 1 auto; justify-content: center; }\n  .fgrid { grid-template-columns: minmax(0, 1fr); }\n  .fgrid .full { grid-column: auto; }\n  .acct-detail { padding: 0; }\n  .acct-detail .kv-hero { margin: 14px 0 12px; padding-left: 0; }\n  .acct-detail .kv-row { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 11px 0; }\n  .launch-dialog { width: 100%; max-height: 94dvh; }\n  .launch-dialog .bd { padding: 9px; }\n  .launch-section { padding: 10px; }\n  .boot-template-grid { grid-template-columns: minmax(0, 1fr); }\n  .term, .logbox, .vnc { max-width: 100%; }\n  #toasts { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }\n  .toast { max-width: 100%; }\n}\n@media (max-width: 380px) {\n  .grid { grid-template-columns: minmax(0, 1fr); }\n  .twrap > table > tbody > tr > td { grid-template-columns: minmax(68px, 28%) minmax(0, 1fr); gap: 6px; }\n}\n/* ===== \u6D41\u91CF / \u8D39\u7528\u9875\u9762 ===== */\n.filters{padding:14px 16px}\n.filter-row{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-start}\n.filter-row label.f{margin:0 0 10px;min-width:128px;flex:1 1 128px;max-width:220px}\n.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:99px;padding:3px 11px;font-size:12px;cursor:pointer}\n.chip:hover{background:var(--panel2)}.chip.off{opacity:.4}.chip.static{cursor:default}\n.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}.chip .dot{margin-right:0}\n.stat-card .stat{font-size:24px}\n.chart{width:100%}\n.legend{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 8px}\n.chart-stage{position:relative}\n.chart-svg{display:block;width:100%;height:auto}\n.chart-svg .grid-line{stroke:var(--line);stroke-width:1}\n.chart-svg .axis-text{fill:var(--muted);font-size:11px}\n.chart-svg .guide{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}\n.chart-tip{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:7px 10px;font-size:12px;line-height:1.6;pointer-events:none;white-space:nowrap}\n.chart-tip .tip-t{font-weight:600;margin-bottom:2px}\n.share{display:flex;align-items:center;gap:8px;min-width:150px}\n.bar{flex:1;min-width:80px;height:8px;background:var(--panel2);border-radius:99px;overflow:hidden}\n.bar i{display:block;height:100%;background:var(--brand);border-radius:99px}\n.progress{height:12px;background:var(--panel2);border-radius:99px;overflow:hidden;margin-top:10px}\n.progress i{display:block;height:100%;border-radius:99px;background:var(--ok)}\n.progress.warn i{background:var(--warn)}.progress.err i{background:var(--err)}\n.hbars{display:grid;gap:9px;padding:6px 2px}\n.hbar{display:grid;grid-template-columns:minmax(90px,200px) 1fr 120px;gap:10px;align-items:center}\n.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .hv{text-align:right;font-variant-numeric:tabular-nums}\n.hbar .bar{height:12px}\n.filter-row label.f.wide{min-width:178px;flex:1 1 178px}\n', "type": "text/css; charset=utf-8" } };
+var enc4 = new TextEncoder();
 var ttl = 28800;
 var json = /* @__PURE__ */ __name((v, s = 200, h = {}) => {
   const headers = new Headers({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -23640,7 +24077,7 @@ var b64 = /* @__PURE__ */ __name((b) => {
   return btoa(x);
 }, "b64");
 var unb64 = /* @__PURE__ */ __name((s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), "unb64");
-var hash = /* @__PURE__ */ __name(async (s) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc3.encode(s)))), "hash");
+var hash = /* @__PURE__ */ __name(async (s) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc4.encode(s)))), "hash");
 var token = /* @__PURE__ */ __name((n = 32) => {
   const b = new Uint8Array(n);
   crypto.getRandomValues(b);
@@ -23671,13 +24108,13 @@ async function csrf(req, s) {
 }
 __name(csrf, "csrf");
 async function key(e) {
-  const m = await crypto.subtle.importKey("raw", enc3.encode(e.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: enc3.encode("Ounerk-v1"), info: enc3.encode("OCI-private-config") }, m, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const m = await crypto.subtle.importKey("raw", enc4.encode(e.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: enc4.encode("Ounerk-v1"), info: enc4.encode("OCI-private-config") }, m, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 __name(key, "key");
 async function saveEncrypted(c, e) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(e), enc3.encode(JSON.stringify(c)));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(e), enc4.encode(JSON.stringify(c)));
   await e.DB.prepare("INSERT INTO app_config(id,ciphertext,iv,updated_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at=excluded.updated_at").bind(b64(new Uint8Array(ct)), b64(iv), Math.floor(Date.now() / 1e3)).run();
 }
 __name(saveEncrypted, "saveEncrypted");
@@ -23744,14 +24181,14 @@ async function oci2(c, method, path, body) {
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers = { date };
   if (body !== void 0) {
-    const bytes = enc3.encode(body);
+    const bytes = enc4.encode(body);
     const sum = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
     headers["content-type"] = "application/json";
     headers["x-content-sha256"] = sum;
     lines.push("content-type: application/json", "content-length: " + bytes.length, "x-content-sha256: " + sum);
   }
   const k = await crypto.subtle.importKey("pkcs8", pem(c.privateKey), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  const sig = b64(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", k, enc3.encode(lines.join("\n")))));
+  const sig = b64(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", k, enc4.encode(lines.join("\n")))));
   const signed = body !== void 0 ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint + '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + sig + '"';
   const r = await fetch("https://" + host + path, { method, headers, body });
@@ -23809,6 +24246,8 @@ async function handler(req, e) {
   }
   if (!s) return json({ error: "\u8BF7\u5148\u767B\u5F55\u3002" }, 401);
   if (req.method !== "GET" && !await csrf(req, s)) return json({ error: "CSRF \u6821\u9A8C\u5931\u8D25\u3002" }, 403);
+  const stats = await handleAnalytics(req, e, u);
+  if (stats) return stats;
   const extra = await handleExtras(req, e, u);
   if (extra) return extra;
   const sshR = await handleSsh(req, e, u);
