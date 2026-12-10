@@ -1253,8 +1253,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         const orderedAds = ads
           .filter((ad: any) => typeof ad.name === "string" && ad.name)
           .sort((a: any, b: any) => {
-            const ai = Number((a.name.match(/-AD-(\\d+)$/i) || [])[1] || 999);
-            const bi = Number((b.name.match(/-AD-(\\d+)$/i) || [])[1] || 999);
+            const ai = Number((a.name.match(/-AD-(\d+)$/i) || [])[1] || 999);
+            const bi = Number((b.name.match(/-AD-(\d+)$/i) || [])[1] || 999);
             return ai - bi || a.name.localeCompare(b.name);
           });
         if (!orderedAds.length) throw new Error("OCI 未返回可用域列表，无法安全执行抢机任务");
