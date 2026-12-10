@@ -2,13 +2,14 @@ import { api, h, mount, store, toast, fail, act } from "./core.js";
 import * as P1 from "./pages-core.js";
 import * as P2 from "./pages-infra.js";
 import * as P3 from "./pages-tools.js";
+import * as P4 from "./pages-stats.js";
 
 const NAV = [
   ["概览", [["dashboard", "🏠", "仪表盘", P1.dashboard], ["accounts", "🔑", "OCI 账号", P1.accounts]]],
   ["计算", [["instances", "🖥️", "实例", P1.instances], ["tasks", "⏱️", "开机 / 换 IP 任务", P1.tasks]]],
   ["资源", [["network", "🌐", "网络", P2.network], ["storage", "💾", "存储卷", P2.storage], ["ips", "📌", "预留 IP", P2.reservedIps], ["objects", "📦", "对象存储", P2.objects]]],
   ["运维", [["ssh", "⌨️", "SSH / SFTP", P3.ssh], ["console", "📺", "VNC / 串行控制台", P3.consolePage], ["dns", "☁️", "Cloudflare DNS", P3.dns]]],
-  ["统计", [["traffic", "📈", "流量统计", P2.traffic], ["cost", "💰", "费用分析", P2.cost], ["quotas", "📊", "配额", P2.quotas], ["tenant", "👥", "租户 / IAM", P2.tenant]]],
+  ["统计", [["traffic", "📈", "流量统计", P4.traffic], ["cost", "💰", "费用分析", P4.cost], ["quotas", "📊", "配额", P2.quotas], ["tenant", "👥", "租户 / IAM", P2.tenant]]],
   ["系统", [["monitor", "🔔", "监控", P3.monitor], ["logs", "📜", "日志", P3.logs], ["settings", "⚙️", "系统设置", P3.settings]]]
 ];
 const ROUTES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, , l, fn]) => [k, { label: l, fn }])));

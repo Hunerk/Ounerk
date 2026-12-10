@@ -233,3 +233,31 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
   .grid { grid-template-columns: minmax(0, 1fr); }
   .twrap > table > tbody > tr > td { grid-template-columns: minmax(68px, 28%) minmax(0, 1fr); gap: 6px; }
 }
+/* ===== 流量 / 费用页面 ===== */
+.filters{padding:14px 16px}
+.filter-row{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-start}
+.filter-row label.f{margin:0 0 10px;min-width:128px;flex:1 1 128px;max-width:220px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:99px;padding:3px 11px;font-size:12px;cursor:pointer}
+.chip:hover{background:var(--panel2)}.chip.off{opacity:.4}.chip.static{cursor:default}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}.chip .dot{margin-right:0}
+.stat-card .stat{font-size:24px}
+.chart{width:100%}
+.legend{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 8px}
+.chart-stage{position:relative}
+.chart-svg{display:block;width:100%;height:auto}
+.chart-svg .grid-line{stroke:var(--line);stroke-width:1}
+.chart-svg .axis-text{fill:var(--muted);font-size:11px}
+.chart-svg .guide{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}
+.chart-tip{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:7px 10px;font-size:12px;line-height:1.6;pointer-events:none;white-space:nowrap}
+.chart-tip .tip-t{font-weight:600;margin-bottom:2px}
+.share{display:flex;align-items:center;gap:8px;min-width:150px}
+.bar{flex:1;min-width:80px;height:8px;background:var(--panel2);border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--brand);border-radius:99px}
+.progress{height:12px;background:var(--panel2);border-radius:99px;overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;border-radius:99px;background:var(--ok)}
+.progress.warn i{background:var(--warn)}.progress.err i{background:var(--err)}
+.hbars{display:grid;gap:9px;padding:6px 2px}
+.hbar{display:grid;grid-template-columns:minmax(90px,200px) 1fr 120px;gap:10px;align-items:center}
+.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .hv{text-align:right;font-variant-numeric:tabular-nums}
+.hbar .bar{height:12px}
+.filter-row label.f.wide{min-width:178px;flex:1 1 178px}

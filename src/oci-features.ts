@@ -1,3 +1,4 @@
+import { monthOutboundBytes } from "./analytics";
 import { detectAndStore } from "./subscription";
 import { buildLaunchBody, sealLaunchPayload } from "./launch";
 export type FeatureEnv = {
@@ -837,45 +838,6 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       await env.DB.prepare("DELETE FROM domain_monitors WHERE id=?").bind(dm[1]!).run();
       return fjson({ ok: true });
     }
-    const traffic = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/traffic$/);
-    if (traffic && req.method === "POST") {
-      const c = await readAccount(env, traffic[1]!);
-      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
-      const b = await req.json() as any, start = new Date(b.start || Date.now() - 7 * 86400000), end = new Date(b.end || Date.now());
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return fjson({ error: "时间范围无效" }, 400);
-      const attachments = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID));
-      const vnicIds = attachments.map((x: any) => x.vnicId).filter(Boolean);
-      const rows: any[] = [];
-      for (const vnicId of vnicIds.slice(0, 100)) {
-        const queries = ["VnicFromNetworkBytes", "VnicToNetworkBytes"];
-        const values: number[] = [];
-        for (const metric of queries) {
-          const query = metric + "[1h]{resourceId = \"" + vnicId + "\"}.sum()";
-          const x = await signedRequest(c, "POST", "/20180401/metrics/actions/summarizeMetricsData", JSON.stringify({
-            compartmentId: c.compartmentOCID,
-            summarizeMetricsDataDetails: { namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }
-          }), "monitoring");
-          if (!x.response.ok) throw new Error("OCI Monitoring " + x.response.status + ": " + x.text.slice(0, 400));
-          const points = JSON.parse(x.text);
-          values.push((points || []).reduce((sum: number, item: any) => sum + (item.aggregatedDatapoints || []).reduce((a: number, p: any) => a + Number(p.value || 0), 0), 0));
-        }
-        rows.push({ vnicId, inboundBytes: values[0] || 0, outboundBytes: values[1] || 0, totalBytes: (values[0] || 0) + (values[1] || 0) });
-      }
-      return fjson({ start: start.toISOString(), end: end.toISOString(), items: rows, totalBytes: rows.reduce((a, x) => a + x.totalBytes, 0) });
-    }
-    const cost = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)\/cost$/);
-    if (cost && req.method === "POST") {
-      const c = await readAccount(env, cost[1]!);
-      if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
-      const b = await req.json() as any;
-      const start = new Date(b.startDate + "T00:00:00Z"), end = new Date(b.endDate + "T00:00:00Z");
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return fjson({ error: "日期范围无效" }, 400);
-      end.setUTCDate(end.getUTCDate() + 1);
-      const body = { tenantId: c.tenancyOCID, timeUsageStarted: start.toISOString(), timeUsageEnded: end.toISOString(), granularity: b.granularity || "DAILY", queryType: "COST", groupBy: ["service", "skuName"], isAggregateByTime: false };
-      const x = await signedRequest(c, "POST", "/20200107/usage", JSON.stringify(body), "usageapi");
-      if (!x.response.ok) return fjson({ error: "OCI Usage " + x.response.status + ": " + x.text.slice(0, 700) }, 502);
-      return fjson({ result: JSON.parse(x.text) });
-    }
     if (u.pathname === "/api/object-storage/namespace" && req.method === "GET") {
       const id = u.searchParams.get("accountId") || "", c = await readAccount(env, id);
       if (!c) return fjson({ error: "OCI Profile 不存在" }, 404);
@@ -1179,23 +1141,8 @@ async function runMonitoringRules(env: FeatureEnv) {
         await env.DB.prepare("UPDATE monitoring_rules SET settings_json=?,last_triggered_at=?,updated_at=? WHERE id=?")
           .bind(JSON.stringify({ ...settings, states: next }), nowSec(), nowSec(), rule.id).run();
       } else if (rule.rule_type === "traffic-guard" && Number(rule.threshold) > 0) {
-        const attachments = await listAll(c, "/20160918/vnicAttachments?compartmentId=" + encodeURIComponent(c.compartmentOCID));
-        const start = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
-        const end = new Date();
-        let total = 0;
-        for (const a of attachments.slice(0, 80)) {
-          if (!a.vnicId) continue;
-          for (const metric of ["VnicFromNetworkBytes", "VnicToNetworkBytes"]) {
-            const query = metric + "[1d]{resourceId = \"" + a.vnicId + "\"}.sum()";
-            const x = await signedRequest(c, "POST", "/20180401/metrics/actions/summarizeMetricsData", JSON.stringify({
-              compartmentId: c.compartmentOCID, summarizeMetricsDataDetails: { namespace: "oci_vcn", query, startTime: start.toISOString(), endTime: end.toISOString() }
-            }), "monitoring");
-            if (x.response.ok) {
-              const rows = JSON.parse(x.text) as any[];
-              total += (rows || []).reduce((n, row) => n + (row.aggregatedDatapoints || []).reduce((a: number, p: any) => a + Number(p.value || 0), 0), 0);
-            }
-          }
-        }
+        // 只统计出站（OCI 仅对出站计费）；一次 groupBy(resourceId) 查询覆盖全部网卡，避免子请求超限
+        const total = await monthOutboundBytes(c).catch(() => 0);
         const gb = total / 1e9;
         if (gb >= Number(rule.threshold)) {
           if (rule.action === "shutdown") {
@@ -1203,10 +1150,10 @@ async function runMonitoringRules(env: FeatureEnv) {
             for (const inst of instances.filter((x: any) => x.lifecycleState === "RUNNING")) {
               await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(inst.id) + "?action=STOP", "{}");
             }
-            await notifyTelegram(env, "Ounerk 流量守护：账号 " + c.name + " 本月流量约 " + gb.toFixed(1) + " GB，已提交停止运行实例请求。").catch(() => false);
+            await notifyTelegram(env, "Ounerk 流量守护：账号 " + c.name + " 本月出站流量约 " + gb.toFixed(1) + " GB，已提交停止运行实例请求。").catch(() => false);
             await env.DB.prepare("UPDATE monitoring_rules SET enabled=0,last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
           } else {
-            await notifyTelegram(env, "Ounerk 流量提醒：账号 " + c.name + " 本月流量约 " + gb.toFixed(1) + " GB，已达到阈值 " + rule.threshold + " GB。").catch(() => false);
+            await notifyTelegram(env, "Ounerk 流量提醒：账号 " + c.name + " 本月出站流量约 " + gb.toFixed(1) + " GB，已达到阈值 " + rule.threshold + " GB。").catch(() => false);
           }
         }
       }

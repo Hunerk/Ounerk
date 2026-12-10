@@ -122,43 +122,6 @@ export async function objects(box) {
   await loadBuckets();
 }
 
-/* ============================================================== 流量 */
-export async function traffic(box) {
-  if (!requireAccount(box)) return;
-  const end = new Date(), start = new Date(Date.now() - 30 * 86400000);
-  const s = h("input", { type: "datetime-local", value: start.toISOString().slice(0, 16) }), e = h("input", { type: "datetime-local", value: end.toISOString().slice(0, 16) });
-  const out = h("div");
-  const run = act(async () => {
-    mount(out, h("div", { class: "empty" }, h("span", { class: "spin" })));
-    const [d, net, ov] = await Promise.all([api(acc() + "/traffic", "POST", { start: new Date(s.value + "Z").toISOString(), end: new Date(e.value + "Z").toISOString() }), api(acc() + "/network"), api(acc() + "/overview")]);
-    const inst = Object.fromEntries(ov.items.map((i) => [i.id, i.displayName])); const v2i = Object.fromEntries(net.vnicAttachments.map((a) => [a.vnicId, a.instanceId]));
-    mount(out, h("div", { class: "grid" }, h("div", { class: "card" }, h("div", { class: "stat" }, gb(d.totalBytes) + " GB"), h("div", { class: "muted" }, "区间内总流量（入+出）")),
-      h("div", { class: "card" }, h("div", { class: "stat" }, gb(d.items.reduce((a, x) => a + x.outboundBytes, 0)) + " GB"), h("div", { class: "muted" }, "出站（Free Tier 每月 10 TB 出站额度）"))),
-      table([{ title: "实例", render: (r) => inst[v2i[r.vnicId]] || short(r.vnicId) }, { title: "入站", render: (r) => gb(r.inboundBytes) + " GB" }, { title: "出站", render: (r) => gb(r.outboundBytes) + " GB" }, { title: "合计", render: (r) => gb(r.totalBytes) + " GB" }], d.items.sort((a, b) => b.totalBytes - a.totalBytes)));
-  });
-  mount(box, h("h1", null, "流量统计"), h("div", { class: "card row" }, h("label", { class: "f", style: "margin:0" }, h("span", null, "开始（UTC）"), s), h("label", { class: "f", style: "margin:0" }, h("span", null, "结束（UTC）"), e), h("button", { class: "btn pri", onclick: run }, "查询")), out);
-  run({ currentTarget: null });
-}
-
-/* ============================================================== 费用 */
-export async function cost(box) {
-  if (!requireAccount(box)) return;
-  const iso = (d) => d.toISOString().slice(0, 10);
-  const s = h("input", { type: "date", value: iso(new Date(Date.now() - 30 * 86400000)) }), e = h("input", { type: "date", value: iso(new Date()) });
-  const out = h("div");
-  const run = act(async () => {
-    mount(out, h("div", { class: "empty" }, h("span", { class: "spin" })));
-    const d = (await api(acc() + "/cost", "POST", { startDate: s.value, endDate: e.value, granularity: "DAILY" })).result;
-    const items = d.items || []; const cur = items.find((i) => i.currency)?.currency || "";
-    const by = {}; for (const i of items) { const k = (i.service || "-") + " / " + (i.skuName || "-"); by[k] = (by[k] || 0) + Number(i.computedAmount || 0); }
-    const rows = Object.entries(by).map(([k, v]) => ({ k, v })).sort((a, b) => b.v - a.v); const total = rows.reduce((a, r) => a + r.v, 0);
-    mount(out, h("div", { class: "card" }, h("div", { class: "stat" }, total.toFixed(4) + " " + cur), h("div", { class: "muted" }, "区间总费用（Free Tier 范围内通常为 0）")),
-      table([{ title: "服务 / SKU", key: "k" }, { title: "金额", render: (r) => r.v.toFixed(4) + " " + cur }], rows, { empty: "该区间没有计费记录" }));
-  });
-  mount(box, h("h1", null, "费用分析"), h("div", { class: "card row" }, s, e, h("button", { class: "btn pri", onclick: run }, "查询")), out);
-  run({ currentTarget: null });
-}
-
 /* ============================================================== 配额 */
 export async function quotas(box) {
   if (!requireAccount(box)) return;

@@ -2,7 +2,7 @@
 // 用法：node scripts/sync-inline-ui.mjs [--check]   （--check 只比对不写入，不一致时退出码为 1）
 import fs from "node:fs";
 const root = new URL("../", import.meta.url);
-const FILES = { "js/main.js": "text/javascript; charset=utf-8", "js/pages-core.js": "text/javascript; charset=utf-8", "js/pages-infra.js": "text/javascript; charset=utf-8", "css/app.css": "text/css; charset=utf-8" };
+const FILES = { "js/main.js": "text/javascript; charset=utf-8", "js/core.js": "text/javascript; charset=utf-8", "js/pages-core.js": "text/javascript; charset=utf-8", "js/pages-infra.js": "text/javascript; charset=utf-8", "js/pages-stats.js": "text/javascript; charset=utf-8", "css/app.css": "text/css; charset=utf-8" };
 const indexPath = new URL("src/index.ts", root);
 let src = fs.readFileSync(indexPath, "utf8");
 const m = src.match(/^const INLINE_UI: Record<string,\{body:string;type:string\}> = (\{.*\});$/m);
