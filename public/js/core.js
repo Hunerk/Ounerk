@@ -118,7 +118,7 @@ export function table(cols, rows, { empty = "暂无数据" } = {}) {
   if (!rows || !rows.length) return h("div", { class: "empty card" }, empty);
   return h("div", { class: "twrap" }, h("table", null,
     h("thead", null, h("tr", null, cols.map((c) => h("th", null, c.title)))),
-    h("tbody", null, rows.map((r) => h("tr", null, cols.map((c) => h("td", { class: c.cls || "" }, c.render ? c.render(r) : r[c.key] ?? "-")))))));
+    h("tbody", null, rows.map((r) => h("tr", null, cols.map((c) => h("td", { class: c.cls || "", "data-label": c.title }, c.render ? c.render(r) : r[c.key] ?? "-")))))));
 }
 
 export function tabs(items, initial, onChange) {
