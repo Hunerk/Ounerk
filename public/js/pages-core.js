@@ -188,7 +188,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆"),
-          h("button", { class: "btn sm", onclick: () => compartments(r) }, "选择区间"),
+          h("button", { class: "btn sm", onclick: () => compartments(r) }, "区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
@@ -204,9 +204,8 @@ export async function accounts(box) {
     delete v.importText;
     try {
       const created = await api("/api/accounts", "POST", v);
-      const t = await api("/api/accounts/" + created.id + "/test", "POST");
-      const pl = t.plan ? "，套餐：" + ({ free: "免费账号", paid: "升级账号" }[t.plan.appliedPlan] || "未识别") + (t.plan.accountType ? "（" + (ACCOUNT_TYPE[t.plan.accountType] || t.plan.accountType) + "）" : "") : "";
-      toast("账号已保存，OCI 认证校验成功" + pl, "ok");
+      await api("/api/accounts/" + created.id + "/test", "POST");
+      toast("账号已保存，OCI 认证校验成功", "ok");
       await load(); await reloadAccounts();
     } catch (e) {
       toast("账号已保存，但自动校验未通过：" + (e?.message || String(e)), "err");
