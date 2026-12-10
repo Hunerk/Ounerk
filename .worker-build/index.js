@@ -21654,18 +21654,38 @@ async function scheduledOciTasks(env) {
       const p2 = JSON.parse(task.payload_json || "{}");
       let result = null;
       if (task.task_type === "launch") {
-        const body = await buildLaunchBody(env, c, p2, "Ounerk-" + task.id.slice(0, 6));
-        const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
-        if (!x.response.ok) {
+        const ads = await listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity");
+        const orderedAds = ads.filter((ad) => typeof ad.name === "string" && ad.name).sort((a, b) => {
+          const ai = Number((a.name.match(/-AD-(\d+)$/i) || [])[1] || 999);
+          const bi = Number((b.name.match(/-AD-(\d+)$/i) || [])[1] || 999);
+          return ai - bi || a.name.localeCompare(b.name);
+        });
+        if (!orderedAds.length) throw new Error("OCI \u672A\u8FD4\u56DE\u53EF\u7528\u57DF\u5217\u8868\uFF0C\u65E0\u6CD5\u5B89\u5168\u6267\u884C\u62A2\u673A\u4EFB\u52A1");
+        const capacityErrors = [];
+        for (const ad of orderedAds) {
+          const adName = ad.name;
+          const body = await buildLaunchBody(env, c, { ...p2, availabilityDomain: adName }, "Ounerk-" + task.id.slice(0, 6));
+          const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
+          if (x.response.ok) {
+            result = JSON.parse(x.text);
+            await writeTaskLog(env, task.id, task.account_id, "info", "\u53EF\u7528\u57DF " + adName + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F");
+            break;
+          }
           let detail = x.text;
           try {
             const parsed = JSON.parse(x.text);
             detail = parsed.message ? parsed.message + " [" + (parsed.code || "OCI") + "]" : x.text;
           } catch {
           }
-          throw new Error("OCI " + x.response.status + ": " + detail.slice(0, 500));
+          const message = "\u53EF\u7528\u57DF " + adName + "\uFF1AOCI " + x.response.status + ": " + detail.slice(0, 500);
+          if (/capacity|outofhost|insufficientcapacity|out of host/i.test(message)) {
+            capacityErrors.push(message);
+            await writeTaskLog(env, task.id, task.account_id, "warn", message + "\uFF1B\u7EE7\u7EED\u5C1D\u8BD5\u4E0B\u4E00\u4E2A\u53EF\u7528\u57DF");
+            continue;
+          }
+          throw new Error(message);
         }
-        result = JSON.parse(x.text);
+        if (!result) throw new Error("\u6240\u6709\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF1B" + capacityErrors.join("\uFF1B"));
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p2.instanceId, p2.reservedIpId, p2.cidrList);
         if (p2.dnsRecord) {
