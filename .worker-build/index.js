@@ -20814,15 +20814,9 @@ async function handleOciFeatures(req, env) {
       if (action === "test" && req.method === "POST") {
         const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
-        await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), id).run();
-        let plan = null, planError = null;
-        try {
-          const cur = await env.DB.prepare("SELECT plan_type FROM oci_accounts WHERE id=?").bind(id).first();
-          plan = await detectAndStore(env, id, c, cur?.plan_type ?? null);
-        } catch (e) {
-          planError = e instanceof Error ? e.message : String(e);
-        }
-        return fjson({ ok: true, message: "OCI API \u7B7E\u540D\u8BA4\u8BC1\u6210\u529F", plan, planError });
+        const checkedAt = nowSec();
+        await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(checkedAt, checkedAt, id).run();
+        return fjson({ ok: true, message: "OCI API \u7B7E\u540D\u8BA4\u8BC1\u6210\u529F", checkedAt });
       }
       if (action === "detect-plan" && req.method === "POST") {
         try {
