@@ -178,3 +178,58 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 
 /* 任务状态胶囊：宽度比原来短 15%（68px → 58px），文字垂直居中 */
 .badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:58px;min-width:58px;height:24px;padding:0 0 2px;line-height:1;font-size:12px;text-align:center;vertical-align:middle}
+
+
+/* ===== 移动端适配：表格行卡片化，避免横向滚动 ===== */
+@media (max-width: 760px) {
+  html, body { min-width: 320px; width: 100%; overflow-x: hidden; }
+  .layout, .layout.sidebar-collapsed { display: block; min-height: 100dvh; }
+  .main { width: 100%; min-width: 0; }
+  .top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 7px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; }
+  .top .menu-btn { display: inline-flex; flex: 0 0 auto; }
+  .top .sidebar-toggle { display: none !important; }
+  .top select { flex: 1 1 140px; width: auto; min-width: 0; max-width: none; }
+  .top .sp { display: none; }
+  .top > .btn { flex: 0 0 auto; padding: 6px 9px; }
+  .page { width: 100%; max-width: 100%; min-width: 0; padding: 10px; overflow-x: clip; }
+  h1 { gap: 7px; font-size: 18px; }
+  h1 .btn { font-size: 12px; padding: 6px 9px; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .card { min-width: 0; padding: 11px; margin-bottom: 10px; }
+  .stat { font-size: 22px; }
+  .row { min-width: 0; }
+  .twrap { overflow: visible; border: 0; border-radius: 0; }
+  .twrap > table { display: block; width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0 9px; }
+  .twrap > table > thead { display: none; }
+  .twrap > table > tbody { display: grid; gap: 9px; width: 100%; }
+  .twrap > table > tbody > tr { display: block; min-width: 0; width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); box-shadow: var(--shadow); }
+  .twrap > table > tbody > tr > td { display: grid; grid-template-columns: minmax(78px, 30%) minmax(0, 1fr); gap: 8px; align-items: start; min-width: 0; width: 100%; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; word-break: break-word; }
+  .twrap > table > tbody > tr > td:last-child { border-bottom: 0; }
+  .twrap > table > tbody > tr > td::before { content: attr(data-label); color: var(--muted); font-size: 12px; line-height: 1.5; font-weight: 500; }
+  .twrap td .mono { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+  .twrap td .row { flex-wrap: wrap !important; white-space: normal !important; gap: 6px !important; min-width: 0 !important; }
+  .twrap td .btn { white-space: normal; max-width: 100%; }
+  .twrap td [style*="white-space:nowrap"] { white-space: normal !important; }
+  .ovl { place-items: end center; padding: 0; }
+  .dlg, .dlg.wide, .dlg.full, .dlg.detail, .dlg.compact { width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 16px 16px 0 0; margin: 0; }
+  .dlg header { padding: 12px 14px; }
+  .dlg .bd { min-width: 0; max-width: 100%; padding: 12px 14px; overflow-x: hidden; }
+  .dlg footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }
+  .dlg footer .btn { flex: 1 1 auto; justify-content: center; }
+  .fgrid { grid-template-columns: minmax(0, 1fr); }
+  .fgrid .full { grid-column: auto; }
+  .acct-detail { padding: 0; }
+  .acct-detail .kv-hero { margin: 14px 0 12px; padding-left: 0; }
+  .acct-detail .kv-row { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 11px 0; }
+  .launch-dialog { width: 100%; max-height: 94dvh; }
+  .launch-dialog .bd { padding: 9px; }
+  .launch-section { padding: 10px; }
+  .boot-template-grid { grid-template-columns: minmax(0, 1fr); }
+  .term, .logbox, .vnc { max-width: 100%; }
+  #toasts { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .toast { max-width: 100%; }
+}
+@media (max-width: 380px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .twrap > table > tbody > tr > td { grid-template-columns: minmax(68px, 28%) minmax(0, 1fr); gap: 6px; }
+}
