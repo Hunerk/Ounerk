@@ -1248,14 +1248,41 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const p = JSON.parse(task.payload_json || "{}");
       let result: any = null;
       if (task.task_type === "launch") {
-        const body = await buildLaunchBody(env, c, p, "Ounerk-" + task.id.slice(0, 6));
-        const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
-        if (!x.response.ok) {
-        let detail = x.text;
-        try { const parsed = JSON.parse(x.text); detail = parsed.message ? parsed.message + " [" + (parsed.code || "OCI") + "]" : x.text; } catch { /* keep raw OCI response */ }
-        throw new Error("OCI " + x.response.status + ": " + detail.slice(0, 500));
-      }
-        result = JSON.parse(x.text);
+        // 每次抢机都从 OCI Identity 动态读取本租户当前区域的全部可用域。
+        // 按 AD-1、AD-2、AD-3 顺序尝试；单 AD 区域自然只会执行一次。
+        const ads = await listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity");
+        const orderedAds = ads
+          .filter((ad: any) => typeof ad.name === "string" && ad.name)
+          .sort((a: any, b: any) => {
+            const ai = Number((a.name.match(/-AD-(\d+)$/i) || [])[1] || 999);
+            const bi = Number((b.name.match(/-AD-(\d+)$/i) || [])[1] || 999);
+            return ai - bi || a.name.localeCompare(b.name);
+          });
+        if (!orderedAds.length) throw new Error("OCI 未返回可用域列表，无法安全执行抢机任务");
+        const capacityErrors: string[] = [];
+        for (const ad of orderedAds) {
+          const adName = ad.name;
+          const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName }, "Ounerk-" + task.id.slice(0, 6));
+          const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
+          if (x.response.ok) {
+            result = JSON.parse(x.text);
+            await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adName + " 开机请求成功");
+            break;
+          }
+          let detail = x.text;
+          try {
+            const parsed = JSON.parse(x.text);
+            detail = parsed.message ? parsed.message + " [" + (parsed.code || "OCI") + "]" : x.text;
+          } catch { /* keep raw OCI response */ }
+          const message = "可用域 " + adName + "：OCI " + x.response.status + ": " + detail.slice(0, 500);
+          if (/capacity|outofhost|insufficientcapacity|out of host/i.test(message)) {
+            capacityErrors.push(message);
+            await writeTaskLog(env, task.id, task.account_id, "warn", message + "；继续尝试下一个可用域");
+            continue;
+          }
+          throw new Error(message);
+        }
+        if (!result) throw new Error("所有可用域均容量不足；" + capacityErrors.join("；"));
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p.instanceId, p.reservedIpId, p.cidrList);
         if (p.dnsRecord) {
