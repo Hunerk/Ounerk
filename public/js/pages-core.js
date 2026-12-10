@@ -155,20 +155,26 @@ export async function accounts(box) {
           const type = String(r.account_type || "").toUpperCase();
           const typeLabel = ACCOUNT_TYPE[type] || (type ? type : "未识别");
           const planLabel = ({ free: "免费账号", paid: "付费账号", trial: "试用账号", unknown: "方案未识别" })[r.plan_type || "unknown"];
-          const detail = (label, value) => h("div", { style: "display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:start;justify-content:start;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);text-align:left" },
-            h("span", { class: "muted", style: "text-align:left" }, label), h("span", { style: "text-align:left;overflow-wrap:anywhere;min-width:0" }, value || "未获取"));
+          const row = (label, value) => h("div", { class: "kv-row" }, h("span", { class: "kv-k" }, label), h("span", { class: "kv-v" }, value || "未获取"));
+          const utc = (iso) => { const d = new Date(iso || ""); return isNaN(d) ? null : h("span", null, d.toISOString().slice(0, 19).replace("T", " "), h("span", { class: "small muted" }, " UTC")); };
+          const address = () => {
+            const raw = r.registration_address || r.address; if (!raw) return null;
+            let o = null; try { o = JSON.parse(raw); } catch { /* 旧格式：逗号拼接字符串，原样显示 */ }
+            if (!o || typeof o !== "object") return String(raw);
+            return [o.country, o.city, [o.line1, o.line2, o.line3].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || null;
+          };
           return h("button", { class: "btn sm", style: "white-space:nowrap", onclick: () => modal({
             title: "账号详情",
-            size: "compact",
-            body: h("div", { class: "account-detail-content", style: "width:fit-content;max-width:min(520px,calc(100vw - 64px));text-align:left" },
-              h("h3", { style: "text-align:left;margin:0 0 8px" }, (r.name || "OCI 账号") + " · " + regionLabel(r.region)),
-              detail("账号类型与方案", typeLabel + "·" + planLabel),
-              detail("主区域", regionLabel(r.home_region || r.region)),
-              detail("注册时间", r.plan_time_start ? new Date(r.plan_time_start).toLocaleString("sv-SE") : "未获取"),
-              detail("订阅编号", r.subscription_plan_number || r.subscription_id || r.subscription_number),
-              detail("电子邮箱", r.email_address || r.email),
-              detail("注册地址", r.registration_address || r.address || "未获取"),
-              h("p", { class: "small muted" }, "订阅编号、邮箱及注册地址仅在 OCI 返回相应资料时显示；当前未获取的字段不会使用猜测值。"))
+            size: "detail",
+            body: h("div", { class: "acct-detail" },
+              h("div", { class: "small muted" }, (r.name || "OCI 账号") + " · " + regionLabel(r.region)),
+              h("div", { class: "kv-hero" }, h("div", { class: "small muted" }, "账号类型与方案"), h("div", { class: "kv-hero-val" }, typeLabel + " • " + planLabel)),
+              row("主区域", regionLabel(r.home_region || r.region)),
+              row("注册时间", utc(r.plan_time_start)),
+              row("订阅编号", r.subscription_plan_number || r.subscription_id || r.subscription_number),
+              row("电子邮箱", r.email_address || r.email),
+              row("注册地址", address())),
+            actions: [{ label: "关闭", run: (c) => c() }]
           }) }, typeLabel + "·" + planLabel);
         } },
         { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
@@ -186,7 +192,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
-    const pending = items.filter((r) => (!r.plan_checked_at || !r.subscription_plan_number || !r.email_address || !r.registration_address) && !planTried.has(r.id)).slice(0, 4);
+    const pending = items.filter((r) => (!r.plan_checked_at || !r.subscription_plan_number || !r.email_address || !r.registration_address || !String(r.registration_address).startsWith("{")) && !planTried.has(r.id)).slice(0, 4);
     if (pending.length) {
       pending.forEach((r) => planTried.add(r.id));
       Promise.all(pending.map((r) => api("/api/accounts/" + r.id + "/detect-plan", "POST").then((x) => x, (e) => { planErr.set(r.id, e?.message || String(e)); return null; })))
@@ -504,13 +510,35 @@ export async function instances(box) {
 
 /* ============================================================== 任务 */
 const TYPE = { launch: "开机", "change-ip": "换 IPv4", "change-ipv6": "IPv6", resize: "调整规格" };
+
+/* ============================================================== 新建换 IP 任务（任务页入口） */
+export async function changeIpTaskDialog() {
+  const ov = await api(acc() + "/overview");
+  const items = (ov.items || []).filter((i) => i.lifecycleState !== "TERMINATED");
+  if (!items.length) { toast("当前账号没有可用实例", "err"); return false; }
+  const v = await formDialog("新建换 IP 任务（需要子网路由与安全列表已放行）", [
+    { name: "instanceId", label: "实例", type: "select", options: items.map((i) => [i.id, i.displayName + (i.publicIp ? " · " + i.publicIp : " · 无公网 IP")]), full: true },
+    { name: "cidr", label: "目标 CIDR（每行一个，可空 = 换到任意新 IP 即算成功）", type: "textarea", placeholder: "140.238.0.0/16\n129.150.0.0/16", full: true },
+    { name: "reservedIpId", label: "改为绑定已有预留 IP（OCID，可空）", full: true },
+    { name: "dnsRecord", label: "成功后更新 Cloudflare DNS 记录（域名，可空）" }, { name: "zoneId", label: "Zone ID（可空，自动匹配）" },
+    { name: "proxied", label: "DNS 开启 Cloudflare 代理", type: "checkbox" },
+    { name: "interval", label: "重试间隔（秒，≥30）", type: "number", value: 60 }, { name: "targetCount", label: "需要成功的次数", type: "number", value: 1 }
+  ], { size: "wide", submit: "创建任务" });
+  if (!v) return false;
+  const inst = items.find((i) => i.id === v.instanceId);
+  const payload = { instanceId: v.instanceId, cidrList: String(v.cidr || "").split(/\s+/).filter(Boolean), reservedIpId: v.reservedIpId || undefined, dnsRecord: v.dnsRecord || undefined, zoneId: v.zoneId || undefined, proxied: !!v.proxied };
+  await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "change-ip", name: "换 IP " + (inst?.displayName || ""), payload, targetCount: Number(v.targetCount) || 1, intervalSec: Math.max(30, Number(v.interval) || 60) });
+  toast("换 IP 任务已创建，可在下方查看日志", "ok");
+  return true;
+}
+
 export async function tasks(box) {
   let timer, alive = true;
   const load = async () => {
     const [t] = await Promise.all([api("/api/tasks")]);
     if (!alive) return;
     const names = Object.fromEntries(store.accounts.map((a) => [a.id, a.name]));
-    mount(box, h("h1", null, "任务", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先选择账号", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "＋ 新建抢机任务"), h("button", { class: "btn", onclick: load }, "刷新")),
+    mount(box, h("h1", null, "开机 / 换 IP 任务", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先选择账号", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "＋ 新建抢机任务"), h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先选择账号", "err"); if (await changeIpTaskDialog()) load(); }) }, "＋ 新建换 IP 任务"), h("button", { class: "btn", onclick: load }, "刷新")),
       h("p", { class: "muted small" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"),
       table([{ title: "任务", render: (r) => h("div", { id: "task-target-" + r.id }, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " · " + (names[r.account_id] || short(r.account_id)))) },
         { title: "创建时间", render: (r) => r.created_at ? new Date(Number(r.created_at) * 1000).toLocaleString("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-" }, { title: "状态", render: (r) => r.status === "running" ? h("span", { class: "badge info task-running-badge" }, "running") : ociStatusBadge(r.status) }, { title: "进度", render: (r) => r.success_count + " / " + r.target_count + "（尝试 " + r.attempt_count + "）" },

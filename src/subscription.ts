@@ -62,12 +62,12 @@ export async function detectSubscription(c: AccountConfig): Promise<Subscription
     homeRegion: home,
     subscriptionPlanNumber: typeof s.subscriptionPlanNumber === "string" ? s.subscriptionPlanNumber : null,
     emailAddress: typeof s.billingAddress?.emailAddress === "string" ? s.billingAddress.emailAddress : null,
-    registrationAddress: s.billingAddress ? [
-      s.billingAddress.firstName, s.billingAddress.lastName,
-      s.billingAddress.line1, s.billingAddress.line2, s.billingAddress.line3,
-      s.billingAddress.city, s.billingAddress.state, s.billingAddress.postalCode,
-      s.billingAddress.country
-    ].filter((v: unknown) => typeof v === "string" && v.trim()).join(", ") || null : null
+    // 结构化保存，界面按“国家 · 城市 · 街道”展示；旧数据（逗号拼接字符串）会在下次打开账号页时自动重新识别
+    registrationAddress: s.billingAddress ? (() => {
+      const pick = (k: string) => (typeof s.billingAddress[k] === "string" && s.billingAddress[k].trim() ? s.billingAddress[k].trim() : undefined);
+      const o = { firstName: pick("firstName"), lastName: pick("lastName"), line1: pick("line1"), line2: pick("line2"), line3: pick("line3"), city: pick("city"), state: pick("state"), postalCode: pick("postalCode"), country: pick("country") };
+      return Object.values(o).some(Boolean) ? JSON.stringify(o) : null;
+    })() : null
   };
 }
 

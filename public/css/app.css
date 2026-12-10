@@ -165,3 +165,16 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .dlg.compact{width:fit-content;max-width:calc(100vw - 28px)}
 .dlg.compact .bd{width:fit-content;max-width:calc(100vw - 60px);box-sizing:border-box}
 .account-detail-content{width:fit-content;max-width:min(520px,calc(100vw - 64px));}
+
+/* 账号详情弹窗（参照 oci-helper-serverless 的布局） */
+.dlg.detail{width:min(600px,calc(100vw - 28px))}
+.acct-detail{padding:2px 6px 0}
+.acct-detail .kv-hero{margin:22px 0 14px;padding-left:22px}
+.acct-detail .kv-hero-val{font-size:18px;font-weight:700;margin-top:6px}
+.acct-detail .kv-row{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:start;padding:15px 0;border-bottom:1px solid var(--line);text-align:left}
+.acct-detail .kv-row:last-child{border-bottom:0}
+.acct-detail .kv-k{color:var(--muted)}
+.acct-detail .kv-v{min-width:0;overflow-wrap:anywhere}
+
+/* 任务状态胶囊：宽度比原来短 15%（68px → 58px），文字垂直居中 */
+.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:58px;min-width:58px;height:24px;padding:0 0 2px;line-height:1;font-size:12px;text-align:center;vertical-align:middle}
