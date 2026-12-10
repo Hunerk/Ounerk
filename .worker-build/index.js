@@ -23241,7 +23241,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
           h("button", { class: "btn sm", onclick: () => edit(r) }, "\u7F16\u8F91"),
           h("button", { class: "btn sm", onclick: () => clone(r) }, "\u514B\u9686"),
-          h("button", { class: "btn sm", onclick: () => compartments(r) }, "\u9009\u62E9\u533A\u95F4"),
+          h("button", { class: "btn sm", onclick: () => compartments(r) }, "\u533A\u95F4"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "\u8FD8\u6CA1\u6709 OCI \u8D26\u53F7\u3002\u70B9\u51FB\u300C\u6DFB\u52A0\u300D\uFF0C\u586B\u5199\u79DF\u6237 OCID\u3001\u7528\u6237 OCID\u3001\u6307\u7EB9\u3001Region \u4E0E\u79C1\u94A5\u3002" }));
@@ -23257,9 +23257,8 @@ export async function accounts(box) {
     delete v.importText;
     try {
       const created = await api("/api/accounts", "POST", v);
-      const t = await api("/api/accounts/" + created.id + "/test", "POST");
-      const pl = t.plan ? "\uFF0C\u5957\u9910\uFF1A" + ({ free: "\u514D\u8D39\u8D26\u53F7", paid: "\u5347\u7EA7\u8D26\u53F7" }[t.plan.appliedPlan] || "\u672A\u8BC6\u522B") + (t.plan.accountType ? "\uFF08" + (ACCOUNT_TYPE[t.plan.accountType] || t.plan.accountType) + "\uFF09" : "") : "";
-      toast("\u8D26\u53F7\u5DF2\u4FDD\u5B58\uFF0COCI \u8BA4\u8BC1\u6821\u9A8C\u6210\u529F" + pl, "ok");
+      await api("/api/accounts/" + created.id + "/test", "POST");
+      toast("\u8D26\u53F7\u5DF2\u4FDD\u5B58\uFF0COCI \u8BA4\u8BC1\u6821\u9A8C\u6210\u529F", "ok");
       await load(); await reloadAccounts();
     } catch (e) {
       toast("\u8D26\u53F7\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u81EA\u52A8\u6821\u9A8C\u672A\u901A\u8FC7\uFF1A" + (e?.message || String(e)), "err");
