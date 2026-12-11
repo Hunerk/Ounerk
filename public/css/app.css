@@ -261,3 +261,27 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .hv{text-align:right;font-variant-numeric:tabular-nums}
 .hbar .bar{height:12px}
 .filter-row label.f.wide{min-width:178px;flex:1 1 178px}
+
+/* 登录方式页签（root 密码 / SSH 密钥） */
+.seg{display:inline-flex;gap:3px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{border:0;background:transparent;padding:5px 14px;border-radius:8px;cursor:pointer;color:var(--muted);white-space:nowrap}
+.seg button.on{background:color-mix(in srgb,var(--info) 18%,var(--panel));color:var(--info);font-weight:600}
+.login-head{display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}
+.login-head>span{font-size:12px;color:var(--muted)}
+.login-row{display:flex;gap:8px}.login-row input{flex:1;min-width:0}.login-gen{flex:0 0 auto;justify-content:center}
+/* 直接开机：架构选择与提示 */
+.arch-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.arch-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;color:var(--text)}
+.arch-card span{font-size:12px;color:var(--muted)}
+.arch-card.on{border:2px solid var(--info);background:color-mix(in srgb,var(--info) 10%,var(--panel));padding:11px}
+.arch-card:disabled{opacity:.45;cursor:not-allowed}
+.card.soft{background:var(--panel2);box-shadow:none}
+.notice{background:color-mix(in srgb,var(--info) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--info) 35%,var(--line));border-radius:10px;padding:10px 12px;font-size:13px;margin-top:12px}
+/* 仪表盘 */
+.stat-card.alert{border-color:color-mix(in srgb,var(--err) 55%,var(--line))}
+.stat-card.alert .stat{color:var(--err)}
+.stat-sub{margin-top:2px}
+.alert-card{border-color:color-mix(in srgb,var(--warn) 60%,var(--line));background:color-mix(in srgb,var(--warn) 8%,var(--panel))}
+/* 设置页定位高亮 */
+.card.flash{outline:2px solid var(--brand);outline-offset:2px}
+@media(max-width:640px){.arch-grid{grid-template-columns:1fr}.login-row{flex-direction:column}.login-gen{width:100%}}

@@ -1,23 +1,156 @@
-import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, short, copyable, download, requireAccount, acc } from "./core.js";
+import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, fmtBytes, short, copyable, download, requireAccount, acc } from "./core.js";
 
 const reloadAccounts = () => window.__reloadAccounts?.();
 const ociStatusBadge = (status) => status === "valid" ? badge("有效", "ok") : stateBadge(status);
+const ALL_ADS = "__ALL__";
+/** 可用域显示短名：去掉租户前缀（dCsL:US-SANJOSE-1-AD-1 → US-SANJOSE-1-AD-1），提交仍用全名。 */
+const adShort = (name) => String(name || "").split(":").pop() || String(name || "");
+const PW_RE = /^[A-Za-z0-9!@#%^*_+=.,:-]{6,64}$/;
+
+/* 登录配置（root 密码 / SSH 密钥页签切换），开机对话框与直接开机共用。 */
+function loginConfig(prefill = {}, { pwHint = "通过 cloud-init 设置，并写入实例标签 root-password；长度 6-64" } = {}) {
+  const pw = h("input", { type: "text", placeholder: "请输入 root 密码", autocomplete: "off" });
+  pw.value = prefill.rootPassword || "";
+  if (!pw.value) api("/api/tools/random-password").then((r) => { if (!pw.value) pw.value = r.password; }).catch(() => { /* 允许手动填写 */ });
+  const key = h("textarea", { placeholder: "ssh-ed25519 AAAA… 或 ssh-rsa AAAA…" });
+  key.value = prefill.sshPublicKey || "";
+  let mode = key.value && !pw.value ? "key" : "pw";
+  const pwBox = h("div", null,
+    h("label", { class: "f" }, h("span", null, "root 密码 *"),
+      h("div", { class: "login-row" }, pw,
+        h("button", { type: "button", class: "btn login-gen", title: "随机生成", onclick: act(async () => { pw.value = (await api("/api/tools/random-password")).password; }) }, "随机生成"))),
+    h("div", { class: "small muted" }, pwHint));
+  const keyBox = h("div", null,
+    h("label", { class: "f" }, h("span", null, "SSH 公钥 *"), key),
+    h("div", { class: "row" }, h("button", { type: "button", class: "btn sm", onclick: act(async () => {
+      const k = await api("/api/tools/ssh-keypair", "POST"); key.value = k.publicKey;
+      download("ounerk_" + (prefill.nameForKey || "instance") + "_" + k.type + ".pem", k.privateKey, "text/plain");
+      toast("私钥已下载，请妥善保存（服务器不保留）", "ok");
+    }) }, "生成密钥对并下载私钥")),
+    h("div", { class: "small muted", style: "margin-top:6px" }, "粘贴已有 SSH 公钥，或点上方按钮生成新密钥对（私钥仅下载到本地，服务器不保留）。"));
+  const seg = h("div", { class: "seg" });
+  const sync = () => { pwBox.classList.toggle("hide", mode !== "pw"); keyBox.classList.toggle("hide", mode !== "key"); };
+  const renderSeg = () => mount(seg,
+    h("button", { type: "button", class: mode === "pw" ? "on" : "", onclick: () => { mode = "pw"; renderSeg(); sync(); } }, "root 密码"),
+    h("button", { type: "button", class: mode === "key" ? "on" : "", onclick: () => { mode = "key"; renderSeg(); sync(); } }, "SSH 密钥"));
+  renderSeg(); sync();
+  const el = h("div", null, h("div", { class: "login-head" }, h("span", null, "登录方式 *"), seg), pwBox, keyBox);
+  const collect = () => {
+    if (mode === "pw") {
+      const v = pw.value.trim();
+      if (!PW_RE.test(v)) throw new Error("root 密码需 6-64 位，仅允许字母数字及 !@#%^*_+=.,:-");
+      return { rootPassword: v };
+    }
+    const v = key.value.trim();
+    if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))\s+\S+/.test(v)) throw new Error("请填写有效的 SSH 公钥");
+    return { sshPublicKey: v };
+  };
+  return { el, collect };
+}
+
+/** 拉取某 Shape 兼容的 Ubuntu 官方镜像并按版本去重（与开机对话框相同的展示口径）。 */
+async function loadUbuntuImages(base, shape) {
+  const d = await api(base + "/images?" + new URLSearchParams({ shape }));
+  const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+  const latest = new Map();
+  const candidates = [...(d.items || [])].sort((a, b) => new Date(b.timeCreated || 0).getTime() - new Date(a.timeCreated || 0).getTime());
+  for (const image of candidates) {
+    const name = String(image.displayName || "").trim();
+    if (!name || /GPU|OKE|Cloud-Developer/i.test(name)) continue;
+    if (!/ubuntu/i.test(String(image.operatingSystem || "") + " " + name)) continue;
+    const version = name.match(/Ubuntu[-_ ](\d{2}\.\d{2})/i)?.[1] || String(image.operatingSystemVersion || "").match(/^(\d{2}\.\d{2})$/)?.[1];
+    if (!version) continue;
+    const minimal = /minimal/i.test(name);
+    const flavor = minimal && /aarch64|arm64/i.test(name) ? "minimal-arm64" : minimal ? "minimal" : "standard";
+    const k = version + "|" + flavor;
+    if (!latest.has(k)) latest.set(k, { id: image.id, version, flavor, label: "Canonical Ubuntu " + version + (flavor === "minimal-arm64" ? " Minimal aarch64" : flavor === "minimal" ? " Minimal" : "") });
+  }
+  const order = { standard: 0, minimal: 1, "minimal-arm64": 2 };
+  return [...latest.values()].sort((a, b) => collator.compare(a.version, b.version) || (order[a.flavor] ?? 9) - (order[b.flavor] ?? 9) || collator.compare(a.label, b.label));
+}
 
 /* ============================================================== 仪表盘 */
 export async function dashboard(box) {
   const [a, t, l] = await Promise.all([api("/api/accounts"), api("/api/tasks"), api("/api/logs/tail")]);
   const tasks = t.items || [], accounts = a.items || [];
-  const running = tasks.filter((x) => x.status === "running").length;
-  const stat = (n, label, href) => h("a", { href, class: "card", style: "text-decoration:none;color:inherit" }, h("div", { class: "stat" }, n), h("div", { class: "muted" }, label));
-  mount(box, h("h1", null, "仪表盘"),
+  const names = Object.fromEntries(accounts.map((x) => [x.id, x.name]));
+  const running = tasks.filter((x) => x.status === "running");
+  const runningLaunch = running.filter((x) => x.task_type === "launch");
+  const failed = tasks.filter((x) => x.status === "failed");
+  const completed = tasks.filter((x) => x.status === "completed");
+  const valid = accounts.filter((x) => x.status === "valid");
+  const invalid = accounts.filter((x) => x.status && x.status !== "valid");
+  const cur = accounts.find((x) => x.id === store.accountId) || accounts[0];
+  const stat = (n, label, href, sub, kind = "") => h("a", { href, class: "card stat-card " + kind, style: "text-decoration:none;color:inherit" },
+    h("div", { class: "stat" }, n), h("div", { class: "muted" }, label), sub ? h("div", { class: "small muted stat-sub" }, sub) : null);
+  const trafficBox = h("div", null, h("div", { class: "card muted" }, "本月流量加载中…"));
+  const costBox = h("div", null, h("div", { class: "card muted" }, "本月费用加载中…"));
+  const planLabel = (r) => ({ free: "Free Tier", trial: "Trial", paid: "Pay As You Go / Paid", unknown: "需手动设置" }[r.plan_type || "unknown"] || "需手动设置");
+  mount(box, h("h1", null, "仪表盘", cur ? h("span", { class: "small muted", style: "font-weight:400" }, "当前账号：" + cur.name + "（" + (regionLabel(cur.home_region || cur.region) || cur.region) + "）") : null),
     h("div", { class: "grid" },
-      stat(accounts.length, "OCI 账号", "#/accounts"), stat(running, "运行中的任务", "#/tasks"),
-      stat(tasks.filter((x) => x.status === "completed").length, "已完成任务", "#/tasks"), stat(tasks.filter((x) => x.status === "failed").length, "失败任务", "#/tasks")),
-    h("h2", null, "账号状态"),
-    table([{ title: "名称", key: "name" }, { title: "区域", key: "region" }, { title: "套餐", render: (r) => ({ free: "Free Tier", trial: "Trial", paid: "Pay As You Go / Paid", unknown: "需手动设置" }[r.plan_type || "unknown"] || "需手动设置") },
-      { title: "状态", render: (r) => ociStatusBadge(r.status) }, { title: "最近检测", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "尚未添加 OCI 账号，点击左侧「OCI 账号」开始。" }),
+      stat(accounts.length, "OCI 账号", "#/accounts", valid.length + " 个有效" + (invalid.length ? " · " + invalid.length + " 个异常" : "")),
+      stat(running.length, "运行中的任务", "#/tasks", runningLaunch.length + " 个抢机任务进行中"),
+      stat(completed.length, "已完成任务", "#/tasks"),
+      stat(failed.length, "失败任务", "#/tasks", failed.length ? "需要处理" : "暂无失败", failed.length ? "alert" : "")),
+    failed.length ? h("div", { class: "card alert-card" }, h("b", null, "有 " + failed.length + " 个任务失败"),
+      h("div", { class: "small", style: "margin-top:6px" }, failed.slice(0, 3).map((x) => h("div", null, (names[x.account_id] || "未知账号") + " · " + x.name + "：" + short(x.last_error || x.last_message || "", 70)))),
+      h("div", { style: "margin-top:8px" }, h("a", { href: "#/tasks" }, "去任务页处理 →"))) : null,
+    h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "快捷入口"),
+      h("div", { class: "row" },
+        h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先在右上角选择账号", "err"); if (await launchDialog({ mode: "task" })) dashboard(box); }) }, "＋ 新建抢机任务"),
+        h("button", { class: "btn", onclick: () => { if (!cur) return toast("请先添加 OCI 账号", "err"); directBootDialog(cur, () => dashboard(box)); } }, "直接开机"),
+        h("a", { class: "btn", href: "#/instances" }, "实例管理"),
+        h("a", { class: "btn", href: "#/dns" }, "Cloudflare DNS"),
+        h("a", { class: "btn", href: "#/settings" }, "系统设置"),
+        h("a", { class: "btn", href: "#/tasks" }, "任务列表"))),
+    h("div", { class: "grid" }, trafficBox, costBox),
+    h("h2", null, "运行中的抢机任务"),
+    table([{ title: "任务", render: (r) => h("div", null, h("b", null, r.name), h("div", { class: "small muted" }, names[r.account_id] || short(r.account_id))) },
+      { title: "进度", render: (r) => r.success_count + " / " + r.target_count + "（尝试 " + r.attempt_count + "）" },
+      { title: "间隔", render: (r) => r.interval_sec + "s" },
+      { title: "下次执行", render: (r) => fmtTime(r.next_run_at) },
+      { title: "最近消息", render: (r) => h("span", { class: "small", title: r.last_error || "" }, short(r.last_message || "-", 40)) },
+      { title: "", render: (r) => h("a", { class: "btn sm", href: "#/tasks?taskId=" + encodeURIComponent(r.id) }, "查看") }], runningLaunch, { empty: "暂无运行中的抢机任务，点击上方「新建抢机任务」开始。" }),
+    h("h2", null, "账号健康"),
+    table([{ title: "名称", key: "name" }, { title: "区域", render: (r) => regionLabel(r.home_region || r.region) || r.region }, { title: "套餐", render: planLabel },
+      { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
+      { title: "最近检测", render: (r) => fmtTime(r.last_checked_at) }], accounts, { empty: "尚未添加 OCI 账号，点击左侧「OCI 账号」开始。" }),
     h("h2", null, "最近日志"),
     table([{ title: "时间", render: (r) => fmtTime(r.created_at) }, { title: "级别", render: (r) => stateBadge(r.level) }, { title: "内容", key: "message" }], (l.items || []).slice(-10).reverse(), { empty: "暂无日志" }));
+  if (!cur) {
+    mount(trafficBox, h("div", { class: "card muted" }, "添加 OCI 账号后这里显示本月流量额度。"));
+    mount(costBox, h("div", { class: "card muted" }, "添加 OCI 账号后这里显示本月费用概览。"));
+    return;
+  }
+  const base = "/api/accounts/" + cur.id;
+  (async () => {
+    try {
+      const now = new Date(); const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      const d = await api(base + "/traffic", "POST", { interval: "1d", start: start.toISOString(), end: now.toISOString() });
+      const used = d.totals?.outboundBytes || 0, FREE = 10e12, pct = Math.min(100, (used / FREE) * 100);
+      const daysIn = new Date(now.getUTCFullYear(), now.getUTCMonth() + 1, 0).getDate(), elapsed = Math.max(1, now.getUTCDate() - 1 + now.getUTCHours() / 24);
+      const proj = (used / elapsed) * daysIn, tone = pct >= 90 ? "err" : pct >= 70 ? "warn" : "ok";
+      mount(trafficBox, h("div", { class: "card" },
+        h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("span", { class: "badge " + tone }, pct.toFixed(1) + "%")),
+        h("div", { class: "progress " + tone }, h("i", { style: "width:" + pct.toFixed(2) + "%" })),
+        h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "已用 " + fmtBytes(used) + " / 免费额度 10 TB"), h("span", null, "预计月底 " + fmtBytes(proj))),
+        h("div", { style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "流量统计 →"))));
+    } catch (e) { mount(trafficBox, h("div", { class: "card muted" }, "本月流量获取失败：" + e.message)); }
+  })();
+  (async () => {
+    try {
+      const today = new Date(); const ymd = (d) => d.toISOString().slice(0, 10);
+      const d = await api(base + "/cost", "POST", { report: "service", granularity: "TOTAL", queryType: "COST", startDate: ymd(new Date(today.getFullYear(), today.getMonth(), 1)), endDate: ymd(today) });
+      const rows = d.rows || [];
+      const total = rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
+      const top = [...rows].sort((x, y) => (Number(y.amount) || 0) - (Number(x.amount) || 0))[0];
+      const money = (v) => (d.currency ? d.currency + " " : "") + Number(v || 0).toFixed(2);
+      mount(costBox, h("div", { class: "card" },
+        h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("span", { class: "badge " + (total > 0 ? "warn" : "ok") }, rows.length ? money(total) : "无记录")),
+        h("div", { class: "small muted", style: "margin-top:6px" }, rows.length ? ("最高项：" + (top?.label || "-") + " " + money(top?.amount) + " · 共 " + rows.length + " 项") : "本月暂无费用记录（Free Tier 常见）。"),
+        h("div", { style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →"))));
+    } catch (e) { mount(costBox, h("div", { class: "card muted" }, "本月费用获取失败：" + e.message)); }
+  })();
 }
 
 /* ============================================================== OCI 账号 */
@@ -190,6 +323,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
+        { title: "直接开机", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "直接开机") },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
     const pending = items.filter((r) => (!r.plan_checked_at || !r.subscription_plan_number || !r.email_address || !r.registration_address || !String(r.registration_address).startsWith("{")) && !planTried.has(r.id)).slice(0, 4);
@@ -237,6 +371,85 @@ export async function accounts(box) {
   await load();
 }
 
+/* ============================================================== 直接开机（批量开机弹窗） */
+async function directBootDialog(account, onDone) {
+  const base = "/api/accounts/" + account.id;
+  let opt;
+  try { opt = await api(base + "/launch-options"); } catch (e) { fail(e); return; }
+  const shapes = [...new Set((opt.shapes || []).map((x) => x.shape))];
+  const armShape = shapes.find((x) => /VM\.Standard\.A1\.Flex/i.test(x)) || "";
+  const amdShape = shapes.find((x) => /VM\.Standard\.E2\.1\.Micro/i.test(x)) || "";
+  let arch = armShape ? "arm" : "amd";
+  const shapeOf = () => (arch === "arm" ? armShape : amdShape);
+  const region = account.home_region || account.region || "";
+  const ocpus = h("input", { type: "number", value: "1", min: "1", max: "2" });
+  const mem = h("input", { type: "number", value: "6", min: "1", max: "12" });
+  const imageSel = h("select", null);
+  const login = loginConfig({}, { pwHint: "所有实例统一使用该密码，可点右侧随机生成；通过 cloud-init 设置，并写入实例标签 root-password；长度 6-64" });
+  const archCards = h("div", { class: "arch-grid" });
+  const syncSpec = () => { const amd = arch === "amd"; ocpus.disabled = amd; mem.disabled = amd; if (amd) { ocpus.value = "1"; mem.value = "1"; } };
+  const refreshImages = async () => {
+    mount(imageSel, h("option", { value: "" }, "加载中…"));
+    try {
+      const items = await loadUbuntuImages(base, shapeOf());
+      if (!items.length) { mount(imageSel, h("option", { value: "" }, "当前架构没有兼容的 Ubuntu 镜像")); return; }
+      const def = items.find((i) => i.label === "Canonical Ubuntu 22.04") || items[items.length - 1];
+      mount(imageSel, items.map((i) => h("option", { value: i.id, selected: i.id === def.id }, i.label)));
+    } catch (e) { mount(imageSel, h("option", { value: "" }, "加载失败：" + e.message)); }
+  };
+  const renderArch = () => mount(archCards,
+    h("button", { type: "button", class: "arch-card" + (arch === "arm" ? " on" : ""), disabled: !armShape, onclick: () => { arch = "arm"; renderArch(); syncSpec(); refreshImages(); } },
+      h("strong", null, "ARM · A1.Flex"), h("span", null, armShape ? "免费额度最多 2 OCPU / 12GB" : "当前账号不可用")),
+    h("button", { type: "button", class: "arch-card" + (arch === "amd" ? " on" : ""), disabled: !amdShape, onclick: () => { arch = "amd"; renderArch(); syncSpec(); refreshImages(); } },
+      h("strong", null, "AMD · E2.1.Micro"), h("span", null, amdShape ? "固定 1 OCPU / 1GB" : "当前账号不可用")));
+  renderArch(); syncSpec(); refreshImages();
+  const body = h("div", { class: "launch-form" },
+    h("p", { class: "small muted", style: "margin-top:0" }, "每个配置开一台免费实例"),
+    h("div", { class: "card soft" }, h("div", { class: "small muted" }, "已选配置（区域默认各配置的主区）"),
+      h("div", { style: "margin-top:6px" }, h("span", { class: "chip static" }, (regionLabel(region) || region) + " " + region))),
+    h("label", { class: "f" }, h("span", null, "系统镜像"), imageSel),
+    h("label", { class: "f" }, h("span", null, "架构（仅免费） *"), archCards),
+    h("div", { class: "fgrid" },
+      h("label", { class: "f" }, h("span", null, "OCPU"), ocpus, h("span", { class: "small muted" }, "1-2")),
+      h("label", { class: "f" }, h("span", null, "内存 (GB)"), mem, h("span", { class: "small muted" }, "1-12"))),
+    login.el,
+    h("div", { class: "notice" }, "每个配置使用其主区；网络取该区域第一个子网（公有优先），没有子网时自动创建默认网络。"));
+  modal({ title: "批量开机 · 1 个配置", size: "wide launch-dialog", body, actions: [
+    { label: "关闭", run: (c) => c() },
+    { label: "开始开机（1 个配置）", cls: "pri", run: async (c) => {
+      const shape = shapeOf();
+      if (!shape) throw new Error("当前账号没有可用的免费 Shape");
+      if (!imageSel.value) throw new Error("请选择系统镜像");
+      const oc = Number(ocpus.value), mm = Number(mem.value);
+      if (arch === "arm" && (!(oc >= 1 && oc <= 2) || !(mm >= 1 && mm <= 12))) throw new Error("ARM 免费规格：OCPU 1-2，内存 1-12 GB");
+      const cred = login.collect();
+      const subs = (opt.subnets || []).filter((x) => !x.lifecycleState || x.lifecycleState === "AVAILABLE");
+      const pub = subs.find((x) => !x.prohibitPublicIpOnVnic && !x.availabilityDomain) || subs.find((x) => !x.prohibitPublicIpOnVnic) || subs[0];
+      let subnetId = pub?.id || "";
+      if (!subnetId) {
+        const r = await api(base + "/ensure-network", "POST");
+        subnetId = r.subnet?.id || "";
+        toast(r.created ? "已自动创建默认网络" : "已选用可用子网", "ok");
+      }
+      if (!subnetId) throw new Error("没有可用子网且自动创建网络失败");
+      const payload = { availabilityDomain: ALL_ADS, shape, imageId: imageSel.value, subnetId,
+        displayName: "ounerk-free-" + Math.random().toString(36).slice(2, 6), bootVolumeSizeInGBs: 50, assignPublicIp: true, assignIpv6: false, ...cred };
+      if (arch === "arm") { payload.ocpus = oc; payload.memoryInGBs = mm; }
+      try {
+        await api(base + "/instances", "POST", payload);
+        toast("开机请求已提交，OCI 正在创建实例", "ok");
+      } catch (e) {
+        if (!/capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(e?.message || String(e))) throw e;
+        if (await confirmBox("当前区域所有可用域均容量不足。是否转为抢机任务，容量释放后自动开机？", { danger: false, label: "转为抢机任务" })) {
+          await api("/api/tasks", "POST", { accountId: account.id, taskType: "launch", name: "抢机 " + payload.displayName, payload, targetCount: 1, intervalSec: 60 });
+          toast("已转为抢机任务，可在任务页查看日志", "ok");
+        } else { toast("已取消，可稍后再试或改用抢机任务", "err"); return; }
+      }
+      c(); onDone && onDone();
+    } }
+  ] });
+}
+
 /* ============================================================== 开机对话框（实例页与任务页共用） */
 export async function launchDialog(prefill = {}) {
   const [opt, ] = await Promise.all([api(acc() + "/launch-options")]);
@@ -271,7 +484,7 @@ export async function launchDialog(prefill = {}) {
   const inp = (v = "", type = "text", ph = "") => h("input", { type, value: v, placeholder: ph });
   S.mode = sel([["now", "立即创建一次"], ["task", "抢机任务（循环重试直到成功）"]], prefill.mode || "now");
   S.name = inp(prefill.displayName || "ounerk-" + Math.random().toString(36).slice(2, 6));
-  S.ad = sel(ads.map((a) => [a, a]), prefill.availabilityDomain);
+  S.ad = sel([[ALL_ADS, "全部可用域（轮询）"], ...ads.map((a) => [a, adShort(a)])], prefill.availabilityDomain || (prefill.mode === "task" ? ALL_ADS : ads[0]));
   S.shape = sel(shapes.map((s) => [s, shapeOptionLabel(s)]), prefill.shape || shapes.find((s) => /A1\.Flex/.test(s)) || shapes[0]);
   S.ocpus = inp(prefill.ocpus || 4, "number"); S.mem = inp(prefill.memoryInGBs || 24, "number");
   S.boot = inp(prefill.bootVolumeSizeInGBs || 50, "number");
@@ -279,9 +492,7 @@ export async function launchDialog(prefill = {}) {
   S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "全部镜像（含自定义）"]], "Canonical Ubuntu");
   S.image = h("select", null);
   S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
-  S.key = h("textarea", { placeholder: "ssh-ed25519 AAAA…（可留空，仅用密码登录时）" }); S.key.value = prefill.sshPublicKey || "";
-  S.pw = inp(prefill.rootPassword || "", "text", "可选：设置 root 密码（8-64 位）");
-  if (!prefill.rootPassword) { try { S.pw.value = (await api("/api/tools/random-password")).password; } catch { /* allow manual password entry */ } }
+  const login = loginConfig({ ...prefill, nameForKey: S.name.value });
   S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = true;
   S.interval = inp(60, "number"); S.count = inp(1, "number");
   S.dayGap = inp("", "text", "例如 1-8，留空全天");
@@ -363,16 +574,12 @@ export async function launchDialog(prefill = {}) {
     const r = await api(acc() + "/ensure-network", "POST");
     const sn = r.subnet; mount(S.subnet, h("option", { value: sn.id }, sn.displayName + " (" + sn.cidrBlock + ")")); toast(r.created ? "已自动创建 VCN 与子网" : "已有可用公网子网", "ok");
   }) }, "没有子网？自动创建网络");
-  const keyBtn = h("button", { class: "btn sm", onclick: act(async () => {
-    const k = await api("/api/tools/ssh-keypair", "POST"); S.key.value = k.publicKey;
-    download("ounerk_" + S.name.value + "_" + k.type + ".pem", k.privateKey, "text/plain"); toast("私钥已下载，请妥善保存（服务器不保留）", "ok");
-  }) }, "生成密钥对并下载私钥");
-  const pwBtn = h("button", { class: "btn sm", onclick: act(async () => { S.pw.value = (await api("/api/tools/random-password")).password; }) }, "随机密码");
   const section = (title, hint, content) => h("section", { class: "launch-section" },
     h("div", { class: "launch-section-head" }, h("strong", null, title), hint ? h("span", { class: "small muted" }, hint) : null), content);
   const body = h("div", { class: "launch-form" },
     section("任务设置", "选择立即创建或持续重试", h("div", { class: "fgrid" },
-      lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count))),
+      lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count)),
+      h("div", { class: "small muted", style: "margin-top:4px" }, "可用域显示已去掉租户前缀；选择「全部可用域（轮询）」时，抢机任务会按顺序轮询该区域所有可用域，容量不足自动换下一个。")),
     section("选择实例模板", "可按需自定义 CPU、内存与引导卷容量，再设置系统镜像、数量和开机时间。", h("div", null,
       templateCards, h("div", { class:"fgrid boot-custom-shape" }, lab("Shape（可手动选择）", S.shape), h("div", { class:"full boot-disk-presets" }, h("div", { class:"small muted" }, "引导卷容量（GB） · 免费账号 200 GB 参考额度"), bootQuota ? h("div", { class:"small muted" }, "云端实时已用 "+bootQuota.usedStorageGb+" GB · 参考剩余 "+bootQuota.remainingFreeGb+" GB / 200 GB") : h("div", { class:"small muted" }, "暂时无法读取云端引导卷用量"), h("div", { class:"launch-presets" }, ...[47,50,100,150,200].map(v=>h("button",{type:"button",class:"btn sm",onclick:()=>{S.boot.value=v;renderTemplateCards();}},v+" GB"))), lab("自定义容量",S.boot)), flexRows))),
     section("抢机策略", "仅在抢机任务模式下生效；容量不足时按间隔自动重试", taskRows),
@@ -381,11 +588,7 @@ export async function launchDialog(prefill = {}) {
       h("div", { class: "full row launch-tools" }, netBtn),
       h("label", { class: "f" }, h("div", { class: "row" }, S.pub, "分配公网 IPv4")),
       h("label", { class: "f" }, h("div", { class: "row" }, S.ipv6, "分配 IPv6")))),
-    section("登录配置", "已自动生成初始密码，可查看并复制；也可手动修改。", h("div", { class: "fgrid" },
-      lab("SSH 公钥", S.key, "full"),
-      h("div", { class: "full row launch-tools" }, keyBtn),
-      lab("自动生成的初始密码", S.pw, "full"),
-      h("div", { class: "full row launch-tools" }, pwBtn, h("span", { class: "small muted" }, "密码通过 cloud-init 配置，请妥善保存")))));
+    section("登录配置", "选择 root 密码或 SSH 密钥登录；root 密码已自动生成，可修改或随机生成。", login.el));
   
   renderTemplateCards(); refreshShape(); refreshMode();
   return new Promise((resolve) => {
@@ -393,8 +596,9 @@ export async function launchDialog(prefill = {}) {
     modal({ title: prefill.mode === "task" ? "新建抢机任务" : "创建 OCI 实例", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
       actions: [{ label: "取消", run: (c) => { done = true; resolve(false); c(); } }, { label: S.mode.value === "task" ? "创建抢机任务" : "提交创建", cls: "pri", run: async (c) => {
         const flex = /\.Flex$/i.test(S.shape.value);
+        const cred = login.collect();
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
-          bootVolumeSizeInGBs: Number(S.boot.value), sshPublicKey: S.key.value.trim() || undefined, rootPassword: S.pw.value || undefined, dayGap: S.dayGap.value.trim(),
+          bootVolumeSizeInGBs: Number(S.boot.value), ...cred, dayGap: S.dayGap.value.trim(),
           assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked };
         if (!payload.displayName) throw new Error("请输入实例名称");
         if (!payload.availabilityDomain || !payload.shape) throw new Error("请选择可用域和 Shape");
@@ -408,7 +612,7 @@ export async function launchDialog(prefill = {}) {
             await api(acc() + "/instances", "POST", payload);
             toast("OCI 已接受创建请求", "ok");
           } catch (e) {
-            if (!/out of host capacity|outofhostcapacity|insufficientcapacity|capacity/i.test(e?.message || String(e))) throw e;
+            if (!/out of host capacity|outofhostcapacity|insufficientcapacity|capacity|容量不足/i.test(e?.message || String(e))) throw e;
             await createRetryTask();
             toast("当前 OCI 主机容量不足，已自动转为抢机任务，稍后按间隔重试", "ok");
           }

@@ -134,7 +134,7 @@ export async function consolePage(box) {
 /* ============================================================== Cloudflare DNS */
 export async function dns(box) {
   const st = await api("/api/dns/status");
-  if (!st.configured) { mount(box, h("h1", null, "Cloudflare DNS"), h("div", { class: "card empty" }, "尚未配置 Cloudflare API Token（需 Zone:DNS 编辑权限）。", h("div", null, h("a", { href: "#/settings" }, "前往系统设置")))); return; }
+  if (!st.configured) { mount(box, h("h1", null, "Cloudflare DNS"), h("div", { class: "card empty" }, "尚未配置 Cloudflare API Token（需 Zone:DNS 编辑权限）。", h("div", null, h("a", { href: "#/settings?focus=cloudflare" }, "前往系统设置")))); return; }
   const zones = (await api("/api/dns/zones")).items; let zid = zones[0]?.id;
   const load = async () => {
     const d = await api("/api/dns/zones/" + zid + "/records");
@@ -207,10 +207,23 @@ export async function settings(box) {
       if (v) { await api("/api/system/totp/disable", "POST", { code: v.code }); toast("已关闭", "ok"); settings(box); }
     }
   };
+  const SECRET_KEYS = ["telegram.bot_token", "telegram.chat_id", "cloudflare.api_token"];
+  const collectSecrets = () => { const b = {}; for (const k of SECRET_KEYS) { const el = document.getElementById("s-" + k); const v = el ? el.value.trim() : ""; if (v) b[k] = v; } return b; };
+  const cfConfigured = !!sec.items["cloudflare.api_token"];
+  const cfTestOut = h("div", { class: "small muted", style: "margin-top:8px" }, cfConfigured ? "已保存 Token，可点「测试连接」验证 Zone 是否可达。" : "尚未配置 Token：填写后点「测试连接」验证，再点「保存 Cloudflare 设置」。");
+  const cfCard = h("div", { class: "card", id: "settings-cloudflare" }, h("h2", { style: "margin-top:0" }, "Cloudflare DNS ", cfConfigured ? badge("已配置", "ok") : badge("未配置", "warn")),
+    h("p", { class: "small muted" }, "用于 Cloudflare DNS 记录管理与换 IP 后自动同步 DNS。Token 需要 Zone:DNS 编辑权限（Cloudflare 控制台 → 我的个人资料 → API 令牌 → 创建令牌 → 编辑区域 DNS）。"),
+    h("div", { class: "fgrid" }, h("div", { class: "full" }, field("Cloudflare API Token", "cloudflare.api_token", "需 Zone.DNS 编辑权限"))),
+    h("div", { class: "row" },
+      h("button", { class: "btn pri", onclick: act(async () => { const b = collectSecrets(); if (!b["cloudflare.api_token"] && !cfConfigured) throw new Error("请先填写 Cloudflare API Token"); await api("/api/system/secrets", "PUT", b); toast("Cloudflare 设置已保存", "ok"); settings(box); }) }, "保存 Cloudflare 设置"),
+      h("button", { class: "btn", onclick: act(async () => { const el = document.getElementById("s-cloudflare.api_token"); const t = el ? el.value.trim() : ""; const r = await api("/api/dns/test", "POST", t ? { token: t } : {}); cfTestOut.textContent = "连接成功：可访问 " + r.zoneCount + " 个 Zone" + (r.zones?.length ? "（" + r.zones.map((z) => z.name).join("、") + "）" : "（该 Token 下没有 Zone，请检查权限范围）"); toast("Cloudflare 连接测试成功", "ok"); }) }, "测试连接"),
+      h("a", { class: "btn", href: "#/dns" }, "打开 Cloudflare DNS")),
+    cfTestOut);
   mount(box, h("h1", null, "系统设置"),
+    cfCard,
     h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "通知与集成"),
-      h("div", { class: "fgrid" }, field("Telegram Bot Token", "telegram.bot_token", "123456:ABC…"), field("Telegram Chat ID", "telegram.chat_id", "例如 123456789"), h("div", { class: "full" }, field("Cloudflare API Token（DNS 管理 / 换 IP 同步）", "cloudflare.api_token", "需 Zone.DNS 编辑权限"))),
-      h("div", { class: "row" }, h("button", { class: "btn pri", onclick: act(async () => { const b = {}; for (const k of Object.keys(sec.items)) { const v = document.getElementById("s-" + k).value.trim(); if (v) b[k] = v; } await api("/api/system/secrets", "PUT", b); toast("已保存", "ok"); settings(box); }) }, "保存"),
+      h("div", { class: "fgrid" }, field("Telegram Bot Token", "telegram.bot_token", "123456:ABC…"), field("Telegram Chat ID", "telegram.chat_id", "例如 123456789")),
+      h("div", { class: "row" }, h("button", { class: "btn pri", onclick: act(async () => { await api("/api/system/secrets", "PUT", collectSecrets()); toast("已保存", "ok"); settings(box); }) }, "保存"),
         h("button", { class: "btn", onclick: act(async () => { await api("/api/notifications/test", "POST"); }, { ok: "测试消息已发送" }) }, "发送测试通知"))),
     h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "登录二步验证（TOTP）"), h("p", null, tp.enabled ? badge("已启用", "ok") : badge("未启用", "warn")), h("button", { class: "btn", onclick: act(totp) }, tp.enabled ? "关闭 TOTP" : "启用 TOTP")),
     h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "备份与恢复"),
@@ -219,4 +232,10 @@ export async function settings(box) {
         h("button", { class: "btn", onclick: () => { const i = h("input", { type: "file", accept: ".json" }); i.onchange = act(async () => { const r = await api("/api/backup/import", "POST", JSON.parse(await i.files[0].text())); toast("恢复完成：" + JSON.stringify(r), "ok"); window.__reloadAccounts?.(); }); i.click(); } }, "导入备份"))),
     h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "关于"), h("p", null, "Ounerk v" + meta.version, " · ", meta.tunnels ? badge("SSH/VNC 隧道可用", "ok") : badge("缺少 Durable Object 绑定", "err")),
       h("p", { class: "small muted" }, "面板密码、会话密钥、加密密钥是 Worker Secret，不能在此修改。请到 Cloudflare 控制台 → Workers → ounerk → Settings → Variables and Secrets 修改（修改 KEY_ENCRYPTION_SECRET 会使已保存的 OCI 私钥无法解密）。")));
+  if ((location.hash.split("?")[1] || "").includes("focus=cloudflare")) {
+    cfCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    cfCard.classList.add("flash");
+    setTimeout(() => cfCard.classList.remove("flash"), 2400);
+    document.getElementById("s-cloudflare.api_token")?.focus();
+  }
 }

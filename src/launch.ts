@@ -8,7 +8,7 @@ export type LaunchPayload = {
   rootPassword?: string; rootPasswordEnc?: { ciphertext: string; iv: string };
 };
 
-const PASSWORD_RE = /^[A-Za-z0-9!@#%^*_+=.,:-]{8,64}$/;
+const PASSWORD_RE = /^[A-Za-z0-9!@#%^*_+=.,:-]{6,64}$/;
 
 export function validRootPassword(p: string) {
   return PASSWORD_RE.test(p);
@@ -17,7 +17,7 @@ export function validRootPassword(p: string) {
 /** 把明文 rootPassword 替换为加密后的 rootPasswordEnc，避免明文写入 D1 的任务 payload。 */
 export async function sealLaunchPayload(env: FeatureEnv, payload: Record<string, any>) {
   if (payload && typeof payload.rootPassword === "string" && payload.rootPassword) {
-    if (!validRootPassword(payload.rootPassword)) throw new Error("root 密码需 8-64 位，仅允许字母数字及 !@#%^*_+=.,:-");
+    if (!validRootPassword(payload.rootPassword)) throw new Error("root 密码需 6-64 位，仅允许字母数字及 !@#%^*_+=.,:-");
     payload.rootPasswordEnc = await seal(env, payload.rootPassword);
   }
   delete payload.rootPassword;
@@ -66,8 +66,10 @@ export async function buildLaunchBody(env: FeatureEnv, c: AccountConfig, p: Laun
   let password = p.rootPassword || "";
   if (!password && p.rootPasswordEnc) password = await unseal(env, p.rootPasswordEnc.ciphertext, p.rootPasswordEnc.iv);
   if (password) {
-    if (!validRootPassword(password)) throw new Error("root 密码需 8-64 位，仅允许字母数字及 !@#%^*_+=.,:-");
+    if (!validRootPassword(password)) throw new Error("root 密码需 6-64 位，仅允许字母数字及 !@#%^*_+=.,:-");
     body.metadata.user_data = b64e(new TextEncoder().encode(cloudInit(password)));
+    // 与参考实现一致：把 root 密码写入实例自由标签，方便在 OCI 控制台核对。
+    body.freeformTags = { ...(body.freeformTags || {}), "root-password": password };
   }
   if (!Object.keys(body.metadata).length) delete body.metadata;
   return body;

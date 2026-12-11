@@ -163,6 +163,75 @@ export async function listAll(c: AccountConfig, path: string, service = "iaas") 
   }
   return out;
 }
+/* ------------------------------------------------------------ 开机：可用域选择与轮询 */
+/** 全部可用域的特殊值：前端下拉与任务 payload 共用。 */
+export const ALL_AVAILABILITY_DOMAINS = "__ALL__";
+/** 显示用短名：去掉租户前缀（如 dCsL:US-SANJOSE-1-AD-1 → US-SANJOSE-1-AD-1）。 */
+export const adShortName = (name: string) => String(name || "").split(":").pop() || String(name || "");
+export async function listOrderedAds(c: AccountConfig): Promise<string[]> {
+  const ads = await listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity");
+  return ads
+    .filter((ad: any) => typeof ad.name === "string" && ad.name)
+    .map((ad: any) => ad.name as string)
+    .sort((a: string, b: string) => {
+      const ai = Number((a.match(/-AD-(\d+)$/i) || [])[1] || 999);
+      const bi = Number((b.match(/-AD-(\d+)$/i) || [])[1] || 999);
+      return ai - bi || a.localeCompare(b);
+    });
+}
+/** 按 payload 的可用域选择解析要尝试的 AD 列表：指定单个 AD 时只试该 AD；__ALL__ 或未指定（旧任务）时轮询全部。 */
+export async function resolveLaunchAds(c: AccountConfig, requested?: string, subnetId?: string): Promise<string[]> {
+  const all = await listOrderedAds(c);
+  if (!all.length) throw new Error("OCI 未返回可用域列表，无法安全执行开机");
+  const want = String(requested || "").trim();
+  let ads: string[];
+  if (!want || want === ALL_AVAILABILITY_DOMAINS) ads = all;
+  else if (all.includes(want)) ads = [want];
+  else throw new Error("可用域 " + adShortName(want) + " 不在当前区域的可用域列表中 [InvalidParameter]");
+  // AD 专属子网只能在所属 AD 建实例：轮询时把尝试范围收窄到该 AD，避免拿它试其他 AD 得到非容量错误而误判失败。
+  if (subnetId) {
+    try {
+      const x = await signedRequest(c, "GET", "/20160918/subnets/" + encodeURIComponent(subnetId));
+      if (x.response.ok) {
+        const subnetAd = JSON.parse(x.text)?.availabilityDomain;
+        if (subnetAd) {
+          if (!ads.includes(subnetAd)) throw new Error("所选子网属于可用域 " + adShortName(subnetAd) + "，与所选可用域不一致 [InvalidParameter]");
+          ads = [subnetAd];
+        }
+      }
+    } catch (e) { if (e instanceof Error && e.message.includes("所选子网属于可用域")) throw e; /* 子网查询失败时按原 AD 列表继续 */ }
+  }
+  return ads;
+}
+export function ociErrorDetail(x: { response: { status: number }; text: string }): string {
+  let detail = x.text;
+  try {
+    const parsed = JSON.parse(x.text);
+    detail = parsed.message ? parsed.message + " [" + (parsed.code || "OCI") + "]" : x.text;
+  } catch { /* keep raw OCI response */ }
+  return "OCI " + x.response.status + ": " + detail.slice(0, 500);
+}
+export const isCapacityError = (message: string) => /capacity|outofhost|insufficientcapacity|out of host/i.test(message);
+/**
+ * 按 AD 列表逐个尝试开机：容量不足时换下一个 AD，非容量错误立即抛出。
+ * 全部 AD 容量不足时抛出包含“所有可用域均容量不足”的错误，供上层按间隔重试或转抢机任务。
+ */
+export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], onCapacity?: (adName: string, message: string) => Promise<void>) {
+  const capacityErrors: string[] = [];
+  for (const adName of ads) {
+    const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName }, fallbackName);
+    const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
+    if (x.response.ok) return { item: JSON.parse(x.text), adName };
+    const message = "可用域 " + adShortName(adName) + "：" + ociErrorDetail(x);
+    if (isCapacityError(message)) {
+      capacityErrors.push(message);
+      if (onCapacity) await onCapacity(adName, message);
+      continue;
+    }
+    throw new Error(message);
+  }
+  throw new Error((ads.length > 1 ? "所有可用域均容量不足；" : "容量不足；") + capacityErrors.join("；"));
+}
 export async function writeTaskLog(env: FeatureEnv, taskId: string | null, accountId: string | null, level: string, message: string, detail?: string) {
   await env.DB.prepare("INSERT INTO task_logs(task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?)")
     .bind(taskId, accountId, level, message, detail || null, nowSec()).run();
@@ -304,6 +373,21 @@ export async function changeIPv6(c: AccountConfig, iid: string, enable: boolean)
 async function handleDns(env: FeatureEnv, req: Request, u: URL): Promise<Response | null> {
   const token = await secretGet(env, "cloudflare.api_token");
   if (u.pathname === "/api/dns/status" && req.method === "GET") return fjson({ configured: !!token });
+  if (u.pathname === "/api/dns/test" && req.method === "POST") {
+    // 测试连接：优先用请求里带的新 Token（保存前验证），否则用已保存的 Token；只读列 Zone，不修改任何记录。
+    const b = await req.json().catch(() => ({})) as any;
+    const useToken = (typeof b?.token === "string" && b.token.trim()) ? b.token.trim() : token;
+    if (!useToken) return fjson({ error: "请先填写 Cloudflare API Token" }, 400);
+    try {
+      const r = await fetch("https://api.cloudflare.com/client/v4/zones?per_page=100&order=name", {
+        headers: { authorization: "Bearer " + useToken, "content-type": "application/json" }
+      });
+      const d = await r.json().catch(() => ({})) as any;
+      if (!r.ok || d.success === false) return fjson({ error: d.errors?.map((x: any) => x.message).join("; ") || ("Cloudflare API " + r.status) }, 400);
+      const zones = (d.result || []).map((x: any) => ({ id: x.id, name: x.name, status: x.status }));
+      return fjson({ ok: true, zoneCount: zones.length, zones });
+    } catch (e) { return fjson({ error: errText(e) }, 400); }
+  }
   if (!u.pathname.startsWith("/api/dns/")) return null;
   if (!token) return fjson({ error: "请先在系统设置中配置 Cloudflare API Token" }, 400);
   const cf = async (path: string, method = "GET", body?: unknown) => {
@@ -443,11 +527,13 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       if (action === "instances" && req.method === "POST") {
         const b = await req.json() as any;
         if (!b.displayName) return fjson({ error: "实例名称必填" }, 400);
-        const body = await buildLaunchBody(env, c, b, "Ounerk-instance");
-        const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
-        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 700) }, 502);
-        const item = JSON.parse(x.text); await audit(env, "INSTANCE_CREATE", item.id, { shape: b.shape, displayName: b.displayName });
-        return fjson({ item }, 202);
+        try {
+          // availabilityDomain 为 __ALL__ 时按顺序轮询全部可用域；指定单个 AD 时只试该 AD。
+          const ads = await resolveLaunchAds(c, b.availabilityDomain, b.subnetId);
+          const launched = await launchAcrossAds(env, c, b, "Ounerk-instance", ads);
+          await audit(env, "INSTANCE_CREATE", launched.item.id, { shape: b.shape, displayName: b.displayName, availabilityDomain: launched.adName });
+          return fjson({ item: launched.item, availabilityDomain: launched.adName }, 202);
+        } catch (e) { return fjson({ error: errText(e) }, 502); }
       }
       if (action === "instances" && req.method === "GET") {
         const items = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=100");
@@ -1193,58 +1279,13 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const p = JSON.parse(task.payload_json || "{}");
       let result: any = null;
       if (task.task_type === "launch") {
-        // 从 OCI Identity 动态读取当前区域实际可用域；只有多个 AD 时才逐个切换。
-        const ads = await listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity");
-        const orderedAds = ads
-          .filter((ad: any) => typeof ad.name === "string" && ad.name)
-          .sort((a: any, b: any) => {
-            const ai = Number((a.name.match(/-AD-(\d+)$/i) || [])[1] || 999);
-            const bi = Number((b.name.match(/-AD-(\d+)$/i) || [])[1] || 999);
-            return ai - bi || a.name.localeCompare(b.name);
-          });
-        if (!orderedAds.length) throw new Error("OCI 未返回可用域列表，无法安全执行抢机任务");
-
-        // 单 AD 区域保持原有行为：只请求一次，不产生切换 AD 的日志。
-        if (orderedAds.length === 1) {
-          const adName = orderedAds[0].name;
-          const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName }, "Ounerk-" + task.id.slice(0, 6));
-          const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
-          if (!x.response.ok) {
-            let detail = x.text;
-            try {
-              const parsed = JSON.parse(x.text);
-              detail = parsed.message ? parsed.message + " [" + (parsed.code || "OCI") + "]" : x.text;
-            } catch { /* keep raw OCI response */ }
-            throw new Error("OCI " + x.response.status + ": " + detail.slice(0, 500));
-          }
-          result = JSON.parse(x.text);
-          await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adName + " 开机请求成功");
-        } else {
-          const capacityErrors: string[] = [];
-          for (const ad of orderedAds) {
-            const adName = ad.name;
-            const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName }, "Ounerk-" + task.id.slice(0, 6));
-            const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
-            if (x.response.ok) {
-              result = JSON.parse(x.text);
-              await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adName + " 开机请求成功");
-              break;
-            }
-            let detail = x.text;
-            try {
-              const parsed = JSON.parse(x.text);
-              detail = parsed.message ? parsed.message + " [" + (parsed.code || "OCI") + "]" : x.text;
-            } catch { /* keep raw OCI response */ }
-            const message = "可用域 " + adName + "：OCI " + x.response.status + ": " + detail.slice(0, 500);
-            if (/capacity|outofhost|insufficientcapacity|out of host/i.test(message)) {
-              capacityErrors.push(message);
-              await writeTaskLog(env, task.id, task.account_id, "warn", message + "；继续尝试下一个可用域");
-              continue;
-            }
-            throw new Error(message);
-          }
-          if (!result) throw new Error("所有可用域均容量不足；" + capacityErrors.join("；"));
-        }
+        // 尊重任务的可用域选择：指定单个 AD 时只试该 AD；__ALL__（或旧任务未指定）时按 AD 顺序轮询全部可用域。
+        const ads = await resolveLaunchAds(c, p.availabilityDomain, p.subnetId);
+        const launched = await launchAcrossAds(env, c, p, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message) => {
+          await writeTaskLog(env, task.id, task.account_id, "warn", message + (ads.length > 1 ? "；继续尝试下一个可用域" : ""));
+        });
+        result = launched.item;
+        await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adShortName(launched.adName) + " 开机请求成功");
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p.instanceId, p.reservedIpId, p.cidrList);
         if (p.dnsRecord) {
@@ -1281,7 +1322,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const message = errText(e);
       const attempts = Number(task.attempt_count || 0) + 1;
       const interval = Math.max(30, Number(task.interval_sec || 60));
-      const capacity = /capacity|outofhost|insufficientcapacity|out of host/i.test(message);
+      const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
       const throttled = /TooManyRequests|\b429\b|rate/i.test(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity;
       // 容量不足按用户设定的间隔稳定重试（抢机场景）；限流和其他错误才指数退避
