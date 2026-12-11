@@ -869,7 +869,7 @@ export async function tasks(box) {
     if (r.task_type === "change-ip" && s.dnsRecord) chips.push(h("span", { class: "task-chip" }, "DNS " + s.dnsRecord));
     const msg = r.last_error || r.last_message || "";
     return h("div", { class: "card task-card" + (r.id === targetId ? " task-highlight" : ""), id: "task-target-" + r.id },
-      h("div", { class: "task-card-head" }, h("span", { class: "task-name", title: r.name }, r.name), badge(stLabel, (stKind ? stKind + " " : "") + "task-status-badge")),
+      h("div", { class: "task-card-head" }, h("span", { class: "task-name", title: r.name }, r.name), r.created_at ? h("span", { class: "small muted", title: "创建时间" }, fmtDateTime(r.created_at)) : null, badge(stLabel, (stKind ? stKind + " " : "") + "task-status-badge")),
       h("div", { class: "task-meta", title: metaParts.join(" · ") }, metaParts.join(" · ")),
       h("div", { class: "task-progress-row" }, h("span", null, (isLaunch ? "已开机 " : "已完成 ") + done + "/" + total), h("span", null, pct + "%")),
       h("div", { class: "task-progress " + progKind }, h("i", { style: "width:" + pct + "%" })),
