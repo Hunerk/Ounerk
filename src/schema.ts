@@ -10,6 +10,8 @@ let initialized = false;
 export async function ensureSchema(db: D1Database): Promise<void> {
   if (initialized) return;
   await db.batch(SCHEMA_STATEMENTS.map((s) => db.prepare(s)));
+  // 面板设置（面板密码哈希等）：与 migrations/0007_panel_settings.sql 一致
+  await db.prepare("CREATE TABLE IF NOT EXISTS panel_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
   // Upgrade existing D1 schemas without losing account metadata.
   for (const column of ["subscription_plan_number TEXT", "email_address TEXT", "registration_address TEXT"]) {
     try { await db.prepare("ALTER TABLE oci_account_meta ADD COLUMN " + column).run(); }

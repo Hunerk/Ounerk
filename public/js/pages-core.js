@@ -744,45 +744,205 @@ export async function changeIpTaskDialog() {
 }
 
 export async function tasks(box) {
-  let timer, alive = true;
-  const load = async () => {
-    const [t] = await Promise.all([api("/api/tasks")]);
-    if (!alive) return;
-    const names = Object.fromEntries(store.accounts.map((a) => [a.id, a.name]));
-    mount(box, h("h1", null, "开机 / 换 IP 任务", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先选择账号", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "＋ 新建抢机任务"), h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先选择账号", "err"); if (await changeIpTaskDialog()) load(); }) }, "＋ 新建换 IP 任务"), h("button", { class: "btn", onclick: load }, "刷新")),
-      h("p", { class: "muted small" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"),
-      table([{ title: "任务", render: (r) => h("div", { id: "task-target-" + r.id }, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " · " + (names[r.account_id] || short(r.account_id)))) },
-        { title: "创建时间", render: (r) => r.created_at ? new Date(Number(r.created_at) * 1000).toLocaleString("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-" }, { title: "状态", render: (r) => r.status === "running" ? h("span", { class: "badge info task-running-badge" }, "running") : ociStatusBadge(r.status) }, { title: "进度", render: (r) => r.success_count + " / " + r.target_count + "（尝试 " + r.attempt_count + "）" },
-        { title: "间隔", render: (r) => r.interval_sec + "s" }, { title: "下次", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
-        { title: "最近消息", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
-        { title: "操作", render: (r) => h("div", { class: "row" },
-          h("button", { class: "btn sm", onclick: () => logs(r) }, "日志"),
-          r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "暂停") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "继续"),
-          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("已排队，下一轮 Cron 执行", "ok"); load(); }) }, "立即执行"),
-          r.task_type === "launch" ? h("button", { class: "btn sm", onclick: act(async () => {
-            const d = await api("/api/tasks/" + r.id);
-            store.accountId = r.account_id;
-            if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
-          }) }, "编辑") : null,
-          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除任务？")) { await api("/api/tasks/" + r.id, "DELETE"); load(); } }) }, "删除")) }],
-        t.items, { empty: "暂无任务。" }));
-    const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
-    if (targetId) {
-      const target = document.getElementById("task-target-" + targetId);
-      if (target) { target.scrollIntoView({ behavior: "smooth", block: "center" }); target.style.outline = "2px solid var(--accent)"; target.style.outlineOffset = "5px"; }
-    }
-    timer = setTimeout(load, 15000);
+  const PAGE_SIZE = 10, REFRESH_MS = 10000;
+  const TABS = [["launch", "抢机任务"], ["change", "换IP任务"], ["resize", "配置升降"]];
+  const STATUS = { running: ["运行中", "info"], paused: ["已暂停", "warn"], completed: ["已完成", "ok"], failed: ["已失败", "err"] };
+  const TRASH_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7m4 4v6m4-6v6"/></svg>';
+  const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
+  let timer = null, alive = true, loading = false, initialized = false, loadError = "";
+  let allItems = [], tab = "launch", accountFilter = "", page = 1, lastRefresh = null, targetScrolled = false, accSig = null, accOptionsSig = null;
+
+  const tabOf = (r) => r.task_type === "launch" ? "launch" : r.task_type === "resize" ? "resize" : "change";
+  const accountOf = (id) => store.accounts.find((a) => a.id === id);
+  const pad = (n) => String(n).padStart(2, "0");
+  const fmtClock = (d) => d ? pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) : "--:--:--";
+  const fmtDateTime = (sec) => { if (!sec) return "-"; const d = new Date(Number(sec) * 1000); return isNaN(d) ? "-" : d.getFullYear() + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getDate()) + " " + fmtClock(d); };
+  const filtered = () => allItems.filter((r) => tabOf(r) === tab && (!accountFilter || r.account_id === accountFilter));
+
+  const accSel = h("select", { class: "task-acc-sel", onchange: (e) => { accountFilter = e.target.value; page = 1; render(); } });
+  const refreshBtn = h("button", { class: "btn", onclick: () => load({ manual: true }) }, "刷新");
+  const newBtn = h("button", { class: "btn pri", onclick: act(() => onNew()) }, "＋ 新建抢机任务");
+  const tabsBar = h("div", { class: "tabs task-tabs" });
+  const statusLine = h("div", { class: "task-status small muted" });
+  const grid = h("div", { class: "task-grid" });
+  const pager = h("div", { class: "task-pager" });
+  mount(box, h("h1", null, "任务管理"), h("div", { class: "page-sub" }, "抢机 / 换 IP / 实时日志"),
+    h("div", { class: "task-toolbar" },
+      h("label", { class: "task-acc" }, h("span", { class: "small muted" }, "OCI 配置"), accSel),
+      h("span", { style: "flex:1" }), refreshBtn,
+      h("button", { class: "btn", onclick: () => openLogs({ title: "实时日志", showTask: true }) }, "实时日志"), newBtn),
+    tabsBar, statusLine, grid, pager,
+    h("p", { class: "muted small", style: "margin-top:14px" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"));
+
+  const updateRefreshBtn = () => { refreshBtn.disabled = loading; mount(refreshBtn, loading ? h("span", { class: "spin" }) : null, loading ? "刷新中…" : "刷新"); };
+  // 单一计时器：每次调度前先清除旧的，页面清理时再清除，避免叠加。
+  const schedule = () => { clearTimeout(timer); if (alive) timer = setTimeout(() => load(), REFRESH_MS); };
+  const load = async ({ manual = false } = {}) => {
+    if (!alive || loading) return false; // 防并发重入：进行中时重复触发直接跳过
+    loading = true; updateRefreshBtn();
+    try {
+      const [t, a] = await Promise.all([api("/api/tasks"), api("/api/accounts").catch(() => null)]);
+      if (!alive) return false;
+      allItems = t.items || [];
+      if (a?.items) {
+        const sig = a.items.map((x) => x.id + "|" + x.name + "|" + (x.region || "")).join(",");
+        if (sig !== accSig) { accSig = sig; store.accounts = a.items; window.__refreshAccountSelect?.(); }
+      }
+      lastRefresh = new Date(); loadError = "";
+      if (!initialized) { initState(); initialized = true; }
+      render();
+      if (manual) toast("已刷新", "ok");
+      return true;
+    } catch (e) {
+      if (alive) { loadError = e?.message || String(e); toast("刷新失败：" + loadError, "err"); if (!initialized) render(); }
+      return false; // 失败保留现有列表，不清空
+    } finally { loading = false; if (alive) updateRefreshBtn(); schedule(); }
   };
-  const logs = (r) => {
-    const pre = h("div", { class: "logbox" }); let after = 0, stop = false;
-    const m = modal({ title: "任务日志 — " + r.name, size: "wide", body: pre, onClose: () => { stop = true; } });
+  const initState = () => {
+    accountFilter = store.accounts.some((a) => a.id === store.accountId) ? store.accountId : "";
+    const target = targetId ? allItems.find((r) => r.id === targetId) : null;
+    if (target) {
+      tab = tabOf(target); accountFilter = store.accounts.some((a) => a.id === target.account_id) ? target.account_id : "";
+      const idx = filtered().findIndex((r) => r.id === targetId);
+      if (idx >= 0) page = Math.floor(idx / PAGE_SIZE) + 1;
+    }
+  };
+  const onNew = async () => {
+    if (tab === "resize") { if (accountFilter) { store.accountId = accountFilter; reloadAccounts(); } location.hash = "#/instances"; return; }
+    const target = accountFilter || store.accountId;
+    if (!target) return toast("请先选择账号", "err");
+    if (store.accountId !== target) { store.accountId = target; reloadAccounts(); }
+    if (tab === "launch") { if (await launchDialog({ mode: "task" })) load(); }
+    else if (await changeIpTaskDialog()) load();
+  };
+
+  const card = (r) => {
+    const s = r.summary || {};
+    const acc = accountOf(r.account_id);
+    const [stLabel, stKind] = STATUS[r.status] || [r.status || "-", ""];
+    const isLaunch = r.task_type === "launch";
+    const total = Math.max(0, Number(r.target_count) || 0), done = Math.max(0, Number(r.success_count) || 0);
+    const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
+    const progKind = r.status === "completed" ? "ok" : r.status === "failed" ? "err" : r.status === "paused" ? "warn" : "";
+    const instanceLabel = s.instanceName || (s.instanceId ? short(s.instanceId, 10) : "");
+    const metaParts = [acc?.name || short(r.account_id), acc ? (regionLabel(acc.home_region || acc.region) || acc.region) : "", isLaunch ? (s.shape || "") : (instanceLabel || TYPE[r.task_type] || r.task_type)].filter(Boolean);
+    const specText = () => {
+      if (isLaunch) {
+        if (/E2\.1\.Micro/i.test(s.shape || "")) return "1C / 1G";
+        if (s.ocpus != null || s.memoryInGBs != null) return (s.ocpus ?? "-") + "C / " + (s.memoryInGBs ?? "-") + "G";
+        return s.shape ? short(s.shape, 22) : "规格未知";
+      }
+      if (r.task_type === "resize") {
+        if (s.ocpus != null || s.memoryInGBs != null) return "新规格 " + (s.ocpus ?? "-") + "C / " + (s.memoryInGBs ?? "-") + "G";
+        return s.shape ? "新规格 " + short(s.shape, 20) : "规格不变";
+      }
+      if (r.task_type === "change-ipv6") return "IPv6 " + (s.enabled === false ? "停用" : "启用");
+      if (s.hasReservedIp) return "绑定预留 IP";
+      return s.cidrList?.length ? "目标网段 " + s.cidrList.length + " 段" : "任意新 IP";
+    };
+    const chips = [h("span", { class: "task-chip", title: s.shape || "" }, specText())];
+    if (isLaunch) {
+      if (s.bootVolumeSizeInGBs != null) chips.push(h("span", { class: "task-chip" }, "磁盘 " + s.bootVolumeSizeInGBs + "G"));
+      chips.push(h("span", { class: "task-chip" }, "可用域 " + (!s.availabilityDomain || s.availabilityDomain === ALL_ADS ? "全部（轮询）" : adShort(s.availabilityDomain))));
+    }
+    chips.push(h("span", { class: "task-chip" }, "间隔 " + r.interval_sec + "s"));
+    chips.push(h("span", { class: "task-chip" }, "尝试 " + (r.attempt_count || 0) + " 次"));
+    chips.push(h("span", { class: "task-chip" }, isLaunch ? (s.loginMethod === "root" ? "root 密码" : s.loginMethod === "ssh" ? "SSH 密钥" : "登录方式未记录") : (TYPE[r.task_type] || r.task_type)));
+    if (r.task_type === "change-ip" && s.cidrList?.length) chips.push(h("span", { class: "task-chip", title: s.cidrList.join("\n") }, s.cidrList[0] + (s.cidrList.length > 1 ? " 等" : "")));
+    if (r.task_type === "change-ip" && s.dnsRecord) chips.push(h("span", { class: "task-chip" }, "DNS " + s.dnsRecord));
+    const msg = r.last_error || r.last_message || "";
+    return h("div", { class: "card task-card" + (r.id === targetId ? " task-highlight" : ""), id: "task-target-" + r.id },
+      h("div", { class: "task-card-head" }, h("span", { class: "task-name", title: r.name }, r.name), badge(stLabel, (stKind ? stKind + " " : "") + "task-status-badge")),
+      h("div", { class: "task-meta", title: metaParts.join(" · ") }, metaParts.join(" · ")),
+      h("div", { class: "task-progress-row" }, h("span", null, (isLaunch ? "已开机 " : "已完成 ") + done + "/" + total), h("span", null, pct + "%")),
+      h("div", { class: "task-progress " + progKind }, h("i", { style: "width:" + pct + "%" })),
+      h("div", { class: "task-chips" }, chips),
+      h("div", { class: "task-msg" + (r.last_error ? " err" : ""), title: msg }, msg ? short(msg, 140) : "暂无消息"),
+      r.status === "running" ? h("div", { class: "task-next" }, "下次 " + fmtDateTime(r.next_run_at)) : null,
+      h("div", { class: "task-actions" },
+        h("button", { class: "btn sm pri", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("已排队，下一轮 Cron 执行", "ok"); load(); }) }, "立即执行"),
+        h("button", { class: "btn sm", onclick: () => openLogs({ title: "任务日志 — " + r.name, taskId: r.id }) }, "日志"),
+        r.status === "running"
+          ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); toast("已暂停", "ok"); load(); }) }, "暂停")
+          : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); toast("已恢复", "ok"); load(); }) }, "恢复"),
+        isLaunch ? h("button", { class: "btn sm", onclick: act(async () => {
+          const d = await api("/api/tasks/" + r.id);
+          store.accountId = r.account_id; reloadAccounts();
+          if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
+        }) }, "编辑") : null,
+        h("button", { class: "btn sm dan task-del", title: "删除任务", "aria-label": "删除任务", html: TRASH_SVG, onclick: act(async () => { if (await confirmBox("删除任务「" + r.name + "」？")) { await api("/api/tasks/" + r.id, "DELETE"); toast("已删除", "ok"); load(); } }) })));
+  };
+
+  const emptyText = () => {
+    const scope = accountFilter ? "该账号下" : "";
+    return tab === "launch" ? scope + "暂无抢机任务，点击「新建抢机任务」开始。"
+      : tab === "change" ? scope + "暂无换 IP 任务，点击「新建换 IP 任务」开始。"
+      : scope + "暂无配置升降任务，可在实例页「调整规格」时勾选创建循环任务。";
+  };
+  const render = () => {
+    // 账号列表未变化时不重建下拉选项，避免自动刷新打断正在打开的下拉框。
+    const optSig = store.accounts.map((a) => a.id + "|" + a.name + "|" + (a.region || "")).join(",");
+    if (optSig !== accOptionsSig) {
+      accOptionsSig = optSig;
+      mount(accSel, h("option", { value: "" }, "全部账号"),
+        store.accounts.map((a) => h("option", { value: a.id }, a.name + " · " + (regionLabel(a.home_region || a.region) || a.region || ""))));
+    }
+    accSel.value = accountFilter;
+    mount(tabsBar, TABS.map(([k, l]) => h("button", { class: k === tab ? "on" : "", onclick: () => { if (tab !== k) { tab = k; page = 1; render(); } } }, l)));
+    newBtn.textContent = tab === "launch" ? "＋ 新建抢机任务" : tab === "change" ? "＋ 新建换 IP 任务" : "去实例页调整规格";
+    const list = filtered();
+    const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    if (page > pages) page = pages;
+    if (page < 1) page = 1;
+    const pageItems = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const runningOnPage = pageItems.filter((r) => r.status === "running").length;
+    statusLine.textContent = !initialized ? (loadError ? "加载失败：" + loadError : "加载中…")
+      : "本页 " + runningOnPage + " 个运行中 · 共 " + list.length + " 个任务 · 每 10s 刷新 · 上次刷新 " + fmtClock(lastRefresh);
+    if (!initialized && loadError) mount(grid, h("div", { class: "card empty" }, "任务加载失败：" + loadError, h("div", { style: "margin-top:10px" }, h("button", { class: "btn", onclick: () => load({ manual: true }) }, "重试"))));
+    else if (!initialized) mount(grid, h("div", { class: "empty" }, h("span", { class: "spin" })));
+    else if (!pageItems.length) mount(grid, h("div", { class: "card empty" }, emptyText()));
+    else mount(grid, pageItems.map(card));
+    if (list.length) mount(pager, h("span", { class: "small muted" }, "共 " + list.length + " 个任务 · " + PAGE_SIZE + "/页"),
+      h("button", { class: "btn sm", disabled: page <= 1, onclick: () => { page--; render(); } }, "上一页"),
+      h("span", { class: "small muted" }, "第 " + page + "/" + pages + " 页"),
+      h("button", { class: "btn sm", disabled: page >= pages, onclick: () => { page++; render(); } }, "下一页"));
+    else mount(pager);
+    if (targetId && !targetScrolled) {
+      const el = document.getElementById("task-target-" + targetId);
+      if (el) { targetScrolled = true; el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+    }
+  };
+
+  const openLogs = ({ title, taskId = "", showTask = false }) => {
+    const pre = h("div", { class: "logbox" });
+    const waiting = h("div", null, "等待日志…"); pre.append(waiting);
+    let after = 0, stop = false, paused = false, fetching = false, logTimer = null;
+    const pauseBtn = h("button", { class: "btn sm", onclick: () => { paused = !paused; pauseBtn.textContent = paused ? "继续" : "暂停"; if (!paused) tick(); } }, "暂停");
+    const body = h("div", null, h("div", { class: "row", style: "margin-bottom:8px" }, pauseBtn, h("span", { class: "small muted" }, (showTask ? "全部任务日志" : "单任务日志") + " · 每 2.5 秒刷新")), pre);
+    modal({ title, size: "wide", body, onClose: () => { stop = true; clearTimeout(logTimer); } });
+    const nameOf = (id) => allItems.find((x) => x.id === id)?.name || (id ? short(id, 8) : "系统");
     const tick = async () => {
-      if (stop) return;
-      try { const d = await api("/api/logs/tail?taskId=" + r.id + "&after=" + after); for (const l of d.items) { after = Math.max(after, l.id); pre.append(h("div", { class: l.level === "error" ? "e" : l.level === "warn" ? "w" : l.level === "success" ? "s" : "" }, fmtTime(l.created_at) + "  [" + l.level + "]  " + l.message + (l.detail ? "  " + l.detail.slice(0, 200) : ""))); } if (d.items.length) pre.scrollTop = pre.scrollHeight; } catch { /* ignore */ }
-      setTimeout(tick, 2500);
+      if (stop || paused || fetching) return;
+      fetching = true;
+      try {
+        const d = await api("/api/logs/tail?after=" + after + (taskId ? "&taskId=" + encodeURIComponent(taskId) : ""));
+        const items = d.items || [];
+        if (items.length) waiting.remove();
+        for (const l of items) {
+          after = Math.max(after, l.id);
+          pre.append(h("div", { class: l.level === "error" ? "e" : l.level === "warn" ? "w" : l.level === "success" ? "s" : "" },
+            fmtTime(l.created_at) + "  [" + l.level + "]" + (showTask ? " [" + nameOf(l.task_id) + "]" : "") + "  " + l.message + (l.detail ? "  " + String(l.detail).slice(0, 200) : "")));
+        }
+        while (pre.childNodes.length > 600) pre.firstChild.remove();
+        if (items.length) pre.scrollTop = pre.scrollHeight;
+      } catch { /* 忽略单次失败，下一轮继续 */ }
+      fetching = false;
+      if (!stop && !paused) { clearTimeout(logTimer); logTimer = setTimeout(tick, 2500); }
     };
     tick();
   };
+
+  render();
   await load();
   return () => { alive = false; clearTimeout(timer); };
 }

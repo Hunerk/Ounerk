@@ -194,7 +194,7 @@ export async function logs(box) {
 
 /* ============================================================== 设置 */
 export async function settings(box) {
-  const [tp, sec, meta] = await Promise.all([api("/api/system/totp"), api("/api/system/secrets"), api("/api/meta")]);
+  const [tp, sec, meta, secInfo] = await Promise.all([api("/api/system/totp"), api("/api/system/secrets"), api("/api/meta"), api("/api/system/security").catch(() => null)]);
   const field = (label, name, ph) => h("label", { class: "f" }, h("span", null, label + (sec.items[name] ? "（已配置，留空不修改）" : "")), h("input", { id: "s-" + name, type: "password", placeholder: ph || "", autocomplete: "off" }));
   const totp = async () => {
     if (!tp.enabled) {
@@ -219,7 +219,30 @@ export async function settings(box) {
       h("button", { class: "btn", onclick: act(async () => { const el = document.getElementById("s-cloudflare.api_token"); const t = el ? el.value.trim() : ""; const r = await api("/api/dns/test", "POST", t ? { token: t } : {}); cfTestOut.textContent = "连接成功：可访问 " + r.zoneCount + " 个 Zone" + (r.zones?.length ? "（" + r.zones.map((z) => z.name).join("、") + "）" : "（该 Token 下没有 Zone，请检查权限范围）"); toast("Cloudflare 连接测试成功", "ok"); }) }, "测试连接"),
       h("a", { class: "btn", href: "#/dns" }, "打开 Cloudflare DNS")),
     cfTestOut);
+  const pwSource = secInfo?.panelPassword?.source;
+  const pwSourceLabel = pwSource === "env" ? "Cloudflare 环境变量 PANEL_PASSWORD" : pwSource === "panel" ? "面板内设置" : pwSource === "generated" ? "自动生成（尚未修改）" : "未知";
+  const pwField = (label, id, ph) => h("label", { class: "f" }, h("span", null, label), h("input", { id, type: "password", placeholder: ph || "", autocomplete: "off", disabled: pwSource === "env" }));
+  const securityCard = h("div", { class: "card", id: "settings-security" }, h("h2", { style: "margin-top:0" }, "安全 ", !secInfo ? badge("状态未知", "warn") : pwSource === "generated" ? badge("初始密码未修改", "warn") : badge("已配置", "ok")),
+    secInfo ? h("div", { class: "small", style: "line-height:1.9" },
+      h("div", null, "面板密码：", h("b", null, pwSourceLabel), pwSource === "generated" ? h("span", { class: "muted" }, "（初始密码在 Worker 日志中，请尽快在下方修改）") : null),
+      h("div", null, "会话密钥 SESSION_SECRET：", h("b", null, secInfo.sessionSecret?.source === "env" ? "已设置（Cloudflare 环境变量）" : "未设置（由面板密码自动派生）")),
+      h("div", null, "加密密钥 KEY_ENCRYPTION_SECRET：", h("b", null, secInfo.keyEncryptionSecret?.configured ? "已设置" : "未设置"), h("span", { class: "muted" }, "（更换后已录入的敏感配置需重新添加）")))
+      : h("p", { class: "small muted" }, "安全状态加载失败，请刷新页面重试。"),
+    pwSource === "env"
+      ? h("p", { class: "small muted", style: "margin-top:8px" }, "当前面板密码由 Cloudflare 环境变量 PANEL_PASSWORD 管理，无法在此修改。请到 Cloudflare 控制台 → Workers → ounerk → Settings → Variables and Secrets 修改 PANEL_PASSWORD；修改后所有会话将失效，需要重新登录。")
+      : h("div", null,
+        h("div", { class: "fgrid", style: "margin-top:8px" }, pwField("当前密码", "sec-current"), pwField("新密码（至少 6 位）", "sec-new"), pwField("确认新密码", "sec-confirm")),
+        h("div", { class: "row" }, h("button", { class: "btn pri", onclick: act(async () => {
+          const cur = document.getElementById("sec-current")?.value || "", nw = document.getElementById("sec-new")?.value || "", cf = document.getElementById("sec-confirm")?.value || "";
+          if (!cur) throw new Error("请输入当前密码");
+          if (nw.length < 6) throw new Error("新密码至少需要 6 位");
+          if (nw !== cf) throw new Error("两次输入的新密码不一致");
+          await api("/api/system/password", "POST", { currentPassword: cur, newPassword: nw });
+          toast("面板密码已修改，所有会话已失效，请重新登录", "ok");
+          setTimeout(() => location.reload(), 800);
+        }) }, "修改面板密码"))));
   mount(box, h("h1", null, "系统设置"),
+    securityCard,
     cfCard,
     h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "通知与集成"),
       h("div", { class: "fgrid" }, field("Telegram Bot Token", "telegram.bot_token", "123456:ABC…"), field("Telegram Chat ID", "telegram.chat_id", "例如 123456789")),
@@ -231,7 +254,7 @@ export async function settings(box) {
       h("div", { class: "row" }, h("button", { class: "btn", onclick: act(async () => { const d = await api("/api/backup/export"); download("ounerk-backup-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(d, null, 2), "application/json"); }) }, "导出备份"),
         h("button", { class: "btn", onclick: () => { const i = h("input", { type: "file", accept: ".json" }); i.onchange = act(async () => { const r = await api("/api/backup/import", "POST", JSON.parse(await i.files[0].text())); toast("恢复完成：" + JSON.stringify(r), "ok"); window.__reloadAccounts?.(); }); i.click(); } }, "导入备份"))),
     h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "关于"), h("p", null, "Ounerk v" + meta.version, " · ", meta.tunnels ? badge("SSH/VNC 隧道可用", "ok") : badge("缺少 Durable Object 绑定", "err")),
-      h("p", { class: "small muted" }, "面板密码、会话密钥、加密密钥是 Worker Secret，不能在此修改。请到 Cloudflare 控制台 → Workers → ounerk → Settings → Variables and Secrets 修改（修改 KEY_ENCRYPTION_SECRET 会使已保存的 OCI 私钥无法解密）。")));
+      h("p", { class: "small muted" }, "面板密码可在上方「安全」卡片修改（由 PANEL_PASSWORD 环境变量管理时除外）；会话密钥与加密密钥是 Worker Secret，请到 Cloudflare 控制台 → Workers → ounerk → Settings → Variables and Secrets 修改（修改 KEY_ENCRYPTION_SECRET 会使已保存的 OCI 私钥无法解密，已录入的敏感配置需重新添加）。")));
   if ((location.hash.split("?")[1] || "").includes("focus=cloudflare")) {
     cfCard.scrollIntoView({ behavior: "smooth", block: "center" });
     cfCard.classList.add("flash");

@@ -37,19 +37,26 @@ Oracle Cloud（OCI）无服务器管理面板：一个 Cloudflare Worker + D1 �
 git clone https://github.com/Hunerk/Ounerk.git && cd Ounerk
 npm install                              # 会自动给 ssh2 打 Workers 兼容补丁（postinstall）
 npx wrangler d1 create Ounerk            # 记下输出的 database_id，写入 wrangler.toml 的 [[d1_databases]]
-npx wrangler secret put PANEL_PASSWORD
-npx wrangler secret put SESSION_SECRET           # ≥32 位随机字符串
-npx wrangler secret put KEY_ENCRYPTION_SECRET    # ≥32 位随机字符串，且与上一个不同；务必备份
+npx wrangler secret put KEY_ENCRYPTION_SECRET    # 必填：任意随机字符串（建议足够长）；务必备份
+# 以下两项可选，见下方「三个 Secret」：
+npx wrangler secret put PANEL_PASSWORD           # 可选：不设置则自动生成初始密码（见下）
+npx wrangler secret put SESSION_SECRET           # 可选：不设置则由面板密码自动派生
 npx wrangler deploy
 ```
 
 **不需要手动执行数据库迁移**：Worker 首次收到请求时会自动 `CREATE TABLE IF NOT EXISTS`。
 随机字符串可用 `openssl rand -hex 32` 生成。
 
+### 部署后必做
+
+1. **设置 `KEY_ENCRYPTION_SECRET`（必填）**：未设置时所有 API 返回 503。它用于加密已录入的敏感配置（OCI 私钥、SSH 凭据等），经 HKDF 派生 AES-256 密钥。**设置后请勿随意更改：改后已录入的敏感配置将无法解密，需重新添加**；请离线备份该值。
+2. **获取并修改初始面板密码**：未设置 `PANEL_PASSWORD` 时，Worker 首次运行会自动生成随机初始密码并输出到 Worker 日志（Cloudflare 控制台 → Workers → ounerk → Logs，搜索「初始面板密码」）。用它登录后，请尽快在「系统设置 → 安全」中修改面板密码。
+3. **按需设置 `SESSION_SECRET`（可选）**：任意随机字符串即可，无长度要求；未设置时自动由有效面板密码派生（登录限流哈希保持稳定）。
+
 ### 方式二：Cloudflare 控制台连接 Git 仓库
 
 Workers & Pages → Create → Import a repository，选择本仓库。Build command 留空，Deploy command 为 `npx wrangler deploy`。
-然后在 Settings → Variables and Secrets 以 **Secret** 类型添加上面三个变量，并确认 D1 绑定 `DB` 指向你的数据库。
+然后在 Settings → Variables and Secrets 以 **Secret** 类型添加 `KEY_ENCRYPTION_SECRET`（必填），`PANEL_PASSWORD`、`SESSION_SECRET` 可选（见下），并确认 D1 绑定 `DB` 指向你的数据库。
 
 ### 方式三：Deploy to Cloudflare 按钮（仓库为公开时可用）
 
@@ -57,20 +64,21 @@ Workers & Pages → Create → Import a repository，选择本仓库。Build com
 
 ### 三个 Secret
 
-| 名称 | 作用 | 注意 |
-| --- | --- | --- |
-| `PANEL_PASSWORD` | 面板登录密码 | 建议 ≥16 位 |
-| `SESSION_SECRET` | 会话签名 | ≥32 位；与下一个不同 |
-| `KEY_ENCRYPTION_SECRET` | 加密 OCI 私钥、SSH 凭据 | ≥32 位；**丢失或更换后已保存的私钥/SSH 凭据无法解密**，请离线备份 |
+| 名称 | 是否必填 | 作用 | 注意 |
+| --- | --- | --- | --- |
+| `KEY_ENCRYPTION_SECRET` | **必填** | 经 HKDF 派生密钥，加密 OCI 私钥、SSH 凭据等敏感配置 | 任意随机字符串（建议足够长）；未设置时所有 API 返回 503；**更换后已录入的敏感配置无法解密，需重新添加**，请离线备份 |
+| `PANEL_PASSWORD` | 可选 | 面板登录密码 | 设置后以它为准（只能在 Cloudflare 修改）；未设置时自动生成随机初始密码输出到 Worker 日志，可在「系统设置 → 安全」修改。**修改面板密码后所有会话立即失效，需重新登录** |
+| `SESSION_SECRET` | 可选 | 登录限流的 IP 哈希材料 | 任意随机字符串，无长度要求；未设置时由有效面板密码自动派生 |
 
-未配置或不合格时，页面会提示缺少哪项，不会启动登录。
+三项之间没有长度下限，也没有「必须互不相同」的限制。`GET /api/health` 可查看三项的配置状态与来源（不返回任何密钥值）。
 
 ## 首次使用
 
-1. 打开 `https://ounerk.<你的子域>.workers.dev`，用面板密码登录。
-2. 「OCI 账号」→ 添加：Tenancy / User OCID、API Key 指纹、Region、未加密的 PEM 私钥（OCI 控制台 → 用户设置 → API 密钥 → 添加，下载私钥）。点「测试」。
-3. 「设置」里建议立刻启用 TOTP，并按需配置 Telegram（通知）与 Cloudflare Token（DNS）。
-4. 「实例」→ 创建实例（立即创建，或选“抢机任务”）。
+1. 打开 `https://ounerk.<你的子域>.workers.dev`，用面板密码登录（未设置 `PANEL_PASSWORD` 时，初始密码在 Worker 日志中，见上方「部署后必做」）。
+2. 若用的是自动生成的初始密码，先到「系统设置 → 安全」修改面板密码（修改后所有会话失效，需重新登录）。
+3. 「OCI 账号」→ 添加：Tenancy / User OCID、API Key 指纹、Region、未加密的 PEM 私钥（OCI 控制台 → 用户设置 → API 密钥 → 添加，下载私钥）。点「测试」。
+4. 「设置」里建议立刻启用 TOTP，并按需配置 Telegram（通知）与 Cloudflare Token（DNS）。
+5. 「实例」→ 创建实例（立即创建，或选“抢机任务”）。
 
 ## 运行限制与已知事项（请阅读）
 

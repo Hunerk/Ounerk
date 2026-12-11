@@ -37,7 +37,12 @@ export async function seal(env: FeatureEnv, value: string) {
   return { ciphertext: b64e(new Uint8Array(data)), iv: b64e(iv) };
 }
 export async function unseal(env: FeatureEnv, ciphertext: string, iv: string) {
-  const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env), b64d(ciphertext));
+  let data: ArrayBuffer;
+  try {
+    data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env), b64d(ciphertext));
+  } catch {
+    throw new Error("敏感配置解密失败：KEY_ENCRYPTION_SECRET 可能已变更，已录入的敏感配置需重新添加。");
+  }
   return td.decode(data);
 }
 function derLen(n: number): number[] {
@@ -137,7 +142,12 @@ async function migrateLegacyAccount(env: FeatureEnv) {
   const legacyKey = await crypto.subtle.deriveKey({
     name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config")
   }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, legacyKey, b64d(old.ciphertext));
+  let plain: ArrayBuffer;
+  try {
+    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, legacyKey, b64d(old.ciphertext));
+  } catch {
+    throw new Error("旧版 OCI 配置解密失败：KEY_ENCRYPTION_SECRET 可能已变更，已录入的敏感配置需重新添加。");
+  }
   const c = JSON.parse(td.decode(plain));
   const encrypted = await seal(env, c.privateKey);
   const id = hexid(), now = nowSec();
@@ -1053,8 +1063,47 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
     }
     if (u.pathname.startsWith("/api/dns/")) return await handleDns(env, req, u);
     if (u.pathname === "/api/tasks" && req.method === "GET") {
-      const r = await env.DB.prepare("SELECT id,account_id,task_type,status,name,target_count,success_count,attempt_count,interval_sec,next_run_at,last_message,last_error,created_at,updated_at FROM tasks ORDER BY created_at DESC LIMIT 200").all();
-      return fjson({ items: r.results || [] });
+      const r = await env.DB.prepare("SELECT id,account_id,task_type,status,name,payload_json,target_count,success_count,attempt_count,interval_sec,next_run_at,last_message,last_error,created_at,updated_at FROM tasks ORDER BY created_at DESC LIMIT 200").all();
+      // summary 为脱敏白名单：只暴露任务卡片需要的非敏感字段，绝不包含 rootPasswordEnc/rootPassword/sshPublicKey。
+      const num = (v: any) => { const n = Number(v); return v == null || v === "" || !Number.isFinite(n) ? null : n; };
+      const str = (v: any) => (typeof v === "string" && v ? v : null);
+      const instanceNameOf = (name: any) => String(name || "").replace(/^(?:换 IP|调整规格)\s+/, "").trim() || null;
+      const summarize = (task: any) => {
+        let p: any = {};
+        try { p = JSON.parse(task.payload_json || "{}"); } catch { return {}; }
+        if (!p || typeof p !== "object") return {};
+        if (task.task_type === "launch") {
+          const loginMethod = p.rootPasswordEnc || p.rootPassword ? "root" : p.sshPublicKey ? "ssh" : null;
+          return {
+            shape: str(p.shape), ocpus: num(p.ocpus), memoryInGBs: num(p.memoryInGBs),
+            bootVolumeSizeInGBs: num(p.bootVolumeSizeInGBs),
+            availabilityDomain: str(p.availabilityDomain), // 全名（含租户前缀），前端用 adShort 显示短名
+            loginMethod, displayName: str(p.displayName)
+          };
+        }
+        if (task.task_type === "change-ip") {
+          return {
+            instanceId: str(p.instanceId), instanceName: instanceNameOf(task.name),
+            cidrList: Array.isArray(p.cidrList) ? p.cidrList.filter((x: any) => typeof x === "string").slice(0, 20) : [],
+            hasReservedIp: !!p.reservedIpId, dnsRecord: str(p.dnsRecord), proxied: !!p.proxied
+          };
+        }
+        if (task.task_type === "change-ipv6") {
+          return { instanceId: str(p.instanceId), instanceName: instanceNameOf(task.name), enabled: p.enabled !== false };
+        }
+        if (task.task_type === "resize") {
+          return {
+            instanceId: str(p.instanceId), instanceName: instanceNameOf(task.name),
+            shape: str(p.shape), ocpus: num(p.ocpus), memoryInGBs: num(p.memoryInGBs)
+          };
+        }
+        return {};
+      };
+      const items = (r.results || []).map((task: any) => {
+        const { payload_json, ...rest } = task;
+        return { ...rest, summary: summarize(task) };
+      });
+      return fjson({ items });
     }
     if (u.pathname === "/api/tasks" && req.method === "POST") {
       const b = await req.json() as any;
