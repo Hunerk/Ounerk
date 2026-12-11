@@ -178,14 +178,24 @@ export async function listAll(c: AccountConfig, path: string, service = "iaas") 
 export const ALL_AVAILABILITY_DOMAINS = "__ALL__";
 /** 显示用短名：去掉租户前缀（如 dCsL:US-SANJOSE-1-AD-1 → US-SANJOSE-1-AD-1）。 */
 export const adShortName = (name: string) => String(name || "").split(":").pop() || String(name || "");
-// 值缓存（只缓存已取到的值与过期时间，不缓存 Promise，避免跨请求 Promise 失效问题）：
-// 可用域列表与子网所属可用域几乎不变，缓存后每轮抢机少 2 次 OCI 查询，降低触发 429 的概率。
-const adsCache = new Map<string, { ads: string[]; exp: number }>();
-const subnetAdCache = new Map<string, { ad: string | null; exp: number }>();
-export async function listOrderedAds(c: AccountConfig): Promise<string[]> {
-  const key = c.tenancyOCID + "|" + (c.region || "");
-  const hit = adsCache.get(key);
-  if (hit && hit.exp > Date.now()) return hit.ads;
+// 开机辅助查询缓存：可用域列表与子网所属可用域几乎不变，持久化到 D1（Workers isolate 经常冷启动，
+// 纯内存缓存命中率低），命中后每轮抢机只发开机请求本身，不再附带查询调用，降低触发 429 的概率。
+async function launchCacheGet(env: FeatureEnv, key: string): Promise<string | null> {
+  try {
+    const r = await env.DB.prepare("SELECT value,expires_at FROM launch_cache WHERE key=?").bind(key).first<any>();
+    return r && Number(r.expires_at) > nowSec() ? String(r.value) : null;
+  } catch { return null; }
+}
+async function launchCacheSet(env: FeatureEnv, key: string, value: string, ttlSec: number) {
+  try {
+    await env.DB.prepare("INSERT INTO launch_cache(key,value,expires_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,expires_at=excluded.expires_at")
+      .bind(key, value, nowSec() + ttlSec).run();
+  } catch { /* 缓存写失败不影响开机主流程 */ }
+}
+export async function listOrderedAds(env: FeatureEnv, c: AccountConfig): Promise<string[]> {
+  const key = "ads:" + c.tenancyOCID + "|" + (c.region || "");
+  const cached = await launchCacheGet(env, key);
+  if (cached) { try { const v = JSON.parse(cached); if (Array.isArray(v) && v.length) return v; } catch { /* 坏缓存则重新拉取 */ } }
   const ads = await listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity");
   const ordered = ads
     .filter((ad: any) => typeof ad.name === "string" && ad.name)
@@ -195,12 +205,12 @@ export async function listOrderedAds(c: AccountConfig): Promise<string[]> {
       const bi = Number((b.match(/-AD-(\d+)$/i) || [])[1] || 999);
       return ai - bi || a.localeCompare(b);
     });
-  if (ordered.length) adsCache.set(key, { ads: ordered, exp: Date.now() + 10 * 60 * 1000 });
+  if (ordered.length) await launchCacheSet(env, key, JSON.stringify(ordered), 24 * 3600);
   return ordered;
 }
 /** 按 payload 的可用域选择解析要尝试的 AD 列表：指定单个 AD 时只试该 AD；__ALL__ 或未指定（旧任务）时轮询全部。 */
-export async function resolveLaunchAds(c: AccountConfig, requested?: string, subnetId?: string): Promise<string[]> {
-  const all = await listOrderedAds(c);
+export async function resolveLaunchAds(env: FeatureEnv, c: AccountConfig, requested?: string, subnetId?: string): Promise<string[]> {
+  const all = await listOrderedAds(env, c);
   if (!all.length) throw new Error("OCI 未返回可用域列表，无法安全执行开机");
   const want = String(requested || "").trim();
   let ads: string[];
@@ -211,14 +221,14 @@ export async function resolveLaunchAds(c: AccountConfig, requested?: string, sub
   if (subnetId) {
     try {
       let subnetAd: string | null | undefined;
-      const cached = subnetAdCache.get(subnetId);
-      if (cached && cached.exp > Date.now()) subnetAd = cached.ad;
+      const cachedAd = await launchCacheGet(env, "subnet-ad:" + subnetId);
+      if (cachedAd !== null) subnetAd = cachedAd || null;
       else {
         const x = await signedRequest(c, "GET", "/20160918/subnets/" + encodeURIComponent(subnetId));
         if (x.response.ok) {
           const adVal: string | null = JSON.parse(x.text)?.availabilityDomain || null;
           subnetAd = adVal;
-          subnetAdCache.set(subnetId, { ad: adVal, exp: Date.now() + 60 * 60 * 1000 });
+          await launchCacheSet(env, "subnet-ad:" + subnetId, adVal || "", 30 * 24 * 3600);
         }
       }
       if (subnetAd) {
@@ -267,14 +277,19 @@ export function randSuffix(len = 4): string {
 export const isThrottledError = (message: string) => /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message);
 /**
  * 重试间隔（带随机抖动，避免请求节奏过于机械被限流识别）：
- * 容量不足 → 用户间隔 ±10%；OCI 限流 429 → 13–15 分钟；其他失败 → 10–12 分钟。不走指数退避。
+ * 容量不足 → 用户间隔 ±10%；其他失败 → 10–12 分钟；
+ * OCI 限流 429 → 按连续限流次数逐次拉长（13 分钟起翻倍，上限 60 分钟），
+ * 给租户限流额度留足恢复时间，恢复正常（非 429 结果）后次数清零。
  */
-export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval: number): number {
+export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval: number, throttleStreak = 1): number {
   if (kind === "capacity") {
     const jitter = Math.round(interval * 0.1);
     return Math.max(30, interval - jitter + randInt(jitter * 2 + 1));
   }
-  if (kind === "throttled") return 780 + randInt(121);
+  if (kind === "throttled") {
+    const base = Math.min(3600, 780 * Math.pow(2, Math.max(0, throttleStreak - 1)));
+    return base + randInt(121);
+  }
   return 600 + randInt(121);
 }
 /**
@@ -632,7 +647,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         if (!b.displayName) return fjson({ error: "实例名称必填" }, 400);
         try {
           // availabilityDomain 为 __ALL__ 时按顺序轮询全部可用域；指定单个 AD 时只试该 AD。
-          const ads = await resolveLaunchAds(c, b.availabilityDomain, b.subnetId);
+          const ads = await resolveLaunchAds(env, c, b.availabilityDomain, b.subnetId);
           const launched = await launchAcrossAds(env, c, b, "Ounerk-instance", ads);
           await audit(env, "INSTANCE_CREATE", launched.item.id, { shape: b.shape, displayName: b.displayName, availabilityDomain: launched.adName });
           return fjson({ item: launched.item, availabilityDomain: launched.adName }, 202);
@@ -1448,7 +1463,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       let result: any = null;
       if (task.task_type === "launch") {
         // 尊重任务的可用域选择：指定单个 AD 时只试该 AD；__ALL__（或旧任务未指定）时按 AD 顺序轮询全部可用域。
-        const ads = await resolveLaunchAds(c, p.availabilityDomain, p.subnetId);
+        const ads = await resolveLaunchAds(env, c, p.availabilityDomain, p.subnetId);
         const launched = await launchAcrossAds(env, c, p, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message, index, total) => {
           await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "；继续尝试下一个可用域" : total > 1 ? "；本轮可用域已试完" : ""));
         }, { fdIndex: Number(task.attempt_count || 0) }); // 每轮只试一个故障域：第 1 轮 FD1、第 2 轮 FD2、第 3 轮 FD3、第 4 轮回到 FD1
@@ -1479,11 +1494,11 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       if (task.task_type === "launch") await notifyTelegram(env, "Ounerk 开机成功：" + (result?.displayName || "") + "（" + (result?.shape || "") + "）").catch(() => false);
       if (task.task_type === "change-ip" && result?.ip) await notifyTelegram(env, "Ounerk 换 IP 成功：" + result.ip).catch(() => false);
       if (count >= Number(task.target_count || 1)) {
-        await env.DB.prepare("UPDATE tasks SET status='completed',success_count=?,last_message=?,last_error=NULL,locked_until=NULL,updated_at=? WHERE id=?")
+        await env.DB.prepare("UPDATE tasks SET status='completed',success_count=?,last_message=?,last_error=NULL,throttle_streak=0,locked_until=NULL,updated_at=? WHERE id=?")
           .bind(count, "任务完成", nowSec(), task.id).run();
         await notifyTelegram(env, "Ounerk 任务完成：" + task.task_type + "（" + task.id + "）").catch(() => false);
       } else {
-        await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,updated_at=? WHERE id=?")
+        await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?")
           .bind(count, nowSec()+Number(task.interval_sec || 60), "本轮成功", nowSec(), task.id).run();
       }
     } catch (e) {
@@ -1493,13 +1508,14 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
       const throttled = !!(e as any)?.throttled || isThrottledError(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
-      // 容量不足按用户间隔 ±10% 抖动重试；429 限流退避 13–15 分钟；其他失败 10–12 分钟。不走指数退避。
-      const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval);
+      // 容量不足按用户间隔 ±10% 抖动重试；其他失败 10–12 分钟；429 按连续限流次数逐次拉长（13 分钟起翻倍，上限 60 分钟）。
+      const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
+      const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval, streak);
       // 抢机容量错误已在轮询时逐可用域记过详情，这里只记一行汇总，避免同一尝试出现两条重复日志；任务 last_error 仍保留完整详情
-      const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message;
+      const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message + (throttled && streak > 1 ? "（连续限流第 " + streak + " 次，退避拉长至 " + backoff + " 秒）" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
-      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?")
-        .bind(permanent ? "failed" : "running", attempts, nowSec()+backoff, message, capacity ? "容量不足，稍后自动重试" : throttled ? "OCI 限流（429），" + backoff + " 秒后重试" : "执行失败，" + backoff + " 秒后重试", nowSec(), task.id).run();
+      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?")
+        .bind(permanent ? "failed" : "running", attempts, nowSec()+backoff, message, capacity ? "容量不足，稍后自动重试" : throttled ? "OCI 限流（429），" + backoff + " 秒后重试" : "执行失败，" + backoff + " 秒后重试", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk 任务失败：" + message).catch(() => false);
     }
   }

@@ -20,5 +20,13 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       if (!/duplicate column name/i.test(message)) throw e;
     }
   }
+  // 开机辅助查询的持久缓存（可用域列表、子网所属可用域）：避免每轮抢机重复调用 OCI 查询接口。
+  await db.prepare("CREATE TABLE IF NOT EXISTS launch_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL)").run();
+  // 任务连续 429 限流次数（限流退避逐次拉长用）。
+  try { await db.prepare("ALTER TABLE tasks ADD COLUMN throttle_streak INTEGER NOT NULL DEFAULT 0").run(); }
+  catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (!/duplicate column name/i.test(message)) throw e;
+  }
   initialized = true;
 }
