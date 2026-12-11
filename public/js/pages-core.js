@@ -806,6 +806,18 @@ export async function tasks(box) {
   };
   const onVisible = () => { if (alive && !document.hidden && pollInterval() > 0) load({ poll: true }); };
   document.addEventListener("visibilitychange", onVisible);
+  // 每秒检查一次：到「下次执行」时刻立刻把卡片标为执行中并触发刷新，不等排程检查。
+  let tickPollAt = 0;
+  const ticker = setInterval(() => {
+    if (!alive || document.hidden) return;
+    const now = Math.floor(Date.now() / 1000);
+    let dueHit = false;
+    box.querySelectorAll(".task-next-time").forEach((el) => {
+      const due = Number(el.getAttribute("data-due") || 0);
+      if (due > 0 && due <= now) { if (el.textContent !== "执行中…") el.textContent = "执行中…"; dueHit = true; }
+    });
+    if (dueHit && now - tickPollAt >= 3) { tickPollAt = now; load({ poll: true }); }
+  }, 1000);
   const load = async ({ manual = false, poll = false } = {}) => {
     if (!alive || loading) return false; // 防并发重入：进行中时重复触发直接跳过
     loading = true; if (!poll) updateRefreshBtn();
@@ -899,7 +911,7 @@ export async function tasks(box) {
         h("div", { class: "task-progress " + progKind }, h("i", { style: "width:" + pct + "%" }))),
       h("div", { class: "task-chips" }, chips),
       h("div", { class: "task-msg" + (r.last_error ? " err" : ""), title: msg }, msg ? short(msg, 140) : "暂无消息"),
-      r.status === "running" ? h("div", { class: "task-next" }, h("span", { class: "task-next-label" }, "下次执行"), h("span", null, fmtDateTime(r.next_run_at))) : null,
+      r.status === "running" ? h("div", { class: "task-next" }, h("span", { class: "task-next-label" }, "下次执行"), h("span", { class: "task-next-time", "data-due": String(r.next_run_at || 0) }, fmtDateTime(r.next_run_at))) : null,
       h("div", { class: "task-actions" },
         h("button", { class: "btn sm pri", onclick: act(async () => {
           const r0 = await api("/api/tasks/" + r.id + "/run", "POST", {});
@@ -1001,5 +1013,5 @@ export async function tasks(box) {
 
   render();
   await load();
-  return () => { alive = false; clearTimeout(pollTimer); document.removeEventListener("visibilitychange", onVisible); };
+  return () => { alive = false; clearTimeout(pollTimer); clearInterval(ticker); document.removeEventListener("visibilitychange", onVisible); };
 }

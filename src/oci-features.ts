@@ -292,6 +292,12 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
   }
   return 600 + randInt(121);
 }
+/** 把下次执行时间对齐到 Cron 半分钟调度点之前 1–9 秒：到点后数秒内即被调度执行，显示时间与实际执行基本一致。 */
+export function snapNextRun(t: number): number {
+  let n = Math.ceil(t / 30) * 30 - (1 + randInt(9));
+  if (n <= nowSec() + 10) n += 30;
+  return n;
+}
 /* ------------------------------------------------------------ 开机闸门与单次尝试 */
 /** 租户级开机闸门：距上次 LaunchInstance 不足 60 秒时返回还需等待的秒数（防多任务/手动触发叠加打爆限流额度）。 */
 async function launchGateWaitSec(env: FeatureEnv, c: AccountConfig): Promise<number> {
@@ -391,21 +397,25 @@ export function parseCapacityReport(json: any, ladder: { ocpus: number; memoryIn
   };
   return picks.sort((a, b) => rank(a) - rank(b) || b.availableCount - a.availableCount);
 }
-/** 规格阶梯：目标规格起步，向下含 2C/12G、1C/6G（仅 Flex 且开关开启时；默认开启）。 */
-export function buildSpecLadder(p: any): { ocpus: number; memoryInGBs: number }[] {
+export interface LadderSpec { ocpus: number; memoryInGBs: number; omitConfig?: boolean }
+/** 规格阶梯：目标规格起步，向下含 2C/12G、1C/6G（仅 Flex 且开关开启时；默认开启）。非 Flex 固定规格：Micro 为 1C/1G，其余不传 shapeConfig。 */
+export function buildSpecLadder(p: any): LadderSpec[] {
+  const shape = String(p.shape || "");
+  if (/E2\.1\.Micro$/i.test(shape)) return [{ ocpus: 1, memoryInGBs: 1 }];
   const target = { ocpus: Number(p.ocpus || 1), memoryInGBs: Number(p.memoryInGBs || Number(p.ocpus || 1) * 6) };
-  if (p.specLadder === false || !/\.Flex$/i.test(String(p.shape || ""))) return [target];
+  if (!/\.Flex$/i.test(shape)) return [{ ...target, omitConfig: true }];
+  if (p.specLadder === false) return [target];
   const steps = [{ ocpus: 4, memoryInGBs: 24 }, { ocpus: 2, memoryInGBs: 12 }, { ocpus: 1, memoryInGBs: 6 }]
     .filter((s) => s.ocpus <= target.ocpus && s.memoryInGBs <= target.memoryInGBs);
   const ladder = [target, ...steps.filter((s) => !(s.ocpus === target.ocpus && s.memoryInGBs === target.memoryInGBs))];
   return ladder.sort((a, b) => b.ocpus - a.ocpus || b.memoryInGBs - a.memoryInGBs);
 }
-async function checkCapacityReport(c: AccountConfig, p: any, adName: string, ladder: { ocpus: number; memoryInGBs: number }[]) {
+async function checkCapacityReport(c: AccountConfig, p: any, adName: string, ladder: LadderSpec[]) {
   const body = {
     // 容量报告以租户根 compartment 查询（子 compartment 可能被拒），与 oci-start 的用法一致。
     compartmentId: c.tenancyOCID,
     availabilityDomain: adName,
-    shapeAvailabilities: ladder.map((s) => ({ instanceShape: p.shape, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } })),
+    shapeAvailabilities: ladder.map((s) => s.omitConfig ? { instanceShape: p.shape } : { instanceShape: p.shape, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } }),
   };
   const x = await signedRequest(c, "POST", "/20160918/computeCapacityReports", JSON.stringify(body));
   if (x.response.status === 429 || isThrottledError(x.text)) {
@@ -1638,8 +1648,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
           .bind(count, "任务完成", nowSec(), task.id).run();
         await notifyTelegram(env, "Ounerk 任务完成：" + task.task_type + "（" + task.id + "）").catch(() => false);
       } else {
-        // 固定速率排程：下次执行 = 本轮计划时间 + 间隔（不随执行耗时漂移），过近时至少留 15 秒。
-        const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + Number(task.interval_sec || 60));
+        // 固定速率排程：下次执行 = 本轮计划时间 + 间隔，并对齐到半分钟调度点之前数秒。
+        const nextAt = snapNextRun(Number(task.next_run_at || nowSec()) + Number(task.interval_sec || 60));
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?")
           .bind(count, nextAt, "本轮成功", nowSec(), task.id).run();
       }
@@ -1648,7 +1658,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       if ((e as any)?.gated) {
         const wait = Number((e as any).retryAfterSec || 60);
         await writeTaskLog(env, task.id, task.account_id, "info", "开机闸门：距上次开机请求不足 60 秒，本轮顺延 " + wait + " 秒");
-        await env.DB.prepare("UPDATE tasks SET next_run_at=?,locked_until=NULL,updated_at=? WHERE id=?").bind(nowSec()+wait, nowSec(), task.id).run();
+        await env.DB.prepare("UPDATE tasks SET next_run_at=?,locked_until=NULL,updated_at=? WHERE id=?").bind(snapNextRun(nowSec()+wait), nowSec(), task.id).run();
         continue;
       }
       const message = errText(e);
@@ -1663,8 +1673,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 抢机容量错误已在轮询时逐可用域记过详情，这里只记一行汇总，避免同一尝试出现两条重复日志；任务 last_error 仍保留完整详情
       const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message + (throttled && streak > 1 ? "（连续限流第 " + streak + " 次，" + backoff + " 秒后重试）" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
-      // 固定速率排程：下次执行 = 本轮计划时间 + 退避（Cron 每半分钟调度，到点后的第一个半分钟执行），过近时至少留 15 秒。
-      const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
+      // 固定速率排程：下次执行 = 本轮计划时间 + 退避，并对齐到半分钟调度点之前数秒，到点即执行。
+      const nextAt = snapNextRun(Number(task.next_run_at || nowSec()) + backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?")
         .bind(permanent ? "failed" : "running", attempts, nextAt, message, capacity ? "容量不足，稍后自动重试" : throttled ? "OCI 限流（429），" + backoff + " 秒后重试" : "执行失败，" + backoff + " 秒后重试", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk 任务失败：" + message).catch(() => false);
