@@ -366,14 +366,19 @@ export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any,
 }
 /* ------------------------------------------------------------ 容量报告门控（参照 oci-start） */
 export interface CapacityPick { faultDomain?: string; ocpus: number; memoryInGBs: number; availableCount: number }
-/** 解析容量报告响应：按规格阶梯顺序（大→小）返回有容量的故障域选项；未知状态按有容量处理（fail-open）。 */
+/** OCI 容量报告的无容量类状态（注意真实枚举是 OUT_OF_HOST_CAPACITY，不是 OUT_OF_CAPACITY）。 */
+const CAPACITY_NEGATIVE = new Set(["OUT_OF_HOST_CAPACITY", "OUT_OF_CAPACITY", "HARDWARE_NOT_SUPPORTED", "SERVICE_LIMIT_EXCEEDED"]);
+/**
+ * 解析容量报告响应：按规格阶梯顺序（大→小）返回有容量的故障域选项。
+ * 严格判定：状态为 AVAILABLE，或可用数 >0 且状态不在无容量集合内，才算有容量。
+ */
 export function parseCapacityReport(json: any, ladder: { ocpus: number; memoryInGBs: number }[]): CapacityPick[] {
   const entries = Array.isArray(json?.shapeAvailabilities) ? json.shapeAvailabilities : [];
   const picks: CapacityPick[] = [];
   for (const e of entries) {
     const status = String(e?.availabilityStatus || "").toUpperCase();
     const count = Number(e?.availableCount || 0);
-    const available = status === "AVAILABLE" || count > 0 || (status !== "OUT_OF_CAPACITY" && status !== "");
+    const available = status === "AVAILABLE" || (count > 0 && !CAPACITY_NEGATIVE.has(status));
     if (!available) continue;
     const cfg = e?.instanceShapeConfig || {};
     const ocpus = Number(cfg.ocpus || ladder[0]?.ocpus || 1);
@@ -385,6 +390,21 @@ export function parseCapacityReport(json: any, ladder: { ocpus: number; memoryIn
     return idx < 0 ? ladder.length : idx;
   };
   return picks.sort((a, b) => rank(a) - rank(b) || b.availableCount - a.availableCount);
+}
+/** 把容量报告逐条压成一行中文摘要（如「FD1 无容量 · FD2 有容量（可用数 2）」），供日志核对报告原文。 */
+export function summarizeCapacityReport(json: any): string {
+  const entries = Array.isArray(json?.shapeAvailabilities) ? json.shapeAvailabilities : [];
+  if (!entries.length) return "报告无条目";
+  const multiSpec = new Set(entries.map((e: any) => { const c = e?.instanceShapeConfig || {}; return (c.ocpus || "") + "/" + (c.memoryInGBs || ""); })).size > 1;
+  return entries.map((e: any) => {
+    const status = String(e?.availabilityStatus || "").toUpperCase();
+    const count = Number(e?.availableCount || 0);
+    const label = status === "AVAILABLE" || (count > 0 && !CAPACITY_NEGATIVE.has(status)) ? "有容量（可用数 " + count + "）"
+      : status === "HARDWARE_NOT_SUPPORTED" ? "硬件不支持" : CAPACITY_NEGATIVE.has(status) ? "无容量" : "状态 " + (status || "未知");
+    const cfg = e?.instanceShapeConfig || {};
+    const spec = multiSpec && cfg.ocpus ? cfg.ocpus + "C/" + cfg.memoryInGBs + "G·" : "";
+    return spec + (e?.faultDomain ? fdShortName(String(e.faultDomain)) : "全部故障域") + " " + label;
+  }).join(" · ");
 }
 export interface LadderSpec { ocpus: number; memoryInGBs: number; omitConfig?: boolean }
 /** 规格阶梯：目标规格起步，向下含 2C/12G、1C/6G（仅 Flex 且开关开启时；默认开启）。非 Flex 固定规格：Micro 为 1C/1G，其余不传 shapeConfig。 */
@@ -404,16 +424,27 @@ async function checkCapacityReport(c: AccountConfig, p: any, adName: string, lad
     // 容量报告以租户根 compartment 查询（子 compartment 可能被拒），与 oci-start 的用法一致。
     compartmentId: c.tenancyOCID,
     availabilityDomain: adName,
-    shapeAvailabilities: ladder.map((s) => s.omitConfig ? { instanceShape: p.shape } : { instanceShape: p.shape, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } }),
+    // 逐故障域查询：不带 faultDomain 时 OCI 只返回聚合条目，无法判断哪个故障域有容量。
+    shapeAvailabilities: ladder.flatMap((s) => FAULT_DOMAINS.map((fd) => s.omitConfig
+      ? { instanceShape: p.shape, faultDomain: fd }
+      : { instanceShape: p.shape, faultDomain: fd, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } })),
   };
-  const x = await signedRequest(c, "POST", "/20160918/computeCapacityReports", JSON.stringify(body));
+  let x;
+  try {
+    x = await signedRequest(c, "POST", "/20160918/computeCapacityReports", JSON.stringify(body));
+  } catch (e) {
+    return { picks: null, failure: errText(e), detail: "" }; // 网络等异常同样 fail-open，由上层盲发并记录原因
+  }
   if (x.response.status === 429 || isThrottledError(x.text)) {
     const err = new Error("容量报告请求被 OCI 限流（429）：" + ociErrorDetail(x));
     (err as any).throttled = true;
     throw err;
   }
-  if (!x.response.ok) return { picks: null, failure: ociErrorDetail(x) }; // 报告失败 fail-open，由上层盲发并记录原因
-  try { return { picks: parseCapacityReport(JSON.parse(x.text), ladder), failure: "" }; } catch { return { picks: null, failure: "容量报告响应解析失败" }; }
+  if (!x.response.ok) return { picks: null, failure: ociErrorDetail(x), detail: "" }; // 报告失败 fail-open，由上层盲发并记录原因
+  try {
+    const json = JSON.parse(x.text);
+    return { picks: parseCapacityReport(json, ladder), failure: "", detail: summarizeCapacityReport(json) };
+  } catch { return { picks: null, failure: "容量报告响应解析失败", detail: "" }; }
 }
 /** 按 OS 名称/版本解析当前最新可用镜像（参照 oci-helper 每轮动态解析，避免任务存的镜像下线后一直失败）；失败返回 null 用原镜像。 */
 export async function resolveFreshImage(env: FeatureEnv, c: AccountConfig, p: any): Promise<string | null> {
@@ -457,11 +488,14 @@ export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, 
         blind = true;
         if (onInfo) await onInfo("容量报告查询失败（" + report.failure + "），本轮回退故障域轮换盲发");
       } else if (!report.picks.length) {
-        const msg = "容量报告：可用域 " + adShortName(adName) + " 故障域 1/2/3 均无容量（本轮未发开机请求）";
+        const msg = "容量报告：可用域 " + adShortName(adName) + " 均无容量（" + report.detail + "，本轮未发开机请求）";
         capacityErrors.push(msg);
         if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
         continue;
-      } else pick = report.picks[0] as CapacityPick;
+      } else {
+        pick = report.picks[0] as CapacityPick;
+        if (onInfo) await onInfo("容量报告：" + report.detail + "，向" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "轮换故障域") + "开机");
+      }
     }
     if (blind && blindProbe && onInfo) await onInfo("兜底盲探：本轮不查容量报告，按故障域轮换直接尝试");
     const fd = p.faultDomain ? String(p.faultDomain) : pick?.faultDomain || rotationFd;
