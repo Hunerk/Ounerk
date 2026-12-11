@@ -323,13 +323,29 @@ async function tryLaunchOnce(env: FeatureEnv, c: AccountConfig, p: any, fallback
   if (fd && /fault ?domain/i.test(message)) return { ok: false as const, message };
   throw new Error(message);
 }
-/** 兜底盲探要依次尝试的故障域：1→2→3 全部探一遍（容量报告不可信时逐池确认真实容量）。 */
-export const BLIND_PROBE_FDS = [...FAULT_DOMAINS];
+/**
+ * 兜底盲探排程：盲探轮次按 1→2→3 轮换故障域逐池确认真实容量，但相邻两次盲探开机至少间隔约 150 秒。
+ * OCI 租户开机限流额度约 1 个令牌且补充慢（实测背靠背连发第二个请求即 429、65 秒间隔隔轮 429），
+ * 同轮连试三个故障域只会让后两个撞限流，故把 1→2→3 摊到相隔数轮的盲探轮次里逐个探。
+ * 间隔轮数按任务间隔换算且至少 3 轮，保证多数轮次仍先查容量报告。
+ */
+export function blindProbeSchedule(attemptCount: number, intervalSec: number) {
+  const interval = Math.max(30, Number(intervalSec) || 60);
+  const gapRounds = Math.max(3, Math.ceil(150 / interval));
+  return {
+    isProbe: attemptCount % gapRounds === gapRounds - 1,
+    fd: FAULT_DOMAINS[Math.floor(attemptCount / gapRounds) % 3] as string,
+    gapRounds,
+    spacingSec: gapRounds * interval,
+  };
+}
 /** 依次尝试一组故障域：成功即停；容量类失败收集后换下一个；429 与其他错误由 attempt 抛出并中止本轮。 */
 export async function attemptFdsSequentially<T>(fds: string[], attempt: (fd: string) => Promise<{ ok: true; value: T } | { ok: false; message: string }>) {
   const failures: { fd: string; message: string }[] = [];
   for (const fd of fds) {
-    const r = await attempt(fd);
+    let r;
+    // 中途抛错（429/其他）时把此前已失败故障域挂到错误上，供上层记录，避免日志看起来像从中间故障域开始。
+    try { r = await attempt(fd); } catch (e) { (e as any).priorFdFailures = failures; throw e; }
     if (r.ok) return { ok: true as const, value: r.value, fd, priorFailures: failures };
     failures.push({ fd, message: r.message });
   }
@@ -523,15 +539,16 @@ export async function resolveFreshImage(env: FeatureEnv, c: AccountConfig, p: an
 }
 /**
  * 抢机任务的容量门控开机：每轮先查容量报告，向报告显示有容量的故障域开机（规格阶梯选最大可用规格）；
- * 全部无容量时本轮不发开机请求；报告失败 fail-open 回退故障域轮换盲发；每 10 轮兜底盲探一次（依次尝试故障域1→2→3）防报告不准。
+ * 全部无容量时本轮不发开机请求；报告失败 fail-open 回退故障域轮换盲发；兜底盲探按故障域1→2→3跨轮次轮换（间隔约150秒防限流）防报告不准。
  */
-export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], attemptCount: number, onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>, onInfo?: (message: string) => Promise<void>) {
+export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], attemptCount: number, intervalSec: number, onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>, onInfo?: (message: string) => Promise<void>) {
   const wait = await launchGateWaitSec(env, c);
   if (wait > 0) throw gatedError(wait);
   const ladder = buildSpecLadder(p);
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
   const rotationFd = FAULT_DOMAINS[((attemptCount % 3) + 3) % 3] as string;
-  const blindProbe = attemptCount % 10 === 9;
+  const probe = blindProbeSchedule(attemptCount, intervalSec);
+  const blindProbe = probe.isProbe;
   const capacityErrors: string[] = [];
   for (const [i, adName] of orderedAds.entries()) {
     let pick: CapacityPick | null = null;
@@ -551,14 +568,22 @@ export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, 
         if (onInfo) await onInfo("容量报告：" + report.detail + "，向" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "轮换故障域") + "开机");
       }
     }
-    if (blind && blindProbe && onInfo) await onInfo("兜底盲探：本轮不查容量报告，依次尝试故障域1→2→3");
-    // 故障域选择：payload 指定时只试该域；兜底盲探时依次试 1→2→3 逐池确认；报告选池用报告故障域；报告失败回退时用轮换故障域。
-    const fdsToTry = p.faultDomain ? [String(p.faultDomain)] : blind && blindProbe ? BLIND_PROBE_FDS : [pick?.faultDomain || rotationFd];
+    if (blind && blindProbe && onInfo) await onInfo("兜底盲探：本轮不查容量报告，直接尝试" + fdShortName(probe.fd) + "（盲探按故障域1→2→3轮换，间隔约 " + probe.spacingSec + " 秒防限流）");
+    // 故障域选择：payload 指定时只试该域；兜底盲探时试本轮轮换到的故障域（1→2→3 跨轮次轮换、拉开间隔防 429）；报告选池用报告故障域；报告失败回退时用轮换故障域。
+    const fdsToTry = p.faultDomain ? [String(p.faultDomain)] : blind && blindProbe ? [probe.fd] : [pick?.faultDomain || rotationFd];
     const spec = pick && (pick.ocpus !== ladder[0]?.ocpus || pick.memoryInGBs !== ladder[0]?.memoryInGBs) ? { ocpus: pick.ocpus, memoryInGBs: pick.memoryInGBs } : undefined;
-    const attempt = await attemptFdsSequentially(fdsToTry, async (fd) => {
-      const r = await tryLaunchOnce(env, c, p, fallbackName, adName, fd, spec);
-      return r.ok ? { ok: true as const, value: r.item } : { ok: false as const, message: r.message };
-    });
+    let attempt;
+    try {
+      attempt = await attemptFdsSequentially(fdsToTry, async (fd) => {
+        const r = await tryLaunchOnce(env, c, p, fallbackName, adName, fd, spec);
+        return r.ok ? { ok: true as const, value: r.item } : { ok: false as const, message: r.message };
+      });
+    } catch (e) {
+      // 中途抛错（429/其他）时先把此前已失败故障域的详情交给上层记录，避免日志看起来像从中间故障域开始。
+      const prior = (e as any)?.priorFdFailures as { fd: string; message: string }[] | undefined;
+      if (prior?.length && onCapacity) await onCapacity(adName, compressFdCapacityFailures(adName, prior), i, orderedAds.length);
+      throw e;
+    }
     if (attempt.ok) return { item: attempt.value, adName, faultDomain: attempt.fd, specUsed: spec, priorCapacityFds: attempt.priorFailures.map((f) => f.fd) };
     const msg = compressFdCapacityFailures(adName, attempt.failures) + (pick ? "（容量报告显示有容量但开机仍容量不足）" : "");
     capacityErrors.push(msg);
@@ -1696,8 +1721,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         // 镜像动态解析：任务存了 OS 信息时用当前最新可用镜像，避免镜像下线后一直失败。
         const freshImage = await resolveFreshImage(env, c, p);
         const launchPayload = freshImage ? { ...p, imageId: freshImage } : p;
-        // 容量报告门控：先查报告再决定是否发开机请求；报告失败回退故障域轮换盲发；每 10 轮兜底盲探依次试故障域1→2→3。
-        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (_adName, message) => {
+        // 容量报告门控：先查报告再决定是否发开机请求；报告失败回退故障域轮换盲发；兜底盲探按故障域1→2→3跨轮次轮换、间隔约150秒防限流。
+        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), Number(task.interval_sec || 60), async (_adName, message) => {
           capacityDetails.push(message);
         }, async (message) => { await writeTaskLog(env, task.id, task.account_id, "info", message); });
         result = launched.item;
