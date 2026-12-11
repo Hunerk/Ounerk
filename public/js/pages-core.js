@@ -498,6 +498,7 @@ export async function launchDialog(prefill = {}) {
   const login = loginConfig({ ...prefill, nameForKey: S.name.value }, { keepPassword: editing && !!prefill.hasRootPassword });
   S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = prefill.assignPublicIp !== false; S.ipv6.checked = !!prefill.assignIpv6;
   S.interval = inp(prefill.intervalSec || 60, "number"); S.count = inp(prefill.targetCount || 1, "number");
+  S.ladder = h("input", { type: "checkbox" }); S.ladder.checked = prefill.specLadder !== false;
   const flexRows = h("div", { class: "fgrid full" });
   const taskRows = h("div", { class: "fgrid full" });
   const templateCards = h("div", { class:"boot-template-grid" });
@@ -572,7 +573,8 @@ export async function launchDialog(prefill = {}) {
   const refreshMode = () => { taskRows.style.display = S.mode.value === "task" ? "" : "none"; };
   S.shape.onchange = refreshShape; S.os.onchange = refreshImages; S.mode.onchange = refreshMode;
   mount(flexRows, lab("OCPU 数量", S.ocpus), lab("内存 GB", S.mem), h("div", { class: "launch-spec-presets" }, quickSpecs));
-  mount(taskRows, lab("重试间隔（秒，≥30）", S.interval), lab("需要开出的数量", S.count), lab("每日开机时段（UTC 服务器时间）", S.dayGap, "full"));
+  mount(taskRows, lab("重试间隔（秒，≥30）", S.interval), lab("需要开出的数量", S.count), lab("每日开机时段（UTC 服务器时间）", S.dayGap, "full"),
+    h("label", { class: "f full" }, h("div", { class: "row" }, S.ladder, "规格阶梯：先抢有容量的小规格（4C/24G→2C/12G→1C/6G），抢到后用「配置升降」升到目标规格")));
   const netBtn = h("button", { class: "btn sm", onclick: act(async () => {
     const r = await api(acc() + "/ensure-network", "POST");
     const sn = r.subnet; mount(S.subnet, h("option", { value: sn.id }, sn.displayName + " (" + sn.cidrBlock + ")")); toast(r.created ? "已自动创建 VCN 与子网" : "已有可用公网子网", "ok");
@@ -602,7 +604,7 @@ export async function launchDialog(prefill = {}) {
         const cred = login.collect();
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
           bootVolumeSizeInGBs: Number(S.boot.value), ...cred, dayGap: S.dayGap.value.trim(),
-          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked };
+          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked, specLadder: S.ladder.checked };
         if (!payload.displayName) throw new Error("请输入实例名称");
         if (!payload.availabilityDomain || !payload.shape) throw new Error("请选择可用域和 Shape");
         if (!payload.imageId || !payload.subnetId) throw new Error("请选择镜像与子网");
@@ -867,6 +869,7 @@ export async function tasks(box) {
     chips.push(h("span", { class: "task-chip" }, "间隔 " + r.interval_sec + "s"));
     chips.push(h("span", { class: "task-chip" }, "尝试 " + (r.attempt_count || 0) + " 次"));
     chips.push(h("span", { class: "task-chip" }, isLaunch ? (s.loginMethod === "root" ? "root 密码" : s.loginMethod === "ssh" ? "SSH 密钥" : "登录方式未记录") : (TYPE[r.task_type] || r.task_type)));
+    if (isLaunch && s.specLadder) chips.push(h("span", { class: "task-chip" }, "规格阶梯"));
     if (r.task_type === "change-ip" && s.cidrList?.length) chips.push(h("span", { class: "task-chip", title: s.cidrList.join("\n") }, s.cidrList[0] + (s.cidrList.length > 1 ? " 等" : "")));
     if (r.task_type === "change-ip" && s.dnsRecord) chips.push(h("span", { class: "task-chip" }, "DNS " + s.dnsRecord));
     const msg = r.last_error || r.last_message || "";
@@ -884,7 +887,15 @@ export async function tasks(box) {
       h("div", { class: "task-msg" + (r.last_error ? " err" : ""), title: msg }, msg ? short(msg, 140) : "暂无消息"),
       r.status === "running" ? h("div", { class: "task-next" }, h("span", { class: "task-next-label" }, "下次执行"), h("span", null, fmtDateTime(r.next_run_at))) : null,
       h("div", { class: "task-actions" },
-        h("button", { class: "btn sm pri", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("已排队，下一轮 Cron 执行", "ok"); load(); }) }, "立即执行"),
+        h("button", { class: "btn sm pri", onclick: act(async () => {
+          const r0 = await api("/api/tasks/" + r.id + "/run", "POST", {});
+          if (r0.throttled) {
+            const ok = await confirmBox("限流恢复中，距可重试还有约 " + r0.retryAfterSec + " 秒。立即执行会延长限流，仍要执行？", { label: "仍要执行" });
+            if (!ok) return;
+            await api("/api/tasks/" + r.id + "/run", "POST", { force: true });
+          }
+          toast("已排队，下一轮 Cron 执行", "ok"); load();
+        }) }, "立即执行"),
         h("button", { class: "btn sm", onclick: () => openLogs({ title: "任务日志 — " + r.name, taskId: r.id }) }, "日志"),
         r.status === "running"
           ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); toast("已暂停", "ok"); load(); }) }, "暂停")
