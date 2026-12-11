@@ -20829,10 +20829,10 @@ function retryDelaySec(kind, interval) {
   return 600 + randInt(121);
 }
 __name(retryDelaySec, "retryDelaySec");
-async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity) {
+async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) {
   const capacityErrors = [];
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
-  const fixedFds = p2.faultDomain ? [String(p2.faultDomain)] : null;
+  const fixedFds = p2.faultDomain ? [String(p2.faultDomain)] : opts?.fdIndex != null ? [FAULT_DOMAINS[(opts.fdIndex % 3 + 3) % 3]] : null;
   for (const [i, adName] of orderedAds.entries()) {
     const fds = fixedFds || shuffled(FAULT_DOMAINS);
     const adCapacityErrors = [];
@@ -22059,7 +22059,7 @@ async function scheduledOciTasks(env) {
         const ads = await resolveLaunchAds(c, p2.availabilityDomain, p2.subnetId);
         const launched = await launchAcrossAds(env, c, p2, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message, index, total) => {
           await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "\uFF1B\u7EE7\u7EED\u5C1D\u8BD5\u4E0B\u4E00\u4E2A\u53EF\u7528\u57DF" : total > 1 ? "\uFF1B\u672C\u8F6E\u53EF\u7528\u57DF\u5DF2\u8BD5\u5B8C" : ""));
-        });
+        }, { fdIndex: Number(task.attempt_count || 0) });
         result = launched.item;
         await writeTaskLog(env, task.id, task.account_id, "info", "\u53EF\u7528\u57DF " + adShortName(launched.adName) + (launched.faultDomain ? "\xB7" + fdShortName(launched.faultDomain) : "") + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F");
       } else if (task.task_type === "change-ip") {
