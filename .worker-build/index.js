@@ -20770,19 +20770,21 @@ __name(ociErrorDetail, "ociErrorDetail");
 var isCapacityError = /* @__PURE__ */ __name((message) => /capacity|outofhost|insufficientcapacity|out of host/i.test(message), "isCapacityError");
 async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity) {
   const capacityErrors = [];
-  for (const adName of ads) {
+  for (const [i, adName] of ads.entries()) {
     const body = await buildLaunchBody(env, c, { ...p2, availabilityDomain: adName }, fallbackName);
     const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
     if (x.response.ok) return { item: JSON.parse(x.text), adName };
     const message = "\u53EF\u7528\u57DF " + adShortName(adName) + "\uFF1A" + ociErrorDetail(x);
     if (isCapacityError(message)) {
       capacityErrors.push(message);
-      if (onCapacity) await onCapacity(adName, message);
+      if (onCapacity) await onCapacity(adName, message, i, ads.length);
       continue;
     }
     throw new Error(message);
   }
-  throw new Error((ads.length > 1 ? "\u6240\u6709\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF1B" : "\u5BB9\u91CF\u4E0D\u8DB3\uFF1B") + capacityErrors.join("\uFF1B"));
+  const err = new Error((ads.length > 1 ? "\u6240\u6709\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF1B" : "\u5BB9\u91CF\u4E0D\u8DB3\uFF1B") + capacityErrors.join("\uFF1B"));
+  if (onCapacity) err.capacityDetailLogged = true;
+  throw err;
 }
 __name(launchAcrossAds, "launchAcrossAds");
 async function writeTaskLog(env, taskId, accountId, level, message, detail) {
@@ -21689,9 +21691,43 @@ async function handleOciFeatures(req, env) {
         await env.DB.prepare("UPDATE tasks SET next_run_at=?,status='running',updated_at=? WHERE id=?").bind(nowSec(), nowSec(), id).run();
         return fjson({ ok: true });
       }
+      if (!tm[2] && req.method === "GET") {
+        const task = await env.DB.prepare("SELECT id,account_id,task_type,status,name,payload_json,target_count,success_count,attempt_count,interval_sec,next_run_at,last_message,last_error,created_at,updated_at FROM tasks WHERE id=?").bind(id).first();
+        if (!task) return fjson({ error: "\u4EFB\u52A1\u4E0D\u5B58\u5728" }, 404);
+        let payload = {};
+        try {
+          payload = JSON.parse(task.payload_json || "{}");
+        } catch {
+        }
+        const hasRootPassword = !!payload.rootPasswordEnc;
+        delete payload.rootPasswordEnc;
+        delete payload.rootPassword;
+        const { payload_json, ...rest } = task;
+        return fjson({ item: { ...rest, payload, hasRootPassword } });
+      }
       if (!tm[2] && req.method === "PATCH") {
         const b = await req.json();
-        await env.DB.prepare("UPDATE tasks SET status=COALESCE(?,status),interval_sec=COALESCE(?,interval_sec),updated_at=? WHERE id=?").bind(b.status || null, b.intervalSec ? Math.max(30, Number(b.intervalSec)) : null, nowSec(), id).run();
+        const task = await env.DB.prepare("SELECT * FROM tasks WHERE id=?").bind(id).first();
+        if (!task) return fjson({ error: "\u4EFB\u52A1\u4E0D\u5B58\u5728" }, 404);
+        let payloadJson = null;
+        if (b.payload && typeof b.payload === "object") {
+          let old = {};
+          try {
+            old = JSON.parse(task.payload_json || "{}");
+          } catch {
+          }
+          const merged = { ...old, ...b.payload };
+          if (b.payload.clearRootPassword || b.payload.sshPublicKey && !b.payload.rootPassword && !b.payload.keepRootPassword) delete merged.rootPasswordEnc;
+          if (b.payload.rootPassword) delete merged.sshPublicKey;
+          delete merged.clearRootPassword;
+          delete merged.keepRootPassword;
+          if (merged.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(String(merged.dayGap))) return fjson({ error: "\u6BCF\u65E5\u5F00\u673A\u65F6\u6BB5\u683C\u5F0F\u65E0\u6548\uFF0C\u5E94\u4E3A 1-8 \u6216\u7559\u7A7A" }, 400);
+          payloadJson = JSON.stringify(await sealLaunchPayload(env, merged));
+        }
+        const targetCount = b.targetCount != null ? Math.min(100, Math.max(1, Number(b.targetCount) || 1)) : null;
+        const reopen = task.status === "completed" && targetCount != null && targetCount > Number(task.success_count || 0);
+        await env.DB.prepare("UPDATE tasks SET status=COALESCE(?,status),interval_sec=COALESCE(?,interval_sec),name=COALESCE(?,name),target_count=COALESCE(?,target_count),payload_json=COALESCE(?,payload_json),next_run_at=CASE WHEN ? IS NOT NULL AND COALESCE(?,status)='running' THEN ? ELSE next_run_at END,updated_at=? WHERE id=?").bind(b.status || (reopen ? "running" : null), b.intervalSec ? Math.max(30, Math.min(3600, Number(b.intervalSec))) : null, b.name ? String(b.name) : null, targetCount, payloadJson, payloadJson, b.status || (reopen ? "running" : null), nowSec(), nowSec(), id).run();
+        if (payloadJson) await writeTaskLog(env, id, task.account_id, "info", "\u4EFB\u52A1\u5DF2\u7F16\u8F91\uFF0C\u4E0B\u4E00\u8F6E\u6309\u65B0\u914D\u7F6E\u6267\u884C");
         return fjson({ ok: true });
       }
       if (!tm[2] && req.method === "DELETE") {
@@ -21883,8 +21919,8 @@ async function scheduledOciTasks(env) {
       let result = null;
       if (task.task_type === "launch") {
         const ads = await resolveLaunchAds(c, p2.availabilityDomain, p2.subnetId);
-        const launched = await launchAcrossAds(env, c, p2, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message) => {
-          await writeTaskLog(env, task.id, task.account_id, "warn", message + (ads.length > 1 ? "\uFF1B\u7EE7\u7EED\u5C1D\u8BD5\u4E0B\u4E00\u4E2A\u53EF\u7528\u57DF" : ""));
+        const launched = await launchAcrossAds(env, c, p2, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message, index, total) => {
+          await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "\uFF1B\u7EE7\u7EED\u5C1D\u8BD5\u4E0B\u4E00\u4E2A\u53EF\u7528\u57DF" : total > 1 ? "\uFF1B\u672C\u8F6E\u53EF\u7528\u57DF\u5DF2\u8BD5\u5B8C" : ""));
         });
         result = launched.item;
         await writeTaskLog(env, task.id, task.account_id, "info", "\u53EF\u7528\u57DF " + adShortName(launched.adName) + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F");
@@ -21930,7 +21966,8 @@ async function scheduledOciTasks(env) {
       const throttled = /TooManyRequests|\b429\b|rate/i.test(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity;
       const backoff = capacity ? interval : Math.min(throttled ? 1800 : 600, interval * Math.pow(2, Math.min(attempts - 1, 4)));
-      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", message);
+      const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message;
+      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C\u7A0D\u540E\u91CD\u8BD5", nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5931\u8D25\uFF1A" + message).catch(() => false);
     }
@@ -23252,14 +23289,14 @@ const ALL_ADS = "__ALL__";
 const adShort = (name) => String(name || "").split(":").pop() || String(name || "");
 const PW_RE = /^[A-Za-z0-9!@#%^*_+=.,:-]{6,64}$/;
 
-/* \u767B\u5F55\u914D\u7F6E\uFF08root \u5BC6\u7801 / SSH \u5BC6\u94A5\u9875\u7B7E\u5207\u6362\uFF09\uFF0C\u5F00\u673A\u5BF9\u8BDD\u6846\u4E0E\u76F4\u63A5\u5F00\u673A\u5171\u7528\u3002 */
-function loginConfig(prefill = {}, { pwHint = "\u901A\u8FC7 cloud-init \u8BBE\u7F6E\uFF0C\u5E76\u5199\u5165\u5B9E\u4F8B\u6807\u7B7E root-password\uFF1B\u957F\u5EA6 6-64" } = {}) {
-  const pw = h("input", { type: "text", placeholder: "\u8BF7\u8F93\u5165 root \u5BC6\u7801", autocomplete: "off" });
+/* \u767B\u5F55\u914D\u7F6E\uFF08root \u5BC6\u7801 / SSH \u5BC6\u94A5\u9875\u7B7E\u5207\u6362\uFF09\uFF0C\u5F00\u673A\u5BF9\u8BDD\u6846\u4E0E\u5FEB\u901F\u5F00\u673A\u5171\u7528\u3002keepPassword\uFF1A\u7F16\u8F91\u4EFB\u52A1\u65F6\u7559\u7A7A\u8868\u793A\u4E0D\u4FEE\u6539\u5DF2\u4FDD\u5B58\u7684 root \u5BC6\u7801\u3002 */
+function loginConfig(prefill = {}, { pwHint = "\u901A\u8FC7 cloud-init \u8BBE\u7F6E\uFF0C\u5E76\u5199\u5165\u5B9E\u4F8B\u6807\u7B7E root-password\uFF1B\u957F\u5EA6 6-64", keepPassword = false } = {}) {
+  const pw = h("input", { type: "text", placeholder: keepPassword ? "\u7559\u7A7A\u8868\u793A\u4E0D\u4FEE\u6539\u5DF2\u4FDD\u5B58\u7684 root \u5BC6\u7801" : "\u8BF7\u8F93\u5165 root \u5BC6\u7801", autocomplete: "off" });
   pw.value = prefill.rootPassword || "";
-  if (!pw.value) api("/api/tools/random-password").then((r) => { if (!pw.value) pw.value = r.password; }).catch(() => { /* \u5141\u8BB8\u624B\u52A8\u586B\u5199 */ });
+  if (!pw.value && !keepPassword) api("/api/tools/random-password").then((r) => { if (!pw.value) pw.value = r.password; }).catch(() => { /* \u5141\u8BB8\u624B\u52A8\u586B\u5199 */ });
   const key = h("textarea", { placeholder: "ssh-ed25519 AAAA\u2026 \u6216 ssh-rsa AAAA\u2026" });
   key.value = prefill.sshPublicKey || "";
-  let mode = key.value && !pw.value ? "key" : "pw";
+  let mode = key.value && !pw.value && !keepPassword ? "key" : "pw";
   const pwBox = h("div", null,
     h("label", { class: "f" }, h("span", null, "root \u5BC6\u7801 *"),
       h("div", { class: "login-row" }, pw,
@@ -23283,12 +23320,13 @@ function loginConfig(prefill = {}, { pwHint = "\u901A\u8FC7 cloud-init \u8BBE\u7
   const collect = () => {
     if (mode === "pw") {
       const v = pw.value.trim();
+      if (!v && keepPassword) return { keepRootPassword: true };
       if (!PW_RE.test(v)) throw new Error("root \u5BC6\u7801\u9700 6-64 \u4F4D\uFF0C\u4EC5\u5141\u8BB8\u5B57\u6BCD\u6570\u5B57\u53CA !@#%^*_+=.,:-");
       return { rootPassword: v };
     }
     const v = key.value.trim();
     if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))\\s+\\S+/.test(v)) throw new Error("\u8BF7\u586B\u5199\u6709\u6548\u7684 SSH \u516C\u94A5");
-    return { sshPublicKey: v };
+    return keepPassword ? { sshPublicKey: v, clearRootPassword: true } : { sshPublicKey: v };
   };
   return { el, collect };
 }
@@ -23343,7 +23381,7 @@ export async function dashboard(box) {
     h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "\u5FEB\u6377\u5165\u53E3"),
       h("div", { class: "row" },
         h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("\u8BF7\u5148\u5728\u53F3\u4E0A\u89D2\u9009\u62E9\u8D26\u53F7", "err"); if (await launchDialog({ mode: "task" })) dashboard(box); }) }, "\uFF0B \u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1"),
-        h("button", { class: "btn", onclick: () => { if (!cur) return toast("\u8BF7\u5148\u6DFB\u52A0 OCI \u8D26\u53F7", "err"); directBootDialog(cur, () => dashboard(box)); } }, "\u76F4\u63A5\u5F00\u673A"),
+        h("button", { class: "btn", onclick: () => { if (!cur) return toast("\u8BF7\u5148\u6DFB\u52A0 OCI \u8D26\u53F7", "err"); directBootDialog(cur, () => dashboard(box)); } }, "\u5FEB\u901F\u5F00\u673A"),
         h("a", { class: "btn", href: "#/instances" }, "\u5B9E\u4F8B\u7BA1\u7406"),
         h("a", { class: "btn", href: "#/dns" }, "Cloudflare DNS"),
         h("a", { class: "btn", href: "#/settings" }, "\u7CFB\u7EDF\u8BBE\u7F6E"),
@@ -23568,7 +23606,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm", onclick: () => clone(r) }, "\u514B\u9686"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "\u533A\u95F4"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) },
-        { title: "\u76F4\u63A5\u5F00\u673A", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "\u76F4\u63A5\u5F00\u673A") },
+        { title: "\u5FEB\u901F\u5F00\u673A", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "\u5FEB\u901F\u5F00\u673A") },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "\u8FD8\u6CA1\u6709 OCI \u8D26\u53F7\u3002\u70B9\u51FB\u300C\u6DFB\u52A0\u300D\uFF0C\u586B\u5199\u79DF\u6237 OCID\u3001\u7528\u6237 OCID\u3001\u6307\u7EB9\u3001Region \u4E0E\u79C1\u94A5\u3002" }));
     const pending = items.filter((r) => (!r.plan_checked_at || !r.subscription_plan_number || !r.email_address || !r.registration_address || !String(r.registration_address).startsWith("{")) && !planTried.has(r.id)).slice(0, 4);
@@ -23616,7 +23654,7 @@ export async function accounts(box) {
   await load();
 }
 
-/* ============================================================== \u76F4\u63A5\u5F00\u673A\uFF08\u6279\u91CF\u5F00\u673A\u5F39\u7A97\uFF09 */
+/* ============================================================== \u5FEB\u901F\u5F00\u673A\uFF08\u6279\u91CF\u5F00\u673A\u5F39\u7A97\uFF09 */
 async function directBootDialog(account, onDone) {
   const base = "/api/accounts/" + account.id;
   let opt;
@@ -23727,20 +23765,21 @@ export async function launchDialog(prefill = {}) {
   const S = {};
   const sel = (opts, val) => h("select", null, opts.map(([v, l]) => h("option", { value: v, selected: v === val }, l)));
   const inp = (v = "", type = "text", ph = "") => h("input", { type, value: v, placeholder: ph });
-  S.mode = sel([["now", "\u7ACB\u5373\u521B\u5EFA\u4E00\u6B21"], ["task", "\u62A2\u673A\u4EFB\u52A1\uFF08\u5FAA\u73AF\u91CD\u8BD5\u76F4\u5230\u6210\u529F\uFF09"]], prefill.mode || "now");
+  const editing = !!prefill.editTaskId;
+  S.mode = sel([["now", "\u7ACB\u5373\u521B\u5EFA\u4E00\u6B21"], ["task", "\u62A2\u673A\u4EFB\u52A1\uFF08\u5FAA\u73AF\u91CD\u8BD5\u76F4\u5230\u6210\u529F\uFF09"]], editing ? "task" : prefill.mode || "now");
+  if (editing) S.mode.disabled = true;
   S.name = inp(prefill.displayName || "ounerk-" + Math.random().toString(36).slice(2, 6));
   S.ad = sel([[ALL_ADS, "\u5168\u90E8\u53EF\u7528\u57DF\uFF08\u8F6E\u8BE2\uFF09"], ...ads.map((a) => [a, adShort(a)])], prefill.availabilityDomain || (prefill.mode === "task" ? ALL_ADS : ads[0]));
   S.shape = sel(shapes.map((s) => [s, shapeOptionLabel(s)]), prefill.shape || shapes.find((s) => /A1\\.Flex/.test(s)) || shapes[0]);
   S.ocpus = inp(prefill.ocpus || 4, "number"); S.mem = inp(prefill.memoryInGBs || 24, "number");
   S.boot = inp(prefill.bootVolumeSizeInGBs || 50, "number");
-  S.dayGap = inp("", "text", "\u4F8B\u5982 1-8\uFF0C\u7559\u7A7A\u5168\u5929");
-  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "\u5168\u90E8\u955C\u50CF\uFF08\u542B\u81EA\u5B9A\u4E49\uFF09"]], "Canonical Ubuntu");
+  S.dayGap = inp(prefill.dayGap || "", "text", "\u4F8B\u5982 1-8\uFF0C\u7559\u7A7A\u5168\u5929");
+  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "\u5168\u90E8\u955C\u50CF\uFF08\u542B\u81EA\u5B9A\u4E49\uFF09"]], editing ? "" : "Canonical Ubuntu");
   S.image = h("select", null);
   S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
-  const login = loginConfig({ ...prefill, nameForKey: S.name.value });
-  S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = true;
-  S.interval = inp(60, "number"); S.count = inp(1, "number");
-  S.dayGap = inp("", "text", "\u4F8B\u5982 1-8\uFF0C\u7559\u7A7A\u5168\u5929");
+  const login = loginConfig({ ...prefill, nameForKey: S.name.value }, { keepPassword: editing && !!prefill.hasRootPassword });
+  S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = prefill.assignPublicIp !== false; S.ipv6.checked = !!prefill.assignIpv6;
+  S.interval = inp(prefill.intervalSec || 60, "number"); S.count = inp(prefill.targetCount || 1, "number");
   const flexRows = h("div", { class: "fgrid full" });
   const taskRows = h("div", { class: "fgrid full" });
   const templateCards = h("div", { class:"boot-template-grid" });
@@ -23808,6 +23847,7 @@ export async function launchDialog(prefill = {}) {
       );
       mount(S.image, options.length ? options :
         h("option", { value: "" }, isUbuntu ? "\u5F53\u524D Shape \u6CA1\u6709\u517C\u5BB9\u7684 Ubuntu 20.04\u201326.04 \u5B98\u65B9\u955C\u50CF" : "\u6CA1\u6709\u517C\u5BB9\u955C\u50CF"));
+      if (prefill.imageId && [...S.image.options].some((o) => o.value === prefill.imageId)) S.image.value = prefill.imageId;
     } catch (e) { mount(S.image, h("option", { value: "" }, "\u52A0\u8F7D\u5931\u8D25\uFF1A" + e.message)); }
   };
   const refreshShape = () => { const flex = /\\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
@@ -23838,8 +23878,8 @@ export async function launchDialog(prefill = {}) {
   renderTemplateCards(); refreshShape(); refreshMode();
   return new Promise((resolve) => {
     let done = false;
-    modal({ title: prefill.mode === "task" ? "\u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1" : "\u521B\u5EFA OCI \u5B9E\u4F8B", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
-      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(false); c(); } }, { label: S.mode.value === "task" ? "\u521B\u5EFA\u62A2\u673A\u4EFB\u52A1" : "\u63D0\u4EA4\u521B\u5EFA", cls: "pri", run: async (c) => {
+    modal({ title: editing ? "\u7F16\u8F91\u62A2\u673A\u4EFB\u52A1" : prefill.mode === "task" ? "\u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1" : "\u521B\u5EFA OCI \u5B9E\u4F8B", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
+      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(false); c(); } }, { label: editing ? "\u4FDD\u5B58\u4FEE\u6539" : S.mode.value === "task" ? "\u521B\u5EFA\u62A2\u673A\u4EFB\u52A1" : "\u63D0\u4EA4\u521B\u5EFA", cls: "pri", run: async (c) => {
         const flex = /\\.Flex$/i.test(S.shape.value);
         const cred = login.collect();
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
@@ -23852,7 +23892,12 @@ export async function launchDialog(prefill = {}) {
         if (payload.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(payload.dayGap)) throw new Error("\u6BCF\u65E5\u5F00\u673A\u65F6\u6BB5\u683C\u5F0F\u5E94\u4E3A 1-8\uFF0C\u7559\u7A7A\u8868\u793A\u5168\u5929");
         if (flex) { payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value); }
         const createRetryTask = async () => api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "\u62A2\u673A " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
-        if (S.mode.value === "now") {
+        if (editing) {
+          if (!Number.isInteger(Number(S.count.value)) || Number(S.count.value) < 1 || Number(S.count.value) > 100) throw new Error("\u76EE\u6807\u6570\u91CF\u9700\u4E3A 1\u2013100");
+          if (!Number.isInteger(Number(S.interval.value)) || Number(S.interval.value) < 30) throw new Error("\u91CD\u8BD5\u95F4\u9694\u4E0D\u80FD\u5C11\u4E8E 30 \u79D2");
+          await api("/api/tasks/" + prefill.editTaskId, "PATCH", { name: "\u62A2\u673A " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
+          toast("\u62A2\u673A\u4EFB\u52A1\u5DF2\u66F4\u65B0\uFF0C\u4E0B\u4E00\u8F6E\u6309\u65B0\u914D\u7F6E\u6267\u884C", "ok");
+        } else if (S.mode.value === "now") {
           try {
             await api(acc() + "/instances", "POST", payload);
             toast("OCI \u5DF2\u63A5\u53D7\u521B\u5EFA\u8BF7\u6C42", "ok");
@@ -23993,6 +24038,11 @@ export async function tasks(box) {
         { title: "\u95F4\u9694", render: (r) => r.interval_sec + "s" }, { title: "\u4E0B\u6B21", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
         { title: "\u6700\u8FD1\u6D88\u606F", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
+          r.task_type === "launch" ? h("button", { class: "btn sm", onclick: act(async () => {
+            const d = await api("/api/tasks/" + r.id);
+            store.accountId = r.account_id;
+            if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
+          }) }, "\u7F16\u8F91") : null,
           h("button", { class: "btn sm", onclick: () => logs(r) }, "\u65E5\u5FD7"),
           r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "\u6682\u505C") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "\u7EE7\u7EED"),
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load(); }) }, "\u7ACB\u5373\u6267\u884C"),
