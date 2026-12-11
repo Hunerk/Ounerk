@@ -178,9 +178,16 @@ export async function listAll(c: AccountConfig, path: string, service = "iaas") 
 export const ALL_AVAILABILITY_DOMAINS = "__ALL__";
 /** 显示用短名：去掉租户前缀（如 dCsL:US-SANJOSE-1-AD-1 → US-SANJOSE-1-AD-1）。 */
 export const adShortName = (name: string) => String(name || "").split(":").pop() || String(name || "");
+// 值缓存（只缓存已取到的值与过期时间，不缓存 Promise，避免跨请求 Promise 失效问题）：
+// 可用域列表与子网所属可用域几乎不变，缓存后每轮抢机少 2 次 OCI 查询，降低触发 429 的概率。
+const adsCache = new Map<string, { ads: string[]; exp: number }>();
+const subnetAdCache = new Map<string, { ad: string | null; exp: number }>();
 export async function listOrderedAds(c: AccountConfig): Promise<string[]> {
+  const key = c.tenancyOCID + "|" + (c.region || "");
+  const hit = adsCache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.ads;
   const ads = await listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity");
-  return ads
+  const ordered = ads
     .filter((ad: any) => typeof ad.name === "string" && ad.name)
     .map((ad: any) => ad.name as string)
     .sort((a: string, b: string) => {
@@ -188,6 +195,8 @@ export async function listOrderedAds(c: AccountConfig): Promise<string[]> {
       const bi = Number((b.match(/-AD-(\d+)$/i) || [])[1] || 999);
       return ai - bi || a.localeCompare(b);
     });
+  if (ordered.length) adsCache.set(key, { ads: ordered, exp: Date.now() + 10 * 60 * 1000 });
+  return ordered;
 }
 /** 按 payload 的可用域选择解析要尝试的 AD 列表：指定单个 AD 时只试该 AD；__ALL__ 或未指定（旧任务）时轮询全部。 */
 export async function resolveLaunchAds(c: AccountConfig, requested?: string, subnetId?: string): Promise<string[]> {
@@ -201,13 +210,20 @@ export async function resolveLaunchAds(c: AccountConfig, requested?: string, sub
   // AD 专属子网只能在所属 AD 建实例：轮询时把尝试范围收窄到该 AD，避免拿它试其他 AD 得到非容量错误而误判失败。
   if (subnetId) {
     try {
-      const x = await signedRequest(c, "GET", "/20160918/subnets/" + encodeURIComponent(subnetId));
-      if (x.response.ok) {
-        const subnetAd = JSON.parse(x.text)?.availabilityDomain;
-        if (subnetAd) {
-          if (!ads.includes(subnetAd)) throw new Error("所选子网属于可用域 " + adShortName(subnetAd) + "，与所选可用域不一致 [InvalidParameter]");
-          ads = [subnetAd];
+      let subnetAd: string | null | undefined;
+      const cached = subnetAdCache.get(subnetId);
+      if (cached && cached.exp > Date.now()) subnetAd = cached.ad;
+      else {
+        const x = await signedRequest(c, "GET", "/20160918/subnets/" + encodeURIComponent(subnetId));
+        if (x.response.ok) {
+          const adVal: string | null = JSON.parse(x.text)?.availabilityDomain || null;
+          subnetAd = adVal;
+          subnetAdCache.set(subnetId, { ad: adVal, exp: Date.now() + 60 * 60 * 1000 });
         }
+      }
+      if (subnetAd) {
+        if (!ads.includes(subnetAd)) throw new Error("所选子网属于可用域 " + adShortName(subnetAd) + "，与所选可用域不一致 [InvalidParameter]");
+        ads = [subnetAd];
       }
     } catch (e) { if (e instanceof Error && e.message.includes("所选子网属于可用域")) throw e; /* 子网查询失败时按原 AD 列表继续 */ }
   }
@@ -235,6 +251,32 @@ export function shuffled<T>(arr: readonly T[]): T[] {
   }
   return a;
 }
+/** crypto 随机整数 [0, maxExclusive)。 */
+export function randInt(maxExclusive: number): number {
+  const r = new Uint32Array(1);
+  crypto.getRandomValues(r);
+  return (r[0] ?? 0) % Math.max(1, maxExclusive);
+}
+/** 随机后缀（实例名伪装：每轮请求的名字都不同）。 */
+export function randSuffix(len = 4): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let s = "";
+  for (let i = 0; i < len; i++) s += chars[randInt(chars.length)];
+  return s;
+}
+export const isThrottledError = (message: string) => /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message);
+/**
+ * 重试间隔（带随机抖动，避免请求节奏过于机械被限流识别）：
+ * 容量不足 → 用户间隔 ±10%；OCI 限流 429 → 13–15 分钟；其他失败 → 10–12 分钟。不走指数退避。
+ */
+export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval: number): number {
+  if (kind === "capacity") {
+    const jitter = Math.round(interval * 0.1);
+    return Math.max(30, interval - jitter + randInt(jitter * 2 + 1));
+  }
+  if (kind === "throttled") return 780 + randInt(121);
+  return 600 + randInt(121);
+}
 /**
  * 逐个尝试开机：可用域顺序每轮随机洗牌，每个 AD 内再按随机顺序逐个故障域尝试
  * （容量按故障域的宿主机池分配，单 AD 区域如圣何塞靠故障域扩大每轮探测的容量池）；
@@ -250,10 +292,18 @@ export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any,
     const fds: (string | undefined)[] = fixedFds || shuffled(FAULT_DOMAINS);
     const adCapacityErrors: string[] = [];
     for (const fd of fds) {
-      const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName, faultDomain: fd }, fallbackName);
+      // 每轮请求伪装：实例名带随机后缀，避免每轮请求参数一模一样。
+      const baseName = String(p.displayName || fallbackName);
+      const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName, faultDomain: fd, displayName: baseName.slice(0, 95) + "-" + randSuffix() }, fallbackName);
       const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
       if (x.response.ok) return { item: JSON.parse(x.text), adName, faultDomain: fd };
       const message = "可用域 " + adShortName(adName) + (fd ? "·" + fdShortName(fd) : "") + "：" + ociErrorDetail(x);
+      // 429 限流：立即中止本轮（不再试剩余故障域/可用域火上浇油），由上层按限流退避。
+      if (x.response.status === 429 || isThrottledError(message)) {
+        const err = new Error(message);
+        (err as any).throttled = true;
+        throw err;
+      }
       if (isCapacityError(message)) {
         adCapacityErrors.push(message);
         continue;
@@ -1436,15 +1486,15 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const attempts = Number(task.attempt_count || 0) + 1;
       const interval = Math.max(30, Number(task.interval_sec || 60));
       const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
-      const throttled = /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message);
-      const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity;
-      // 容量不足按用户设定的间隔稳定重试（抢机场景）；其他失败原因固定退避 10 分钟（600 秒），不走指数退避。
-      const backoff = capacity ? interval : 600;
+      const throttled = !!(e as any)?.throttled || isThrottledError(message);
+      const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
+      // 容量不足按用户间隔 ±10% 抖动重试；429 限流退避 13–15 分钟；其他失败 10–12 分钟。不走指数退避。
+      const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval);
       // 抢机容量错误已在轮询时逐可用域记过详情，这里只记一行汇总，避免同一尝试出现两条重复日志；任务 last_error 仍保留完整详情
       const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message;
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?")
-        .bind(permanent ? "failed" : "running", attempts, nowSec()+backoff, message, capacity ? "容量不足，稍后自动重试" : "执行失败，" + backoff + " 秒后重试", nowSec(), task.id).run();
+        .bind(permanent ? "failed" : "running", attempts, nowSec()+backoff, message, capacity ? "容量不足，稍后自动重试" : throttled ? "OCI 限流（429），" + backoff + " 秒后重试" : "执行失败，" + backoff + " 秒后重试", nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk 任务失败：" + message).catch(() => false);
     }
   }
