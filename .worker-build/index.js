@@ -16829,7 +16829,7 @@ var require_client = __commonJS({
           }, "hostVerifier");
         }
         const sock = this._sock = cfg.sock || new Socket();
-        let ready2 = false;
+        let ready = false;
         let sawHeader = false;
         if (this._protocol)
           this._protocol.cleanup();
@@ -16863,8 +16863,8 @@ var require_client = __commonJS({
           }, "onHeader"),
           onHandshakeComplete: /* @__PURE__ */ __name((negotiated) => {
             this.emit("handshake", negotiated);
-            if (!ready2) {
-              ready2 = true;
+            if (!ready) {
+              ready = true;
               proto.service("ssh-userauth");
             }
           }, "onHandshakeComplete"),
@@ -23077,25 +23077,19 @@ var SCHEMA_STATEMENTS = [
 ];
 
 // src/schema.ts
-var ready = null;
-function ensureSchema(db) {
-  if (!ready) {
-    ready = (async () => {
-      await db.batch(SCHEMA_STATEMENTS.map((s) => db.prepare(s)));
-      for (const column of ["subscription_plan_number TEXT", "email_address TEXT", "registration_address TEXT"]) {
-        try {
-          await db.prepare("ALTER TABLE oci_account_meta ADD COLUMN " + column).run();
-        } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          if (!/duplicate column name/i.test(message)) throw e;
-        }
-      }
-    })().catch((err) => {
-      ready = null;
-      throw err;
-    });
+var initialized = false;
+async function ensureSchema(db) {
+  if (initialized) return;
+  await db.batch(SCHEMA_STATEMENTS.map((s) => db.prepare(s)));
+  for (const column of ["subscription_plan_number TEXT", "email_address TEXT", "registration_address TEXT"]) {
+    try {
+      await db.prepare("ALTER TABLE oci_account_meta ADD COLUMN " + column).run();
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (!/duplicate column name/i.test(message)) throw e;
+    }
   }
-  return ready;
+  initialized = true;
 }
 __name(ensureSchema, "ensureSchema");
 
