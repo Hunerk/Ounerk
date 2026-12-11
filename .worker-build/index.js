@@ -22030,7 +22030,7 @@ async function scheduledOciTasks(env) {
       const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
       const throttled = /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity;
-      const backoff = task.task_type === "launch" ? throttled && !capacity ? Math.min(300, interval * 2) : interval : Math.min(throttled ? 1800 : 600, interval * Math.pow(2, Math.min(attempts - 1, 4)));
+      const backoff = capacity ? interval : 600;
       const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message;
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", nowSec(), task.id).run();
