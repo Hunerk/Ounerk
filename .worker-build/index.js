@@ -20846,13 +20846,49 @@ function retryDelaySec(kind, interval, throttleStreak = 1) {
     return Math.max(30, interval - jitter + randInt(jitter * 2 + 1));
   }
   if (kind === "throttled") {
-    const base = Math.min(3600, 780 * Math.pow(2, Math.max(0, throttleStreak - 1)));
-    return base + randInt(121);
+    const base = Math.min(300, 120 * Math.pow(1.5, Math.max(0, throttleStreak - 1)));
+    return Math.min(300, Math.round(base) + randInt(61));
   }
   return 600 + randInt(121);
 }
 __name(retryDelaySec, "retryDelaySec");
+async function launchGateWaitSec(env, c) {
+  const v = await launchCacheGet(env, "tenant:" + c.tenancyOCID + ":last_launch_at");
+  const last = Number(v || 0);
+  return last ? Math.max(0, 60 - (nowSec() - last)) : 0;
+}
+__name(launchGateWaitSec, "launchGateWaitSec");
+async function markLaunchSent(env, c) {
+  await launchCacheSet(env, "tenant:" + c.tenancyOCID + ":last_launch_at", String(nowSec()), 3600);
+}
+__name(markLaunchSent, "markLaunchSent");
+function gatedError(waitSec) {
+  const err = new Error("\u8DDD\u4E0A\u6B21\u5F00\u673A\u8BF7\u6C42\u4E0D\u8DB3 60 \u79D2\uFF0C\u8BF7 " + waitSec + " \u79D2\u540E\u518D\u8BD5");
+  err.gated = true;
+  err.retryAfterSec = waitSec + randInt(16);
+  return err;
+}
+__name(gatedError, "gatedError");
+async function tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec) {
+  const baseName = String(p2.displayName || fallbackName);
+  const body = await buildLaunchBody(env, c, { ...p2, availabilityDomain: adName, faultDomain: fd, displayName: baseName.slice(0, 95) + "-" + randSuffix(), ...spec ? { ocpus: spec.ocpus, memoryInGBs: spec.memoryInGBs } : {} }, fallbackName);
+  const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
+  await markLaunchSent(env, c);
+  if (x.response.ok) return { ok: true, item: JSON.parse(x.text) };
+  const message = "\u53EF\u7528\u57DF " + adShortName(adName) + (fd ? "\xB7" + fdShortName(fd) : "") + "\uFF1A" + ociErrorDetail(x);
+  if (x.response.status === 429 || isThrottledError(message)) {
+    const err = new Error(message);
+    err.throttled = true;
+    throw err;
+  }
+  if (isCapacityError(message)) return { ok: false, message };
+  if (fd && /fault ?domain/i.test(message)) return { ok: false, message };
+  throw new Error(message);
+}
+__name(tryLaunchOnce, "tryLaunchOnce");
 async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) {
+  const wait = await launchGateWaitSec(env, c);
+  if (wait > 0) throw gatedError(wait);
   const capacityErrors = [];
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
   const fixedFds = p2.faultDomain ? [String(p2.faultDomain)] : opts?.fdIndex != null ? [FAULT_DOMAINS[(opts.fdIndex % 3 + 3) % 3]] : null;
@@ -20860,25 +20896,9 @@ async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) 
     const fds = fixedFds || shuffled(FAULT_DOMAINS);
     const adCapacityErrors = [];
     for (const fd of fds) {
-      const baseName = String(p2.displayName || fallbackName);
-      const body = await buildLaunchBody(env, c, { ...p2, availabilityDomain: adName, faultDomain: fd, displayName: baseName.slice(0, 95) + "-" + randSuffix() }, fallbackName);
-      const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
-      if (x.response.ok) return { item: JSON.parse(x.text), adName, faultDomain: fd };
-      const message = "\u53EF\u7528\u57DF " + adShortName(adName) + (fd ? "\xB7" + fdShortName(fd) : "") + "\uFF1A" + ociErrorDetail(x);
-      if (x.response.status === 429 || isThrottledError(message)) {
-        const err2 = new Error(message);
-        err2.throttled = true;
-        throw err2;
-      }
-      if (isCapacityError(message)) {
-        adCapacityErrors.push(message);
-        continue;
-      }
-      if (fd && /fault ?domain/i.test(message)) {
-        adCapacityErrors.push(message);
-        continue;
-      }
-      throw new Error(message);
+      const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd);
+      if (r.ok) return { item: r.item, adName, faultDomain: fd };
+      adCapacityErrors.push(r.message);
     }
     capacityErrors.push(...adCapacityErrors);
     if (onCapacity && adCapacityErrors.length) {
@@ -20893,6 +20913,89 @@ async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) 
   throw err;
 }
 __name(launchAcrossAds, "launchAcrossAds");
+function parseCapacityReport(json2, ladder) {
+  const entries = Array.isArray(json2?.shapeAvailabilities) ? json2.shapeAvailabilities : [];
+  const picks = [];
+  for (const e of entries) {
+    const status = String(e?.availabilityStatus || "").toUpperCase();
+    const count = Number(e?.availableCount || 0);
+    const available = status === "AVAILABLE" || count > 0 || status !== "OUT_OF_CAPACITY" && status !== "";
+    if (!available) continue;
+    const cfg = e?.instanceShapeConfig || {};
+    const ocpus = Number(cfg.ocpus || ladder[0]?.ocpus || 1);
+    const memoryInGBs = Number(cfg.memoryInGBs || ladder[0]?.memoryInGBs || 6);
+    picks.push({ faultDomain: e?.faultDomain ? String(e.faultDomain) : void 0, ocpus, memoryInGBs, availableCount: count });
+  }
+  const rank = /* @__PURE__ */ __name((pk) => {
+    const idx = ladder.findIndex((s) => s.ocpus === pk.ocpus && s.memoryInGBs === pk.memoryInGBs);
+    return idx < 0 ? ladder.length : idx;
+  }, "rank");
+  return picks.sort((a, b) => rank(a) - rank(b) || b.availableCount - a.availableCount);
+}
+__name(parseCapacityReport, "parseCapacityReport");
+function buildSpecLadder(p2) {
+  const target = { ocpus: Number(p2.ocpus || 1), memoryInGBs: Number(p2.memoryInGBs || Number(p2.ocpus || 1) * 6) };
+  if (p2.specLadder === false || !/\.Flex$/i.test(String(p2.shape || ""))) return [target];
+  const steps = [{ ocpus: 4, memoryInGBs: 24 }, { ocpus: 2, memoryInGBs: 12 }, { ocpus: 1, memoryInGBs: 6 }].filter((s) => s.ocpus <= target.ocpus && s.memoryInGBs <= target.memoryInGBs);
+  const ladder = [target, ...steps.filter((s) => !(s.ocpus === target.ocpus && s.memoryInGBs === target.memoryInGBs))];
+  return ladder.sort((a, b) => b.ocpus - a.ocpus || b.memoryInGBs - a.memoryInGBs);
+}
+__name(buildSpecLadder, "buildSpecLadder");
+async function checkCapacityReport(c, p2, adName, ladder) {
+  const body = {
+    compartmentId: p2.compartmentId || c.compartmentOCID,
+    availabilityDomain: adName,
+    shapeAvailabilities: ladder.map((s) => ({ instanceShape: p2.shape, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } }))
+  };
+  const x = await signedRequest(c, "POST", "/20160918/computeCapacityReports", JSON.stringify(body));
+  if (x.response.status === 429 || isThrottledError(x.text)) {
+    const err = new Error("\u5BB9\u91CF\u62A5\u544A\u8BF7\u6C42\u88AB OCI \u9650\u6D41\uFF08429\uFF09\uFF1A" + ociErrorDetail(x));
+    err.throttled = true;
+    throw err;
+  }
+  if (!x.response.ok) return null;
+  try {
+    return parseCapacityReport(JSON.parse(x.text), ladder);
+  } catch {
+    return null;
+  }
+}
+__name(checkCapacityReport, "checkCapacityReport");
+async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCount, onCapacity, onInfo) {
+  const wait = await launchGateWaitSec(env, c);
+  if (wait > 0) throw gatedError(wait);
+  const ladder = buildSpecLadder(p2);
+  const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
+  const rotationFd = FAULT_DOMAINS[(attemptCount % 3 + 3) % 3];
+  const blindProbe = attemptCount % 10 === 9;
+  const capacityErrors = [];
+  for (const [i, adName] of orderedAds.entries()) {
+    let pick = null;
+    let blind = blindProbe || !!p2.faultDomain;
+    if (!blind) {
+      const picks = await checkCapacityReport(c, p2, adName, ladder);
+      if (picks === null) blind = true;
+      else if (!picks.length) {
+        const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A\u53EF\u7528\u57DF " + adShortName(adName) + " \u6545\u969C\u57DF 1/2/3 \u5747\u65E0\u5BB9\u91CF\uFF08\u672C\u8F6E\u672A\u53D1\u5F00\u673A\u8BF7\u6C42\uFF09";
+        capacityErrors.push(msg2);
+        if (onCapacity) await onCapacity(adName, msg2, i, orderedAds.length);
+        continue;
+      } else pick = picks[0];
+    }
+    if (blind && blindProbe && onInfo) await onInfo("\u515C\u5E95\u76F2\u63A2\uFF1A\u672C\u8F6E\u4E0D\u67E5\u5BB9\u91CF\u62A5\u544A\uFF0C\u6309\u6545\u969C\u57DF\u8F6E\u6362\u76F4\u63A5\u5C1D\u8BD5");
+    const fd = p2.faultDomain ? String(p2.faultDomain) : pick?.faultDomain || rotationFd;
+    const spec = pick && (pick.ocpus !== ladder[0]?.ocpus || pick.memoryInGBs !== ladder[0]?.memoryInGBs) ? { ocpus: pick.ocpus, memoryInGBs: pick.memoryInGBs } : void 0;
+    const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec);
+    if (r.ok) return { item: r.item, adName, faultDomain: fd, specUsed: spec };
+    const msg = pick ? r.message + "\uFF08\u5BB9\u91CF\u62A5\u544A\u663E\u793A\u6709\u5BB9\u91CF\u4F46\u5F00\u673A\u4ECD\u5BB9\u91CF\u4E0D\u8DB3\uFF09" : r.message;
+    capacityErrors.push(msg);
+    if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
+  }
+  const err = new Error((ads.length > 1 ? "\u6240\u6709\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF1B" : "\u5BB9\u91CF\u4E0D\u8DB3\uFF1B") + capacityErrors.join("\uFF1B"));
+  if (onCapacity) err.capacityDetailLogged = true;
+  throw err;
+}
+__name(launchWithCapacityGate, "launchWithCapacityGate");
 async function writeTaskLog(env, taskId, accountId, level, message, detail) {
   await env.DB.prepare("INSERT INTO task_logs(task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?)").bind(taskId, accountId, level, message, detail || null, nowSec()).run();
 }
@@ -21799,7 +21902,8 @@ async function handleOciFeatures(req, env) {
             availabilityDomain: str(p2.availabilityDomain),
             // 全名（含租户前缀），前端用 adShort 显示短名
             loginMethod,
-            displayName: str(p2.displayName)
+            displayName: str(p2.displayName),
+            specLadder: p2.specLadder !== false && /\.Flex$/i.test(String(p2.shape || ""))
           };
         }
         if (task.task_type === "change-ip") {
@@ -21849,6 +21953,11 @@ async function handleOciFeatures(req, env) {
     if (tm) {
       const id = tm[1];
       if (tm[2] === "run" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const task = await env.DB.prepare("SELECT throttle_streak,next_run_at FROM tasks WHERE id=?").bind(id).first();
+        if (task && Number(task.throttle_streak || 0) > 0 && Number(task.next_run_at || 0) > nowSec() && !b.force) {
+          return fjson({ ok: false, throttled: true, retryAfterSec: Number(task.next_run_at) - nowSec() });
+        }
         await env.DB.prepare("UPDATE tasks SET next_run_at=?,status='running',updated_at=? WHERE id=?").bind(nowSec(), nowSec(), id).run();
         return fjson({ ok: true });
       }
@@ -21887,7 +21996,8 @@ async function handleOciFeatures(req, env) {
         }
         const targetCount = b.targetCount != null ? Math.min(100, Math.max(1, Number(b.targetCount) || 1)) : null;
         const reopen = task.status === "completed" && targetCount != null && targetCount > Number(task.success_count || 0);
-        await env.DB.prepare("UPDATE tasks SET status=COALESCE(?,status),interval_sec=COALESCE(?,interval_sec),name=COALESCE(?,name),target_count=COALESCE(?,target_count),payload_json=COALESCE(?,payload_json),next_run_at=CASE WHEN ? IS NOT NULL AND COALESCE(?,status)='running' THEN ? ELSE next_run_at END,updated_at=? WHERE id=?").bind(b.status || (reopen ? "running" : null), b.intervalSec ? Math.max(30, Math.min(3600, Number(b.intervalSec))) : null, b.name ? String(b.name) : null, targetCount, payloadJson, payloadJson, b.status || (reopen ? "running" : null), nowSec(), nowSec(), id).run();
+        const inThrottleRecovery = Number(task.throttle_streak || 0) > 0 && Number(task.next_run_at || 0) > nowSec();
+        await env.DB.prepare("UPDATE tasks SET status=COALESCE(?,status),interval_sec=COALESCE(?,interval_sec),name=COALESCE(?,name),target_count=COALESCE(?,target_count),payload_json=COALESCE(?,payload_json),next_run_at=CASE WHEN ? IS NOT NULL AND COALESCE(?,status)='running' THEN ? ELSE next_run_at END,updated_at=? WHERE id=?").bind(b.status || (reopen ? "running" : null), b.intervalSec ? Math.max(30, Math.min(3600, Number(b.intervalSec))) : null, b.name ? String(b.name) : null, targetCount, payloadJson, inThrottleRecovery ? null : payloadJson, b.status || (reopen ? "running" : null), nowSec(), nowSec(), id).run();
         if (payloadJson) await writeTaskLog(env, id, task.account_id, "info", "\u4EFB\u52A1\u5DF2\u7F16\u8F91\uFF0C\u4E0B\u4E00\u8F6E\u6309\u65B0\u914D\u7F6E\u6267\u884C");
         return fjson({ ok: true });
       }
@@ -22052,7 +22162,7 @@ async function runMonitoringRules(env) {
 }
 __name(runMonitoringRules, "runMonitoringRules");
 async function scheduledOciTasks(env) {
-  const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5").bind(nowSec(), nowSec()).all();
+  const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count,throttle_streak FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5").bind(nowSec(), nowSec()).all();
   for (const task of due.results || []) {
     try {
       const schedule = JSON.parse(task.payload_json || "{}").dayGap;
@@ -22080,11 +22190,13 @@ async function scheduledOciTasks(env) {
       let result = null;
       if (task.task_type === "launch") {
         const ads = await resolveLaunchAds(env, c, p2.availabilityDomain, p2.subnetId);
-        const launched = await launchAcrossAds(env, c, p2, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message, index, total) => {
+        const launched = await launchWithCapacityGate(env, c, p2, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (adName, message, index, total) => {
           await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "\uFF1B\u7EE7\u7EED\u5C1D\u8BD5\u4E0B\u4E00\u4E2A\u53EF\u7528\u57DF" : total > 1 ? "\uFF1B\u672C\u8F6E\u53EF\u7528\u57DF\u5DF2\u8BD5\u5B8C" : ""));
-        }, { fdIndex: Number(task.attempt_count || 0) });
+        }, async (message) => {
+          await writeTaskLog(env, task.id, task.account_id, "info", message);
+        });
         result = launched.item;
-        await writeTaskLog(env, task.id, task.account_id, "info", "\u53EF\u7528\u57DF " + adShortName(launched.adName) + (launched.faultDomain ? "\xB7" + fdShortName(launched.faultDomain) : "") + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F");
+        await writeTaskLog(env, task.id, task.account_id, "info", "\u53EF\u7528\u57DF " + adShortName(launched.adName) + (launched.faultDomain ? "\xB7" + fdShortName(launched.faultDomain) : "") + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F" + (launched.specUsed ? "\uFF08\u89C4\u683C\u9636\u68AF\u62A2\u5230 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G\uFF0C\u53EF\u7528\u914D\u7F6E\u5347\u964D\u5347\u5230\u76EE\u6807\u89C4\u683C\uFF09" : ""));
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p2.instanceId, p2.reservedIpId, p2.cidrList);
         if (p2.dnsRecord) {
@@ -22120,6 +22232,12 @@ async function scheduledOciTasks(env) {
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?").bind(count, nowSec() + Number(task.interval_sec || 60), "\u672C\u8F6E\u6210\u529F", nowSec(), task.id).run();
       }
     } catch (e) {
+      if (e?.gated) {
+        const wait = Number(e.retryAfterSec || 60);
+        await writeTaskLog(env, task.id, task.account_id, "info", "\u5F00\u673A\u95F8\u95E8\uFF1A\u8DDD\u4E0A\u6B21\u5F00\u673A\u8BF7\u6C42\u4E0D\u8DB3 60 \u79D2\uFF0C\u672C\u8F6E\u987A\u5EF6 " + wait + " \u79D2");
+        await env.DB.prepare("UPDATE tasks SET next_run_at=?,locked_until=NULL,updated_at=? WHERE id=?").bind(nowSec() + wait, nowSec(), task.id).run();
+        continue;
+      }
       const message = errText(e);
       const attempts = Number(task.attempt_count || 0) + 1;
       const interval = Math.max(30, Number(task.interval_sec || 60));
@@ -22128,7 +22246,7 @@ async function scheduledOciTasks(env) {
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
       const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval, streak);
-      const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message + (throttled && streak > 1 ? "\uFF08\u8FDE\u7EED\u9650\u6D41\u7B2C " + streak + " \u6B21\uFF0C\u9000\u907F\u62C9\u957F\u81F3 " + backoff + " \u79D2\uFF09" : "");
+      const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message + (throttled && streak > 1 ? "\uFF08\u8FDE\u7EED\u9650\u6D41\u7B2C " + streak + " \u6B21\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5\uFF09" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5931\u8D25\uFF1A" + message).catch(() => false);
@@ -23944,6 +24062,7 @@ export async function launchDialog(prefill = {}) {
   const login = loginConfig({ ...prefill, nameForKey: S.name.value }, { keepPassword: editing && !!prefill.hasRootPassword });
   S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = prefill.assignPublicIp !== false; S.ipv6.checked = !!prefill.assignIpv6;
   S.interval = inp(prefill.intervalSec || 60, "number"); S.count = inp(prefill.targetCount || 1, "number");
+  S.ladder = h("input", { type: "checkbox" }); S.ladder.checked = prefill.specLadder !== false;
   const flexRows = h("div", { class: "fgrid full" });
   const taskRows = h("div", { class: "fgrid full" });
   const templateCards = h("div", { class:"boot-template-grid" });
@@ -24018,7 +24137,8 @@ export async function launchDialog(prefill = {}) {
   const refreshMode = () => { taskRows.style.display = S.mode.value === "task" ? "" : "none"; };
   S.shape.onchange = refreshShape; S.os.onchange = refreshImages; S.mode.onchange = refreshMode;
   mount(flexRows, lab("OCPU \u6570\u91CF", S.ocpus), lab("\u5185\u5B58 GB", S.mem), h("div", { class: "launch-spec-presets" }, quickSpecs));
-  mount(taskRows, lab("\u91CD\u8BD5\u95F4\u9694\uFF08\u79D2\uFF0C\u226530\uFF09", S.interval), lab("\u9700\u8981\u5F00\u51FA\u7684\u6570\u91CF", S.count), lab("\u6BCF\u65E5\u5F00\u673A\u65F6\u6BB5\uFF08UTC \u670D\u52A1\u5668\u65F6\u95F4\uFF09", S.dayGap, "full"));
+  mount(taskRows, lab("\u91CD\u8BD5\u95F4\u9694\uFF08\u79D2\uFF0C\u226530\uFF09", S.interval), lab("\u9700\u8981\u5F00\u51FA\u7684\u6570\u91CF", S.count), lab("\u6BCF\u65E5\u5F00\u673A\u65F6\u6BB5\uFF08UTC \u670D\u52A1\u5668\u65F6\u95F4\uFF09", S.dayGap, "full"),
+    h("label", { class: "f full" }, h("div", { class: "row" }, S.ladder, "\u89C4\u683C\u9636\u68AF\uFF1A\u5148\u62A2\u6709\u5BB9\u91CF\u7684\u5C0F\u89C4\u683C\uFF084C/24G\u21922C/12G\u21921C/6G\uFF09\uFF0C\u62A2\u5230\u540E\u7528\u300C\u914D\u7F6E\u5347\u964D\u300D\u5347\u5230\u76EE\u6807\u89C4\u683C")));
   const netBtn = h("button", { class: "btn sm", onclick: act(async () => {
     const r = await api(acc() + "/ensure-network", "POST");
     const sn = r.subnet; mount(S.subnet, h("option", { value: sn.id }, sn.displayName + " (" + sn.cidrBlock + ")")); toast(r.created ? "\u5DF2\u81EA\u52A8\u521B\u5EFA VCN \u4E0E\u5B50\u7F51" : "\u5DF2\u6709\u53EF\u7528\u516C\u7F51\u5B50\u7F51", "ok");
@@ -24048,7 +24168,7 @@ export async function launchDialog(prefill = {}) {
         const cred = login.collect();
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
           bootVolumeSizeInGBs: Number(S.boot.value), ...cred, dayGap: S.dayGap.value.trim(),
-          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked };
+          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked, specLadder: S.ladder.checked };
         if (!payload.displayName) throw new Error("\u8BF7\u8F93\u5165\u5B9E\u4F8B\u540D\u79F0");
         if (!payload.availabilityDomain || !payload.shape) throw new Error("\u8BF7\u9009\u62E9\u53EF\u7528\u57DF\u548C Shape");
         if (!payload.imageId || !payload.subnetId) throw new Error("\u8BF7\u9009\u62E9\u955C\u50CF\u4E0E\u5B50\u7F51");
@@ -24313,6 +24433,7 @@ export async function tasks(box) {
     chips.push(h("span", { class: "task-chip" }, "\u95F4\u9694 " + r.interval_sec + "s"));
     chips.push(h("span", { class: "task-chip" }, "\u5C1D\u8BD5 " + (r.attempt_count || 0) + " \u6B21"));
     chips.push(h("span", { class: "task-chip" }, isLaunch ? (s.loginMethod === "root" ? "root \u5BC6\u7801" : s.loginMethod === "ssh" ? "SSH \u5BC6\u94A5" : "\u767B\u5F55\u65B9\u5F0F\u672A\u8BB0\u5F55") : (TYPE[r.task_type] || r.task_type)));
+    if (isLaunch && s.specLadder) chips.push(h("span", { class: "task-chip" }, "\u89C4\u683C\u9636\u68AF"));
     if (r.task_type === "change-ip" && s.cidrList?.length) chips.push(h("span", { class: "task-chip", title: s.cidrList.join("\\n") }, s.cidrList[0] + (s.cidrList.length > 1 ? " \u7B49" : "")));
     if (r.task_type === "change-ip" && s.dnsRecord) chips.push(h("span", { class: "task-chip" }, "DNS " + s.dnsRecord));
     const msg = r.last_error || r.last_message || "";
@@ -24330,7 +24451,15 @@ export async function tasks(box) {
       h("div", { class: "task-msg" + (r.last_error ? " err" : ""), title: msg }, msg ? short(msg, 140) : "\u6682\u65E0\u6D88\u606F"),
       r.status === "running" ? h("div", { class: "task-next" }, h("span", { class: "task-next-label" }, "\u4E0B\u6B21\u6267\u884C"), h("span", null, fmtDateTime(r.next_run_at))) : null,
       h("div", { class: "task-actions" },
-        h("button", { class: "btn sm pri", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load(); }) }, "\u7ACB\u5373\u6267\u884C"),
+        h("button", { class: "btn sm pri", onclick: act(async () => {
+          const r0 = await api("/api/tasks/" + r.id + "/run", "POST", {});
+          if (r0.throttled) {
+            const ok = await confirmBox("\u9650\u6D41\u6062\u590D\u4E2D\uFF0C\u8DDD\u53EF\u91CD\u8BD5\u8FD8\u6709\u7EA6 " + r0.retryAfterSec + " \u79D2\u3002\u7ACB\u5373\u6267\u884C\u4F1A\u5EF6\u957F\u9650\u6D41\uFF0C\u4ECD\u8981\u6267\u884C\uFF1F", { label: "\u4ECD\u8981\u6267\u884C" });
+            if (!ok) return;
+            await api("/api/tasks/" + r.id + "/run", "POST", { force: true });
+          }
+          toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load();
+        }) }, "\u7ACB\u5373\u6267\u884C"),
         h("button", { class: "btn sm", onclick: () => openLogs({ title: "\u4EFB\u52A1\u65E5\u5FD7 \u2014 " + r.name, taskId: r.id }) }, "\u65E5\u5FD7"),
         r.status === "running"
           ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); toast("\u5DF2\u6682\u505C", "ok"); load(); }) }, "\u6682\u505C")
