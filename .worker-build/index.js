@@ -20929,27 +20929,36 @@ function composeCapacityRetryLog(details, backoffSec) {
   return details.join("\uFF1B") + "\uFF0C" + backoffSec + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5";
 }
 __name(composeCapacityRetryLog, "composeCapacityRetryLog");
+function pickRandomFaultDomain() {
+  return shuffled(FAULT_DOMAINS)[0];
+}
+__name(pickRandomFaultDomain, "pickRandomFaultDomain");
+function wrapThrottledAfterCapacity(capacityErrors) {
+  return capacityErrors.join("\uFF1B") + "\uFF1B\u968F\u540E\u89E6\u53D1 OCI \u9650\u6D41\uFF08429\uFF09\uFF0C\u5269\u4F59\u53EF\u7528\u57DF\u672A\u518D\u5C1D\u8BD5";
+}
+__name(wrapThrottledAfterCapacity, "wrapThrottledAfterCapacity");
 async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) {
   const wait = await launchGateWaitSec(env, c);
   if (wait > 0) throw gatedError(wait);
   const capacityErrors = [];
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
-  const fixedFds = p2.faultDomain ? [String(p2.faultDomain)] : opts?.fdIndex != null ? [FAULT_DOMAINS[(opts.fdIndex % 3 + 3) % 3]] : null;
+  const fixedFd = p2.faultDomain ? String(p2.faultDomain) : opts?.fdIndex != null ? FAULT_DOMAINS[(opts.fdIndex % 3 + 3) % 3] : void 0;
   for (const [i, adName] of orderedAds.entries()) {
-    const fds = fixedFds || shuffled(FAULT_DOMAINS);
-    const adCapacityErrors = [];
-    for (const fd of fds) {
-      const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd);
-      if (r.ok) return { item: r.item, adName, faultDomain: fd };
-      adCapacityErrors.push(r.message);
+    const fd = fixedFd ?? pickRandomFaultDomain();
+    let r;
+    try {
+      r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd);
+    } catch (e) {
+      if (e?.throttled && capacityErrors.length) {
+        const wrapped = new Error(wrapThrottledAfterCapacity(capacityErrors));
+        wrapped.throttled = true;
+        throw wrapped;
+      }
+      throw e;
     }
-    capacityErrors.push(...adCapacityErrors);
-    if (onCapacity && adCapacityErrors.length) {
-      const lastDetail = (adCapacityErrors[adCapacityErrors.length - 1] || "").split("\uFF1A").slice(1).join("\uFF1A");
-      const order = fds.map((fd) => (fd || "").match(/(\d+)$/)?.[1] || "").filter(Boolean).join("\u2192");
-      const summary = fds.length > 1 ? "\u53EF\u7528\u57DF " + adShortName(adName) + " \u6545\u969C\u57DF " + order + " \u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF1A" + lastDetail : adCapacityErrors[0] || "";
-      await onCapacity(adName, summary, i, orderedAds.length);
-    }
+    if (r.ok) return { item: r.item, adName, faultDomain: fd };
+    capacityErrors.push(r.message);
+    if (onCapacity) await onCapacity(adName, r.message, i, orderedAds.length);
   }
   const err = new Error((ads.length > 1 ? "\u6240\u6709\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF1B" : "\u5BB9\u91CF\u4E0D\u8DB3\uFF1B") + capacityErrors.join("\uFF1B"));
   if (onCapacity) err.capacityDetailLogged = true;
@@ -24142,7 +24151,7 @@ async function directBootDialog(account, onDone) {
         toast("\u5F00\u673A\u8BF7\u6C42\u5DF2\u63D0\u4EA4\uFF0COCI \u6B63\u5728\u521B\u5EFA\u5B9E\u4F8B", "ok");
       } catch (e) {
         if (!/capacity|outofhost|insufficientcapacity|out of host|\u5BB9\u91CF\u4E0D\u8DB3/i.test(e?.message || String(e))) throw e;
-        if (await confirmBox("\u5F53\u524D\u533A\u57DF\u6240\u6709\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\u3002\u662F\u5426\u8F6C\u4E3A\u62A2\u673A\u4EFB\u52A1\uFF0C\u5BB9\u91CF\u91CA\u653E\u540E\u81EA\u52A8\u5F00\u673A\uFF1F", { danger: false, label: "\u8F6C\u4E3A\u62A2\u673A\u4EFB\u52A1" })) {
+        if (await confirmBox("\u5F53\u524D\u533A\u57DF\u5BB9\u91CF\u4E0D\u8DB3\uFF08\u6216\u5DF2\u89E6\u53D1 OCI \u9650\u6D41\uFF09\u3002\u662F\u5426\u8F6C\u4E3A\u62A2\u673A\u4EFB\u52A1\uFF0C\u5BB9\u91CF\u91CA\u653E\u540E\u81EA\u52A8\u5F00\u673A\uFF1F", { danger: false, label: "\u8F6C\u4E3A\u62A2\u673A\u4EFB\u52A1" })) {
           await api("/api/tasks", "POST", { accountId: account.id, taskType: "launch", name: "\u62A2\u673A " + payload.displayName, payload, targetCount: 1, intervalSec: 60 });
           toast("\u5DF2\u8F6C\u4E3A\u62A2\u673A\u4EFB\u52A1\uFF0C\u53EF\u5728\u4EFB\u52A1\u9875\u67E5\u770B\u65E5\u5FD7", "ok");
         } else { toast("\u5DF2\u53D6\u6D88\uFF0C\u53EF\u7A0D\u540E\u518D\u8BD5\u6216\u6539\u7528\u62A2\u673A\u4EFB\u52A1", "err"); return; }
