@@ -2,7 +2,7 @@ import { b64e, seal, unseal } from "./oci-features";
 import type { AccountConfig, FeatureEnv } from "./oci-features";
 
 export type LaunchPayload = {
-  availabilityDomain?: string; shape?: string; imageId?: string; subnetId?: string; displayName?: string;
+  availabilityDomain?: string; faultDomain?: string; shape?: string; imageId?: string; subnetId?: string; displayName?: string;
   ocpus?: number | string; memoryInGBs?: number | string; bootVolumeSizeInGBs?: number | string;
   sshPublicKey?: string; assignPublicIp?: boolean; assignIpv6?: boolean; compartmentId?: string;
   rootPassword?: string; rootPasswordEnc?: { ciphertext: string; iv: string };
@@ -56,6 +56,7 @@ export async function buildLaunchBody(env: FeatureEnv, c: AccountConfig, p: Laun
     createVnicDetails: { subnetId: p.subnetId, assignPublicIp: p.assignPublicIp !== false },
     metadata: {} as Record<string, string>
   };
+  if (p.faultDomain) body.faultDomain = p.faultDomain;
   if (p.assignIpv6) body.createVnicDetails.assignIpv6Ip = true;
   if (flex) {
     const ocpus = Number(p.ocpus || 1), mem = Number(p.memoryInGBs || ocpus * 6);

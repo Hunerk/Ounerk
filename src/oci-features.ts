@@ -222,23 +222,58 @@ export function ociErrorDetail(x: { response: { status: number }; text: string }
   return "OCI " + x.response.status + ": " + detail.slice(0, 500);
 }
 export const isCapacityError = (message: string) => /capacity|outofhost|insufficientcapacity|out of host/i.test(message);
+export const FAULT_DOMAINS = ["FAULT-DOMAIN-1", "FAULT-DOMAIN-2", "FAULT-DOMAIN-3"];
+export const fdShortName = (fd: string) => "故障域" + (fd.match(/(\d+)$/)?.[1] || fd);
+/** Fisher-Yates 洗牌（crypto 随机）：让每轮抢机的可用域/故障域尝试顺序都不同，避免请求参数每轮一模一样。 */
+export function shuffled<T>(arr: readonly T[]): T[] {
+  const a = [...arr];
+  const rnd = new Uint32Array(a.length);
+  crypto.getRandomValues(rnd);
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = (rnd[i] ?? 0) % (i + 1);
+    [a[i], a[j]] = [a[j] as T, a[i] as T];
+  }
+  return a;
+}
 /**
- * 按 AD 列表逐个尝试开机：容量不足时换下一个 AD，非容量错误立即抛出。
- * 全部 AD 容量不足时抛出包含“所有可用域均容量不足”的错误，供上层按间隔重试或转抢机任务。
+ * 逐个尝试开机：可用域顺序每轮随机洗牌，每个 AD 内再按随机顺序逐个故障域尝试
+ * （容量按故障域的宿主机池分配，单 AD 区域如圣何塞靠故障域扩大每轮探测的容量池）；
+ * 容量不足时换下一个，非容量错误立即抛出。全部容量不足时抛出包含“所有可用域均容量不足”
+ * 的错误，供上层按间隔重试或转抢机任务。
  */
 export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>) {
   const capacityErrors: string[] = [];
-  for (const [i, adName] of ads.entries()) {
-    const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName }, fallbackName);
-    const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
-    if (x.response.ok) return { item: JSON.parse(x.text), adName };
-    const message = "可用域 " + adShortName(adName) + "：" + ociErrorDetail(x);
-    if (isCapacityError(message)) {
-      capacityErrors.push(message);
-      if (onCapacity) await onCapacity(adName, message, i, ads.length);
-      continue;
+  const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
+  // 任务 payload 显式指定 faultDomain 时只试该故障域；否则每轮随机顺序轮询全部三个故障域。
+  const fixedFds: (string | undefined)[] | null = p.faultDomain ? [String(p.faultDomain)] : null;
+  for (const [i, adName] of orderedAds.entries()) {
+    const fds: (string | undefined)[] = fixedFds || shuffled(FAULT_DOMAINS);
+    const adCapacityErrors: string[] = [];
+    for (const fd of fds) {
+      const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName, faultDomain: fd }, fallbackName);
+      const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
+      if (x.response.ok) return { item: JSON.parse(x.text), adName, faultDomain: fd };
+      const message = "可用域 " + adShortName(adName) + (fd ? "·" + fdShortName(fd) : "") + "：" + ociErrorDetail(x);
+      if (isCapacityError(message)) {
+        adCapacityErrors.push(message);
+        continue;
+      }
+      // 故障域本身不可用（如该形状在该故障域无此配置）时跳过该故障域，不误判整轮失败。
+      if (fd && /fault ?domain/i.test(message)) {
+        adCapacityErrors.push(message);
+        continue;
+      }
+      throw new Error(message);
     }
-    throw new Error(message);
+    capacityErrors.push(...adCapacityErrors);
+    if (onCapacity && adCapacityErrors.length) {
+      const lastDetail = (adCapacityErrors[adCapacityErrors.length - 1] || "").split("：").slice(1).join("：");
+      const order = fds.map((fd) => (fd || "").match(/(\d+)$/)?.[1] || "").filter(Boolean).join("→");
+      const summary = fds.length > 1
+        ? "可用域 " + adShortName(adName) + " 故障域 " + order + " 均容量不足：" + lastDetail
+        : (adCapacityErrors[0] || "");
+      await onCapacity(adName, summary, i, orderedAds.length);
+    }
   }
   const err = new Error((ads.length > 1 ? "所有可用域均容量不足；" : "容量不足；") + capacityErrors.join("；"));
   // 每个可用域的容量错误已由 onCapacity 逐条写过日志时，标记避免上层再把同一详情重复记一遍
@@ -1363,7 +1398,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
           await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "；继续尝试下一个可用域" : total > 1 ? "；本轮可用域已试完" : ""));
         });
         result = launched.item;
-        await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adShortName(launched.adName) + " 开机请求成功");
+        await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adShortName(launched.adName) + (launched.faultDomain ? "·" + fdShortName(launched.faultDomain) : "") + " 开机请求成功");
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p.instanceId, p.reservedIpId, p.cidrList);
         if (p.dnsRecord) {
