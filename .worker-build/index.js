@@ -20882,6 +20882,37 @@ async function tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec) {
   throw new Error(message);
 }
 __name(tryLaunchOnce, "tryLaunchOnce");
+var BLIND_PROBE_FDS = [...FAULT_DOMAINS];
+async function attemptFdsSequentially(fds, attempt) {
+  const failures = [];
+  for (const fd of fds) {
+    const r = await attempt(fd);
+    if (r.ok) return { ok: true, value: r.value, fd, priorFailures: failures };
+    failures.push({ fd, message: r.message });
+  }
+  return { ok: false, failures };
+}
+__name(attemptFdsSequentially, "attemptFdsSequentially");
+function compressFdCapacityFailures(adName, failures) {
+  if (!failures.length) return "";
+  if (failures.length === 1) return failures[0].message;
+  const detailOf = /* @__PURE__ */ __name((m) => m.split("\uFF1A").slice(1).join("\uFF1A") || m, "detailOf");
+  const numOf = /* @__PURE__ */ __name((fd) => Number(fd.match(/(\d+)$/)?.[1] || 0), "numOf");
+  const parts = [];
+  let i = 0;
+  while (i < failures.length) {
+    let j = i;
+    while (j + 1 < failures.length && numOf(failures[j + 1].fd) === numOf(failures[j].fd) + 1 && detailOf(failures[j + 1].message) === detailOf(failures[i].message)) j++;
+    parts.push("\u6545\u969C\u57DF" + (j > i ? numOf(failures[i].fd) + "-" + numOf(failures[j].fd) : numOf(failures[i].fd)) + "\uFF1A" + detailOf(failures[i].message));
+    i = j + 1;
+  }
+  return "\u53EF\u7528\u57DF " + adShortName(adName) + "\xB7" + parts.join("\uFF1B");
+}
+__name(compressFdCapacityFailures, "compressFdCapacityFailures");
+function composeCapacityRetryLog(details, backoffSec) {
+  return details.join("\uFF1B") + "\uFF0C" + backoffSec + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5";
+}
+__name(composeCapacityRetryLog, "composeCapacityRetryLog");
 async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) {
   const wait = await launchGateWaitSec(env, c);
   if (wait > 0) throw gatedError(wait);
@@ -21055,12 +21086,15 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
         if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\uFF1A" + report.detail + "\uFF0C\u5411" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "\u8F6E\u6362\u6545\u969C\u57DF") + "\u5F00\u673A");
       }
     }
-    if (blind && blindProbe && onInfo) await onInfo("\u515C\u5E95\u76F2\u63A2\uFF1A\u672C\u8F6E\u4E0D\u67E5\u5BB9\u91CF\u62A5\u544A\uFF0C\u6309\u6545\u969C\u57DF\u8F6E\u6362\u76F4\u63A5\u5C1D\u8BD5");
-    const fd = p2.faultDomain ? String(p2.faultDomain) : pick?.faultDomain || rotationFd;
+    if (blind && blindProbe && onInfo) await onInfo("\u515C\u5E95\u76F2\u63A2\uFF1A\u672C\u8F6E\u4E0D\u67E5\u5BB9\u91CF\u62A5\u544A\uFF0C\u4F9D\u6B21\u5C1D\u8BD5\u6545\u969C\u57DF1\u21922\u21923");
+    const fdsToTry = p2.faultDomain ? [String(p2.faultDomain)] : blind && blindProbe ? BLIND_PROBE_FDS : [pick?.faultDomain || rotationFd];
     const spec = pick && (pick.ocpus !== ladder[0]?.ocpus || pick.memoryInGBs !== ladder[0]?.memoryInGBs) ? { ocpus: pick.ocpus, memoryInGBs: pick.memoryInGBs } : void 0;
-    const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec);
-    if (r.ok) return { item: r.item, adName, faultDomain: fd, specUsed: spec };
-    const msg = pick ? r.message + "\uFF08\u5BB9\u91CF\u62A5\u544A\u663E\u793A\u6709\u5BB9\u91CF\u4F46\u5F00\u673A\u4ECD\u5BB9\u91CF\u4E0D\u8DB3\uFF09" : r.message;
+    const attempt = await attemptFdsSequentially(fdsToTry, async (fd) => {
+      const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec);
+      return r.ok ? { ok: true, value: r.item } : { ok: false, message: r.message };
+    });
+    if (attempt.ok) return { item: attempt.value, adName, faultDomain: attempt.fd, specUsed: spec, priorCapacityFds: attempt.priorFailures.map((f) => f.fd) };
+    const msg = compressFdCapacityFailures(adName, attempt.failures) + (pick ? "\uFF08\u5BB9\u91CF\u62A5\u544A\u663E\u793A\u6709\u5BB9\u91CF\u4F46\u5F00\u673A\u4ECD\u5BB9\u91CF\u4E0D\u8DB3\uFF09" : "");
     capacityErrors.push(msg);
     if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
   }
@@ -22257,6 +22291,7 @@ async function scheduledOciTasks(env) {
     }
     const lock = await env.DB.prepare("UPDATE tasks SET locked_until=?,updated_at=? WHERE id=? AND (locked_until IS NULL OR locked_until<?)").bind(nowSec() + 110, nowSec(), task.id, nowSec()).run();
     if (!lock.meta.changes) continue;
+    const capacityDetails = [];
     try {
       const c = await readAccount(env, task.account_id);
       if (!c) throw new Error("OCI \u8D26\u53F7\u914D\u7F6E\u4E0D\u5B58\u5728");
@@ -22266,13 +22301,13 @@ async function scheduledOciTasks(env) {
         const ads = await resolveLaunchAds(env, c, p2.availabilityDomain, p2.subnetId);
         const freshImage = await resolveFreshImage(env, c, p2);
         const launchPayload = freshImage ? { ...p2, imageId: freshImage } : p2;
-        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (adName, message, index, total) => {
-          await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "\uFF1B\u7EE7\u7EED\u5C1D\u8BD5\u4E0B\u4E00\u4E2A\u53EF\u7528\u57DF" : total > 1 ? "\uFF1B\u672C\u8F6E\u53EF\u7528\u57DF\u5DF2\u8BD5\u5B8C" : ""));
+        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (_adName, message) => {
+          capacityDetails.push(message);
         }, async (message) => {
           await writeTaskLog(env, task.id, task.account_id, "info", message);
         });
         result = launched.item;
-        await writeTaskLog(env, task.id, task.account_id, "info", "\u53EF\u7528\u57DF " + adShortName(launched.adName) + (launched.faultDomain ? "\xB7" + fdShortName(launched.faultDomain) : "") + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F" + (launched.specUsed ? "\uFF08\u89C4\u683C\u9636\u68AF\u62A2\u5230 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G\uFF0C\u53EF\u7528\u914D\u7F6E\u5347\u964D\u5347\u5230\u76EE\u6807\u89C4\u683C\uFF09" : ""));
+        await writeTaskLog(env, task.id, task.account_id, "info", "\u53EF\u7528\u57DF " + adShortName(launched.adName) + (launched.faultDomain ? "\xB7" + fdShortName(launched.faultDomain) : "") + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F" + (launched.priorCapacityFds?.length ? "\uFF08" + launched.priorCapacityFds.map((f) => fdShortName(f)).join("\u3001") + "\u5BB9\u91CF\u4E0D\u8DB3\u540E\u6539\u8BD5\u6210\u529F\uFF09" : "") + (launched.specUsed ? "\uFF08\u89C4\u683C\u9636\u68AF\u62A2\u5230 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G\uFF0C\u53EF\u7528\u914D\u7F6E\u5347\u964D\u5347\u5230\u76EE\u6807\u89C4\u683C\uFF09" : ""));
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p2.instanceId, p2.reservedIpId, p2.cidrList);
         if (p2.dnsRecord) {
@@ -22323,7 +22358,7 @@ async function scheduledOciTasks(env) {
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
       const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval, streak);
-      const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message + (throttled && streak > 1 ? "\uFF08\u8FDE\u7EED\u9650\u6D41\u7B2C " + streak + " \u6B21\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5\uFF09" : "");
+      const logMessage = capacity && capacityDetails.length ? composeCapacityRetryLog(capacityDetails, backoff) : capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : (capacityDetails.length ? capacityDetails.join("\uFF1B") + "\uFF1B" : "") + message + (throttled && streak > 1 ? "\uFF08\u8FDE\u7EED\u9650\u6D41\u7B2C " + streak + " \u6B21\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5\uFF09" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nextAt, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", streak, nowSec(), task.id).run();
