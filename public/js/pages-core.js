@@ -7,14 +7,14 @@ const ALL_ADS = "__ALL__";
 const adShort = (name) => String(name || "").split(":").pop() || String(name || "");
 const PW_RE = /^[A-Za-z0-9!@#%^*_+=.,:-]{6,64}$/;
 
-/* 登录配置（root 密码 / SSH 密钥页签切换），开机对话框与直接开机共用。 */
-function loginConfig(prefill = {}, { pwHint = "通过 cloud-init 设置，并写入实例标签 root-password；长度 6-64" } = {}) {
-  const pw = h("input", { type: "text", placeholder: "请输入 root 密码", autocomplete: "off" });
+/* 登录配置（root 密码 / SSH 密钥页签切换），开机对话框与快速开机共用。keepPassword：编辑任务时留空表示不修改已保存的 root 密码。 */
+function loginConfig(prefill = {}, { pwHint = "通过 cloud-init 设置，并写入实例标签 root-password；长度 6-64", keepPassword = false } = {}) {
+  const pw = h("input", { type: "text", placeholder: keepPassword ? "留空表示不修改已保存的 root 密码" : "请输入 root 密码", autocomplete: "off" });
   pw.value = prefill.rootPassword || "";
-  if (!pw.value) api("/api/tools/random-password").then((r) => { if (!pw.value) pw.value = r.password; }).catch(() => { /* 允许手动填写 */ });
+  if (!pw.value && !keepPassword) api("/api/tools/random-password").then((r) => { if (!pw.value) pw.value = r.password; }).catch(() => { /* 允许手动填写 */ });
   const key = h("textarea", { placeholder: "ssh-ed25519 AAAA… 或 ssh-rsa AAAA…" });
   key.value = prefill.sshPublicKey || "";
-  let mode = key.value && !pw.value ? "key" : "pw";
+  let mode = key.value && !pw.value && !keepPassword ? "key" : "pw";
   const pwBox = h("div", null,
     h("label", { class: "f" }, h("span", null, "root 密码 *"),
       h("div", { class: "login-row" }, pw,
@@ -38,12 +38,13 @@ function loginConfig(prefill = {}, { pwHint = "通过 cloud-init 设置，并写
   const collect = () => {
     if (mode === "pw") {
       const v = pw.value.trim();
+      if (!v && keepPassword) return { keepRootPassword: true };
       if (!PW_RE.test(v)) throw new Error("root 密码需 6-64 位，仅允许字母数字及 !@#%^*_+=.,:-");
       return { rootPassword: v };
     }
     const v = key.value.trim();
     if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))\s+\S+/.test(v)) throw new Error("请填写有效的 SSH 公钥");
-    return { sshPublicKey: v };
+    return keepPassword ? { sshPublicKey: v, clearRootPassword: true } : { sshPublicKey: v };
   };
   return { el, collect };
 }
@@ -98,7 +99,7 @@ export async function dashboard(box) {
     h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, "快捷入口"),
       h("div", { class: "row" },
         h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("请先在右上角选择账号", "err"); if (await launchDialog({ mode: "task" })) dashboard(box); }) }, "＋ 新建抢机任务"),
-        h("button", { class: "btn", onclick: () => { if (!cur) return toast("请先添加 OCI 账号", "err"); directBootDialog(cur, () => dashboard(box)); } }, "直接开机"),
+        h("button", { class: "btn", onclick: () => { if (!cur) return toast("请先添加 OCI 账号", "err"); directBootDialog(cur, () => dashboard(box)); } }, "快速开机"),
         h("a", { class: "btn", href: "#/instances" }, "实例管理"),
         h("a", { class: "btn", href: "#/dns" }, "Cloudflare DNS"),
         h("a", { class: "btn", href: "#/settings" }, "系统设置"),
@@ -323,7 +324,7 @@ export async function accounts(box) {
           h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆"),
           h("button", { class: "btn sm", onclick: () => compartments(r) }, "区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
-        { title: "直接开机", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "直接开机") },
+        { title: "快速开机", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "快速开机") },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
     const pending = items.filter((r) => (!r.plan_checked_at || !r.subscription_plan_number || !r.email_address || !r.registration_address || !String(r.registration_address).startsWith("{")) && !planTried.has(r.id)).slice(0, 4);
@@ -371,7 +372,7 @@ export async function accounts(box) {
   await load();
 }
 
-/* ============================================================== 直接开机（批量开机弹窗） */
+/* ============================================================== 快速开机（批量开机弹窗） */
 async function directBootDialog(account, onDone) {
   const base = "/api/accounts/" + account.id;
   let opt;
@@ -482,20 +483,21 @@ export async function launchDialog(prefill = {}) {
   const S = {};
   const sel = (opts, val) => h("select", null, opts.map(([v, l]) => h("option", { value: v, selected: v === val }, l)));
   const inp = (v = "", type = "text", ph = "") => h("input", { type, value: v, placeholder: ph });
-  S.mode = sel([["now", "立即创建一次"], ["task", "抢机任务（循环重试直到成功）"]], prefill.mode || "now");
+  const editing = !!prefill.editTaskId;
+  S.mode = sel([["now", "立即创建一次"], ["task", "抢机任务（循环重试直到成功）"]], editing ? "task" : prefill.mode || "now");
+  if (editing) S.mode.disabled = true;
   S.name = inp(prefill.displayName || "ounerk-" + Math.random().toString(36).slice(2, 6));
   S.ad = sel([[ALL_ADS, "全部可用域（轮询）"], ...ads.map((a) => [a, adShort(a)])], prefill.availabilityDomain || (prefill.mode === "task" ? ALL_ADS : ads[0]));
   S.shape = sel(shapes.map((s) => [s, shapeOptionLabel(s)]), prefill.shape || shapes.find((s) => /A1\.Flex/.test(s)) || shapes[0]);
   S.ocpus = inp(prefill.ocpus || 4, "number"); S.mem = inp(prefill.memoryInGBs || 24, "number");
   S.boot = inp(prefill.bootVolumeSizeInGBs || 50, "number");
-  S.dayGap = inp("", "text", "例如 1-8，留空全天");
-  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "全部镜像（含自定义）"]], "Canonical Ubuntu");
+  S.dayGap = inp(prefill.dayGap || "", "text", "例如 1-8，留空全天");
+  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "全部镜像（含自定义）"]], editing ? "" : "Canonical Ubuntu");
   S.image = h("select", null);
   S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
-  const login = loginConfig({ ...prefill, nameForKey: S.name.value });
-  S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = true;
-  S.interval = inp(60, "number"); S.count = inp(1, "number");
-  S.dayGap = inp("", "text", "例如 1-8，留空全天");
+  const login = loginConfig({ ...prefill, nameForKey: S.name.value }, { keepPassword: editing && !!prefill.hasRootPassword });
+  S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = prefill.assignPublicIp !== false; S.ipv6.checked = !!prefill.assignIpv6;
+  S.interval = inp(prefill.intervalSec || 60, "number"); S.count = inp(prefill.targetCount || 1, "number");
   const flexRows = h("div", { class: "fgrid full" });
   const taskRows = h("div", { class: "fgrid full" });
   const templateCards = h("div", { class:"boot-template-grid" });
@@ -563,6 +565,7 @@ export async function launchDialog(prefill = {}) {
       );
       mount(S.image, options.length ? options :
         h("option", { value: "" }, isUbuntu ? "当前 Shape 没有兼容的 Ubuntu 20.04–26.04 官方镜像" : "没有兼容镜像"));
+      if (prefill.imageId && [...S.image.options].some((o) => o.value === prefill.imageId)) S.image.value = prefill.imageId;
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
   };
   const refreshShape = () => { const flex = /\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
@@ -593,8 +596,8 @@ export async function launchDialog(prefill = {}) {
   renderTemplateCards(); refreshShape(); refreshMode();
   return new Promise((resolve) => {
     let done = false;
-    modal({ title: prefill.mode === "task" ? "新建抢机任务" : "创建 OCI 实例", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
-      actions: [{ label: "取消", run: (c) => { done = true; resolve(false); c(); } }, { label: S.mode.value === "task" ? "创建抢机任务" : "提交创建", cls: "pri", run: async (c) => {
+    modal({ title: editing ? "编辑抢机任务" : prefill.mode === "task" ? "新建抢机任务" : "创建 OCI 实例", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
+      actions: [{ label: "取消", run: (c) => { done = true; resolve(false); c(); } }, { label: editing ? "保存修改" : S.mode.value === "task" ? "创建抢机任务" : "提交创建", cls: "pri", run: async (c) => {
         const flex = /\.Flex$/i.test(S.shape.value);
         const cred = login.collect();
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
@@ -607,7 +610,12 @@ export async function launchDialog(prefill = {}) {
         if (payload.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(payload.dayGap)) throw new Error("每日开机时段格式应为 1-8，留空表示全天");
         if (flex) { payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value); }
         const createRetryTask = async () => api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
-        if (S.mode.value === "now") {
+        if (editing) {
+          if (!Number.isInteger(Number(S.count.value)) || Number(S.count.value) < 1 || Number(S.count.value) > 100) throw new Error("目标数量需为 1–100");
+          if (!Number.isInteger(Number(S.interval.value)) || Number(S.interval.value) < 30) throw new Error("重试间隔不能少于 30 秒");
+          await api("/api/tasks/" + prefill.editTaskId, "PATCH", { name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
+          toast("抢机任务已更新，下一轮按新配置执行", "ok");
+        } else if (S.mode.value === "now") {
           try {
             await api(acc() + "/instances", "POST", payload);
             toast("OCI 已接受创建请求", "ok");
@@ -748,6 +756,11 @@ export async function tasks(box) {
         { title: "间隔", render: (r) => r.interval_sec + "s" }, { title: "下次", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
         { title: "最近消息", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
         { title: "操作", render: (r) => h("div", { class: "row" },
+          r.task_type === "launch" ? h("button", { class: "btn sm", onclick: act(async () => {
+            const d = await api("/api/tasks/" + r.id);
+            store.accountId = r.account_id;
+            if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
+          }) }, "编辑") : null,
           h("button", { class: "btn sm", onclick: () => logs(r) }, "日志"),
           r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "暂停") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "继续"),
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("已排队，下一轮 Cron 执行", "ok"); load(); }) }, "立即执行"),

@@ -216,21 +216,24 @@ export const isCapacityError = (message: string) => /capacity|outofhost|insuffic
  * 按 AD 列表逐个尝试开机：容量不足时换下一个 AD，非容量错误立即抛出。
  * 全部 AD 容量不足时抛出包含“所有可用域均容量不足”的错误，供上层按间隔重试或转抢机任务。
  */
-export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], onCapacity?: (adName: string, message: string) => Promise<void>) {
+export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>) {
   const capacityErrors: string[] = [];
-  for (const adName of ads) {
+  for (const [i, adName] of ads.entries()) {
     const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName }, fallbackName);
     const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
     if (x.response.ok) return { item: JSON.parse(x.text), adName };
     const message = "可用域 " + adShortName(adName) + "：" + ociErrorDetail(x);
     if (isCapacityError(message)) {
       capacityErrors.push(message);
-      if (onCapacity) await onCapacity(adName, message);
+      if (onCapacity) await onCapacity(adName, message, i, ads.length);
       continue;
     }
     throw new Error(message);
   }
-  throw new Error((ads.length > 1 ? "所有可用域均容量不足；" : "容量不足；") + capacityErrors.join("；"));
+  const err = new Error((ads.length > 1 ? "所有可用域均容量不足；" : "容量不足；") + capacityErrors.join("；"));
+  // 每个可用域的容量错误已由 onCapacity 逐条写过日志时，标记避免上层再把同一详情重复记一遍
+  if (onCapacity) (err as any).capacityDetailLogged = true;
+  throw err;
 }
 export async function writeTaskLog(env: FeatureEnv, taskId: string | null, accountId: string | null, level: string, message: string, detail?: string) {
   await env.DB.prepare("INSERT INTO task_logs(task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?)")
@@ -1074,10 +1077,36 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         await env.DB.prepare("UPDATE tasks SET next_run_at=?,status='running',updated_at=? WHERE id=?").bind(nowSec(), nowSec(), id).run();
         return fjson({ ok: true });
       }
+      if (!tm[2] && req.method === "GET") {
+        const task = await env.DB.prepare("SELECT id,account_id,task_type,status,name,payload_json,target_count,success_count,attempt_count,interval_sec,next_run_at,last_message,last_error,created_at,updated_at FROM tasks WHERE id=?").bind(id as string).first<any>();
+        if (!task) return fjson({ error: "任务不存在" }, 404);
+        let payload: any = {};
+        try { payload = JSON.parse(task.payload_json || "{}"); } catch { /* 旧数据损坏时按空配置返回 */ }
+        const hasRootPassword = !!payload.rootPasswordEnc;
+        delete payload.rootPasswordEnc; delete payload.rootPassword;
+        const { payload_json, ...rest } = task;
+        return fjson({ item: { ...rest, payload, hasRootPassword } });
+      }
       if (!tm[2] && req.method === "PATCH") {
         const b = await req.json() as any;
-        await env.DB.prepare("UPDATE tasks SET status=COALESCE(?,status),interval_sec=COALESCE(?,interval_sec),updated_at=? WHERE id=?")
-          .bind(b.status || null, b.intervalSec ? Math.max(30, Number(b.intervalSec)) : null, nowSec(), id).run();
+        const task = await env.DB.prepare("SELECT * FROM tasks WHERE id=?").bind(id as string).first<any>();
+        if (!task) return fjson({ error: "任务不存在" }, 404);
+        let payloadJson: string | null = null;
+        if (b.payload && typeof b.payload === "object") {
+          let old: any = {};
+          try { old = JSON.parse(task.payload_json || "{}"); } catch { /* ignore */ }
+          const merged: any = { ...old, ...b.payload };
+          if (b.payload.clearRootPassword || (b.payload.sshPublicKey && !b.payload.rootPassword && !b.payload.keepRootPassword)) delete merged.rootPasswordEnc;
+          if (b.payload.rootPassword) delete merged.sshPublicKey;
+          delete merged.clearRootPassword; delete merged.keepRootPassword;
+          if (merged.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(String(merged.dayGap))) return fjson({ error: "每日开机时段格式无效，应为 1-8 或留空" }, 400);
+          payloadJson = JSON.stringify(await sealLaunchPayload(env, merged));
+        }
+        const targetCount = b.targetCount != null ? Math.min(100, Math.max(1, Number(b.targetCount) || 1)) : null;
+        const reopen = task.status === "completed" && targetCount != null && targetCount > Number(task.success_count || 0);
+        await env.DB.prepare("UPDATE tasks SET status=COALESCE(?,status),interval_sec=COALESCE(?,interval_sec),name=COALESCE(?,name),target_count=COALESCE(?,target_count),payload_json=COALESCE(?,payload_json),next_run_at=CASE WHEN ? IS NOT NULL AND COALESCE(?,status)='running' THEN ? ELSE next_run_at END,updated_at=? WHERE id=?")
+          .bind(b.status || (reopen ? "running" : null), b.intervalSec ? Math.max(30, Math.min(3600, Number(b.intervalSec))) : null, b.name ? String(b.name) : null, targetCount, payloadJson, payloadJson, b.status || (reopen ? "running" : null), nowSec(), nowSec(), id as string).run();
+        if (payloadJson) await writeTaskLog(env, id as string, task.account_id, "info", "任务已编辑，下一轮按新配置执行");
         return fjson({ ok: true });
       }
       if (!tm[2] && req.method === "DELETE") {
@@ -1281,8 +1310,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       if (task.task_type === "launch") {
         // 尊重任务的可用域选择：指定单个 AD 时只试该 AD；__ALL__（或旧任务未指定）时按 AD 顺序轮询全部可用域。
         const ads = await resolveLaunchAds(c, p.availabilityDomain, p.subnetId);
-        const launched = await launchAcrossAds(env, c, p, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message) => {
-          await writeTaskLog(env, task.id, task.account_id, "warn", message + (ads.length > 1 ? "；继续尝试下一个可用域" : ""));
+        const launched = await launchAcrossAds(env, c, p, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message, index, total) => {
+          await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "；继续尝试下一个可用域" : total > 1 ? "；本轮可用域已试完" : ""));
         });
         result = launched.item;
         await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adShortName(launched.adName) + " 开机请求成功");
@@ -1327,7 +1356,9 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity;
       // 容量不足按用户设定的间隔稳定重试（抢机场景）；限流和其他错误才指数退避
       const backoff = capacity ? interval : Math.min(throttled ? 1800 : 600, interval * Math.pow(2, Math.min(attempts - 1, 4)));
-      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", message);
+      // 抢机容量错误已在轮询时逐可用域记过详情，这里只记一行汇总，避免同一尝试出现两条重复日志；任务 last_error 仍保留完整详情
+      const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message;
+      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?")
         .bind(permanent ? "failed" : "running", attempts, nowSec()+backoff, message, capacity ? "容量不足，稍后自动重试" : "执行失败，稍后重试", nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk 任务失败：" + message).catch(() => false);
