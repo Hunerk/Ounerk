@@ -20734,13 +20734,20 @@ async function listAll(c, path, service = "iaas") {
 __name(listAll, "listAll");
 var ALL_AVAILABILITY_DOMAINS = "__ALL__";
 var adShortName = /* @__PURE__ */ __name((name) => String(name || "").split(":").pop() || String(name || ""), "adShortName");
+var adsCache = /* @__PURE__ */ new Map();
+var subnetAdCache = /* @__PURE__ */ new Map();
 async function listOrderedAds(c) {
+  const key2 = c.tenancyOCID + "|" + (c.region || "");
+  const hit = adsCache.get(key2);
+  if (hit && hit.exp > Date.now()) return hit.ads;
   const ads = await listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity");
-  return ads.filter((ad) => typeof ad.name === "string" && ad.name).map((ad) => ad.name).sort((a, b) => {
+  const ordered = ads.filter((ad) => typeof ad.name === "string" && ad.name).map((ad) => ad.name).sort((a, b) => {
     const ai = Number((a.match(/-AD-(\d+)$/i) || [])[1] || 999);
     const bi = Number((b.match(/-AD-(\d+)$/i) || [])[1] || 999);
     return ai - bi || a.localeCompare(b);
   });
+  if (ordered.length) adsCache.set(key2, { ads: ordered, exp: Date.now() + 10 * 60 * 1e3 });
+  return ordered;
 }
 __name(listOrderedAds, "listOrderedAds");
 async function resolveLaunchAds(c, requested, subnetId) {
@@ -20753,13 +20760,20 @@ async function resolveLaunchAds(c, requested, subnetId) {
   else throw new Error("\u53EF\u7528\u57DF " + adShortName(want) + " \u4E0D\u5728\u5F53\u524D\u533A\u57DF\u7684\u53EF\u7528\u57DF\u5217\u8868\u4E2D [InvalidParameter]");
   if (subnetId) {
     try {
-      const x = await signedRequest(c, "GET", "/20160918/subnets/" + encodeURIComponent(subnetId));
-      if (x.response.ok) {
-        const subnetAd = JSON.parse(x.text)?.availabilityDomain;
-        if (subnetAd) {
-          if (!ads.includes(subnetAd)) throw new Error("\u6240\u9009\u5B50\u7F51\u5C5E\u4E8E\u53EF\u7528\u57DF " + adShortName(subnetAd) + "\uFF0C\u4E0E\u6240\u9009\u53EF\u7528\u57DF\u4E0D\u4E00\u81F4 [InvalidParameter]");
-          ads = [subnetAd];
+      let subnetAd;
+      const cached = subnetAdCache.get(subnetId);
+      if (cached && cached.exp > Date.now()) subnetAd = cached.ad;
+      else {
+        const x = await signedRequest(c, "GET", "/20160918/subnets/" + encodeURIComponent(subnetId));
+        if (x.response.ok) {
+          const adVal = JSON.parse(x.text)?.availabilityDomain || null;
+          subnetAd = adVal;
+          subnetAdCache.set(subnetId, { ad: adVal, exp: Date.now() + 60 * 60 * 1e3 });
         }
+      }
+      if (subnetAd) {
+        if (!ads.includes(subnetAd)) throw new Error("\u6240\u9009\u5B50\u7F51\u5C5E\u4E8E\u53EF\u7528\u57DF " + adShortName(subnetAd) + "\uFF0C\u4E0E\u6240\u9009\u53EF\u7528\u57DF\u4E0D\u4E00\u81F4 [InvalidParameter]");
+        ads = [subnetAd];
       }
     } catch (e) {
       if (e instanceof Error && e.message.includes("\u6240\u9009\u5B50\u7F51\u5C5E\u4E8E\u53EF\u7528\u57DF")) throw e;
@@ -20792,6 +20806,29 @@ function shuffled(arr) {
   return a;
 }
 __name(shuffled, "shuffled");
+function randInt(maxExclusive) {
+  const r = new Uint32Array(1);
+  crypto.getRandomValues(r);
+  return (r[0] ?? 0) % Math.max(1, maxExclusive);
+}
+__name(randInt, "randInt");
+function randSuffix(len = 4) {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let s = "";
+  for (let i = 0; i < len; i++) s += chars[randInt(chars.length)];
+  return s;
+}
+__name(randSuffix, "randSuffix");
+var isThrottledError = /* @__PURE__ */ __name((message) => /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message), "isThrottledError");
+function retryDelaySec(kind, interval) {
+  if (kind === "capacity") {
+    const jitter = Math.round(interval * 0.1);
+    return Math.max(30, interval - jitter + randInt(jitter * 2 + 1));
+  }
+  if (kind === "throttled") return 780 + randInt(121);
+  return 600 + randInt(121);
+}
+__name(retryDelaySec, "retryDelaySec");
 async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity) {
   const capacityErrors = [];
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
@@ -20800,10 +20837,16 @@ async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity) {
     const fds = fixedFds || shuffled(FAULT_DOMAINS);
     const adCapacityErrors = [];
     for (const fd of fds) {
-      const body = await buildLaunchBody(env, c, { ...p2, availabilityDomain: adName, faultDomain: fd }, fallbackName);
+      const baseName = String(p2.displayName || fallbackName);
+      const body = await buildLaunchBody(env, c, { ...p2, availabilityDomain: adName, faultDomain: fd, displayName: baseName.slice(0, 95) + "-" + randSuffix() }, fallbackName);
       const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
       if (x.response.ok) return { item: JSON.parse(x.text), adName, faultDomain: fd };
       const message = "\u53EF\u7528\u57DF " + adShortName(adName) + (fd ? "\xB7" + fdShortName(fd) : "") + "\uFF1A" + ociErrorDetail(x);
+      if (x.response.status === 429 || isThrottledError(message)) {
+        const err2 = new Error(message);
+        err2.throttled = true;
+        throw err2;
+      }
       if (isCapacityError(message)) {
         adCapacityErrors.push(message);
         continue;
@@ -22058,12 +22101,12 @@ async function scheduledOciTasks(env) {
       const attempts = Number(task.attempt_count || 0) + 1;
       const interval = Math.max(30, Number(task.interval_sec || 60));
       const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
-      const throttled = /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message);
-      const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity;
-      const backoff = capacity ? interval : 600;
+      const throttled = !!e?.throttled || isThrottledError(message);
+      const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
+      const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval);
       const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message;
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
-      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", nowSec(), task.id).run();
+      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5931\u8D25\uFF1A" + message).catch(() => false);
     }
   }
