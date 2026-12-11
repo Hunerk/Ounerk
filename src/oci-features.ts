@@ -391,20 +391,42 @@ export function parseCapacityReport(json: any, ladder: { ocpus: number; memoryIn
   };
   return picks.sort((a, b) => rank(a) - rank(b) || b.availableCount - a.availableCount);
 }
-/** 把容量报告逐条压成一行中文摘要（如「FD1 无容量 · FD2 有容量（可用数 2）」），供日志核对报告原文。 */
+/**
+ * 把容量报告压成一行中文摘要供日志核对报告原文；同状态的连续故障域合并（如「故障域1-3均无容量」）。
+ */
 export function summarizeCapacityReport(json: any): string {
   const entries = Array.isArray(json?.shapeAvailabilities) ? json.shapeAvailabilities : [];
   if (!entries.length) return "报告无条目";
-  const multiSpec = new Set(entries.map((e: any) => { const c = e?.instanceShapeConfig || {}; return (c.ocpus || "") + "/" + (c.memoryInGBs || ""); })).size > 1;
-  return entries.map((e: any) => {
+  type Item = { fd: number | null; cat: string; count: number; raw: string };
+  const groups = new Map<string, { specLabel: string; items: Item[] }>();
+  for (const e of entries) {
     const status = String(e?.availabilityStatus || "").toUpperCase();
     const count = Number(e?.availableCount || 0);
-    const label = status === "AVAILABLE" || (count > 0 && !CAPACITY_NEGATIVE.has(status)) ? "有容量（可用数 " + count + "）"
-      : status === "HARDWARE_NOT_SUPPORTED" ? "硬件不支持" : CAPACITY_NEGATIVE.has(status) ? "无容量" : "状态 " + (status || "未知");
+    const cat = status === "AVAILABLE" || (count > 0 && !CAPACITY_NEGATIVE.has(status)) ? "avail"
+      : status === "HARDWARE_NOT_SUPPORTED" ? "hw" : CAPACITY_NEGATIVE.has(status) ? "none" : "other";
     const cfg = e?.instanceShapeConfig || {};
-    const spec = multiSpec && cfg.ocpus ? cfg.ocpus + "C/" + cfg.memoryInGBs + "G·" : "";
-    return spec + (e?.faultDomain ? fdShortName(String(e.faultDomain)) : "全部故障域") + " " + label;
-  }).join(" · ");
+    const specKey = (cfg.ocpus || "") + "/" + (cfg.memoryInGBs || "");
+    const fdNum = e?.faultDomain ? Number(String(e.faultDomain).match(/(\d+)$/)?.[1]) || null : null;
+    if (!groups.has(specKey)) groups.set(specKey, { specLabel: cfg.ocpus ? cfg.ocpus + "C/" + cfg.memoryInGBs + "G" : "", items: [] });
+    groups.get(specKey)!.items.push({ fd: fdNum, cat, count, raw: status });
+  }
+  const labelOf = (it: Item) => it.cat === "avail" ? "有容量（可用数 " + it.count + "）" : it.cat === "hw" ? "硬件不支持" : it.cat === "none" ? "无容量" : "状态 " + (it.raw || "未知");
+  const renderGroup = (items: Item[]) => {
+    const sorted = [...items].sort((a, b) => (a.fd ?? 99) - (b.fd ?? 99));
+    const parts: string[] = [];
+    let i = 0;
+    while (i < sorted.length) {
+      const first = sorted[i]!;
+      if (first.fd === null) { parts.push("全部故障域" + labelOf(first)); i++; continue; }
+      let j = i;
+      while (j + 1 < sorted.length && sorted[j + 1]!.fd === sorted[j]!.fd! + 1 && sorted[j + 1]!.cat === first.cat && (first.cat !== "avail" || sorted[j + 1]!.count === first.count) && (first.cat !== "other" || sorted[j + 1]!.raw === first.raw)) j++;
+      parts.push(j > i ? "故障域" + first.fd + "-" + sorted[j]!.fd + "均" + labelOf(first) : "故障域" + first.fd + labelOf(first));
+      i = j + 1;
+    }
+    return parts.join(" · ");
+  };
+  const multiSpec = groups.size > 1;
+  return [...groups.values()].map((g) => (multiSpec && g.specLabel ? g.specLabel + "：" : "") + renderGroup(g.items)).join(" · ");
 }
 export interface LadderSpec { ocpus: number; memoryInGBs: number; omitConfig?: boolean }
 /** 规格阶梯：目标规格起步，向下含 2C/12G、1C/6G（仅 Flex 且开关开启时；默认开启）。非 Flex 固定规格：Micro 为 1C/1G，其余不传 shapeConfig。 */
@@ -488,7 +510,7 @@ export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, 
         blind = true;
         if (onInfo) await onInfo("容量报告查询失败（" + report.failure + "），本轮回退故障域轮换盲发");
       } else if (!report.picks.length) {
-        const msg = "容量报告：可用域 " + adShortName(adName) + " 均无容量（" + report.detail + "，本轮未发开机请求）";
+        const msg = "容量报告：可用域 " + adShortName(adName) + " " + report.detail + "，本轮未发开机请求";
         capacityErrors.push(msg);
         if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
         continue;
