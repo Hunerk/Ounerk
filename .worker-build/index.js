@@ -20933,18 +20933,38 @@ __name(parseCapacityReport, "parseCapacityReport");
 function summarizeCapacityReport(json2) {
   const entries = Array.isArray(json2?.shapeAvailabilities) ? json2.shapeAvailabilities : [];
   if (!entries.length) return "\u62A5\u544A\u65E0\u6761\u76EE";
-  const multiSpec = new Set(entries.map((e) => {
-    const c = e?.instanceShapeConfig || {};
-    return (c.ocpus || "") + "/" + (c.memoryInGBs || "");
-  })).size > 1;
-  return entries.map((e) => {
+  const groups = /* @__PURE__ */ new Map();
+  for (const e of entries) {
     const status = String(e?.availabilityStatus || "").toUpperCase();
     const count = Number(e?.availableCount || 0);
-    const label = status === "AVAILABLE" || count > 0 && !CAPACITY_NEGATIVE.has(status) ? "\u6709\u5BB9\u91CF\uFF08\u53EF\u7528\u6570 " + count + "\uFF09" : status === "HARDWARE_NOT_SUPPORTED" ? "\u786C\u4EF6\u4E0D\u652F\u6301" : CAPACITY_NEGATIVE.has(status) ? "\u65E0\u5BB9\u91CF" : "\u72B6\u6001 " + (status || "\u672A\u77E5");
+    const cat2 = status === "AVAILABLE" || count > 0 && !CAPACITY_NEGATIVE.has(status) ? "avail" : status === "HARDWARE_NOT_SUPPORTED" ? "hw" : CAPACITY_NEGATIVE.has(status) ? "none" : "other";
     const cfg = e?.instanceShapeConfig || {};
-    const spec = multiSpec && cfg.ocpus ? cfg.ocpus + "C/" + cfg.memoryInGBs + "G\xB7" : "";
-    return spec + (e?.faultDomain ? fdShortName(String(e.faultDomain)) : "\u5168\u90E8\u6545\u969C\u57DF") + " " + label;
-  }).join(" \xB7 ");
+    const specKey = (cfg.ocpus || "") + "/" + (cfg.memoryInGBs || "");
+    const fdNum = e?.faultDomain ? Number(String(e.faultDomain).match(/(\d+)$/)?.[1]) || null : null;
+    if (!groups.has(specKey)) groups.set(specKey, { specLabel: cfg.ocpus ? cfg.ocpus + "C/" + cfg.memoryInGBs + "G" : "", items: [] });
+    groups.get(specKey).items.push({ fd: fdNum, cat: cat2, count, raw: status });
+  }
+  const labelOf = /* @__PURE__ */ __name((it) => it.cat === "avail" ? "\u6709\u5BB9\u91CF\uFF08\u53EF\u7528\u6570 " + it.count + "\uFF09" : it.cat === "hw" ? "\u786C\u4EF6\u4E0D\u652F\u6301" : it.cat === "none" ? "\u65E0\u5BB9\u91CF" : "\u72B6\u6001 " + (it.raw || "\u672A\u77E5"), "labelOf");
+  const renderGroup = /* @__PURE__ */ __name((items) => {
+    const sorted = [...items].sort((a, b) => (a.fd ?? 99) - (b.fd ?? 99));
+    const parts = [];
+    let i = 0;
+    while (i < sorted.length) {
+      const first = sorted[i];
+      if (first.fd === null) {
+        parts.push("\u5168\u90E8\u6545\u969C\u57DF" + labelOf(first));
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j + 1 < sorted.length && sorted[j + 1].fd === sorted[j].fd + 1 && sorted[j + 1].cat === first.cat && (first.cat !== "avail" || sorted[j + 1].count === first.count) && (first.cat !== "other" || sorted[j + 1].raw === first.raw)) j++;
+      parts.push(j > i ? "\u6545\u969C\u57DF" + first.fd + "-" + sorted[j].fd + "\u5747" + labelOf(first) : "\u6545\u969C\u57DF" + first.fd + labelOf(first));
+      i = j + 1;
+    }
+    return parts.join(" \xB7 ");
+  }, "renderGroup");
+  const multiSpec = groups.size > 1;
+  return [...groups.values()].map((g) => (multiSpec && g.specLabel ? g.specLabel + "\uFF1A" : "") + renderGroup(g.items)).join(" \xB7 ");
 }
 __name(summarizeCapacityReport, "summarizeCapacityReport");
 function buildSpecLadder(p2) {
@@ -21026,7 +21046,7 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
         blind = true;
         if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\u67E5\u8BE2\u5931\u8D25\uFF08" + report.failure + "\uFF09\uFF0C\u672C\u8F6E\u56DE\u9000\u6545\u969C\u57DF\u8F6E\u6362\u76F2\u53D1");
       } else if (!report.picks.length) {
-        const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A\u53EF\u7528\u57DF " + adShortName(adName) + " \u5747\u65E0\u5BB9\u91CF\uFF08" + report.detail + "\uFF0C\u672C\u8F6E\u672A\u53D1\u5F00\u673A\u8BF7\u6C42\uFF09";
+        const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A\u53EF\u7528\u57DF " + adShortName(adName) + " " + report.detail + "\uFF0C\u672C\u8F6E\u672A\u53D1\u5F00\u673A\u8BF7\u6C42";
         capacityErrors.push(msg2);
         if (onCapacity) await onCapacity(adName, msg2, i, orderedAds.length);
         continue;
