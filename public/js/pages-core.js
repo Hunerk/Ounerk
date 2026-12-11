@@ -766,7 +766,9 @@ export async function tasks(box) {
   const filtered = () => allItems.filter((r) => tabOf(r) === tab && (!accountFilter || r.account_id === accountFilter));
 
   const accSel = h("select", { class: "task-acc-sel", onchange: (e) => { accountFilter = e.target.value; page = 1; render(); } });
-  const refreshBtn = h("button", { class: "btn", onclick: () => load({ manual: true }) }, "刷新");
+  const REFRESH_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>';
+  const LOG_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>';
+  const refreshBtn = h("button", { class: "btn", onclick: () => load({ manual: true }) }, h("span", { class: "btn-ic", html: REFRESH_SVG }), "刷新");
   const newBtn = h("button", { class: "btn pri", onclick: act(() => onNew()) }, "＋ 新建抢机任务");
   const tabsBar = h("div", { class: "tabs task-tabs" });
   const statusLine = h("div", { class: "task-status small muted" });
@@ -776,11 +778,11 @@ export async function tasks(box) {
     h("div", { class: "task-toolbar" },
       h("label", { class: "task-acc" }, h("span", { class: "small muted" }, "OCI 配置"), accSel),
       h("span", { style: "flex:1" }), refreshBtn,
-      h("button", { class: "btn", onclick: () => openLogs({ title: "实时日志", showTask: true }) }, "实时日志"), newBtn),
+      h("button", { class: "btn", onclick: () => openLogs({ title: "实时日志", showTask: true }) }, h("span", { class: "btn-ic", html: LOG_SVG }), "实时日志"), newBtn),
     tabsBar, statusLine, grid, pager,
     h("p", { class: "muted small", style: "margin-top:14px" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"));
 
-  const updateRefreshBtn = () => { refreshBtn.disabled = loading; mount(refreshBtn, loading ? h("span", { class: "spin" }) : null, loading ? "刷新中…" : "刷新"); };
+  const updateRefreshBtn = () => { refreshBtn.disabled = loading; mount(refreshBtn, loading ? h("span", { class: "spin" }) : h("span", { class: "btn-ic", html: REFRESH_SVG }), loading ? "刷新中…" : "刷新"); };
   // 数据签名：覆盖卡片上会变的内容（状态/进度/尝试次数/消息/下次时间/摘要），签名不变则不重渲染。
   const sigOf = (items) => JSON.stringify(items.map((r) => [r.id, r.status, r.success_count, r.attempt_count, r.target_count, r.interval_sec, r.next_run_at, r.last_message, r.last_error, r.updated_at, JSON.stringify(r.summary || {})]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
   // 自动检查间隔 = 当前视图运行中任务的最小抢机间隔（如 128s）；无运行中任务则不自动检查。
