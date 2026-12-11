@@ -20909,13 +20909,14 @@ async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) 
   throw err;
 }
 __name(launchAcrossAds, "launchAcrossAds");
+var CAPACITY_NEGATIVE = /* @__PURE__ */ new Set(["OUT_OF_HOST_CAPACITY", "OUT_OF_CAPACITY", "HARDWARE_NOT_SUPPORTED", "SERVICE_LIMIT_EXCEEDED"]);
 function parseCapacityReport(json2, ladder) {
   const entries = Array.isArray(json2?.shapeAvailabilities) ? json2.shapeAvailabilities : [];
   const picks = [];
   for (const e of entries) {
     const status = String(e?.availabilityStatus || "").toUpperCase();
     const count = Number(e?.availableCount || 0);
-    const available = status === "AVAILABLE" || count > 0 || status !== "OUT_OF_CAPACITY" && status !== "";
+    const available = status === "AVAILABLE" || count > 0 && !CAPACITY_NEGATIVE.has(status);
     if (!available) continue;
     const cfg = e?.instanceShapeConfig || {};
     const ocpus = Number(cfg.ocpus || ladder[0]?.ocpus || 1);
@@ -20929,6 +20930,23 @@ function parseCapacityReport(json2, ladder) {
   return picks.sort((a, b) => rank(a) - rank(b) || b.availableCount - a.availableCount);
 }
 __name(parseCapacityReport, "parseCapacityReport");
+function summarizeCapacityReport(json2) {
+  const entries = Array.isArray(json2?.shapeAvailabilities) ? json2.shapeAvailabilities : [];
+  if (!entries.length) return "\u62A5\u544A\u65E0\u6761\u76EE";
+  const multiSpec = new Set(entries.map((e) => {
+    const c = e?.instanceShapeConfig || {};
+    return (c.ocpus || "") + "/" + (c.memoryInGBs || "");
+  })).size > 1;
+  return entries.map((e) => {
+    const status = String(e?.availabilityStatus || "").toUpperCase();
+    const count = Number(e?.availableCount || 0);
+    const label = status === "AVAILABLE" || count > 0 && !CAPACITY_NEGATIVE.has(status) ? "\u6709\u5BB9\u91CF\uFF08\u53EF\u7528\u6570 " + count + "\uFF09" : status === "HARDWARE_NOT_SUPPORTED" ? "\u786C\u4EF6\u4E0D\u652F\u6301" : CAPACITY_NEGATIVE.has(status) ? "\u65E0\u5BB9\u91CF" : "\u72B6\u6001 " + (status || "\u672A\u77E5");
+    const cfg = e?.instanceShapeConfig || {};
+    const spec = multiSpec && cfg.ocpus ? cfg.ocpus + "C/" + cfg.memoryInGBs + "G\xB7" : "";
+    return spec + (e?.faultDomain ? fdShortName(String(e.faultDomain)) : "\u5168\u90E8\u6545\u969C\u57DF") + " " + label;
+  }).join(" \xB7 ");
+}
+__name(summarizeCapacityReport, "summarizeCapacityReport");
 function buildSpecLadder(p2) {
   const shape = String(p2.shape || "");
   if (/E2\.1\.Micro$/i.test(shape)) return [{ ocpus: 1, memoryInGBs: 1 }];
@@ -20945,19 +20963,26 @@ async function checkCapacityReport(c, p2, adName, ladder) {
     // 容量报告以租户根 compartment 查询（子 compartment 可能被拒），与 oci-start 的用法一致。
     compartmentId: c.tenancyOCID,
     availabilityDomain: adName,
-    shapeAvailabilities: ladder.map((s) => s.omitConfig ? { instanceShape: p2.shape } : { instanceShape: p2.shape, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } })
+    // 逐故障域查询：不带 faultDomain 时 OCI 只返回聚合条目，无法判断哪个故障域有容量。
+    shapeAvailabilities: ladder.flatMap((s) => FAULT_DOMAINS.map((fd) => s.omitConfig ? { instanceShape: p2.shape, faultDomain: fd } : { instanceShape: p2.shape, faultDomain: fd, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } }))
   };
-  const x = await signedRequest(c, "POST", "/20160918/computeCapacityReports", JSON.stringify(body));
+  let x;
+  try {
+    x = await signedRequest(c, "POST", "/20160918/computeCapacityReports", JSON.stringify(body));
+  } catch (e) {
+    return { picks: null, failure: errText(e), detail: "" };
+  }
   if (x.response.status === 429 || isThrottledError(x.text)) {
     const err = new Error("\u5BB9\u91CF\u62A5\u544A\u8BF7\u6C42\u88AB OCI \u9650\u6D41\uFF08429\uFF09\uFF1A" + ociErrorDetail(x));
     err.throttled = true;
     throw err;
   }
-  if (!x.response.ok) return { picks: null, failure: ociErrorDetail(x) };
+  if (!x.response.ok) return { picks: null, failure: ociErrorDetail(x), detail: "" };
   try {
-    return { picks: parseCapacityReport(JSON.parse(x.text), ladder), failure: "" };
+    const json2 = JSON.parse(x.text);
+    return { picks: parseCapacityReport(json2, ladder), failure: "", detail: summarizeCapacityReport(json2) };
   } catch {
-    return { picks: null, failure: "\u5BB9\u91CF\u62A5\u544A\u54CD\u5E94\u89E3\u6790\u5931\u8D25" };
+    return { picks: null, failure: "\u5BB9\u91CF\u62A5\u544A\u54CD\u5E94\u89E3\u6790\u5931\u8D25", detail: "" };
   }
 }
 __name(checkCapacityReport, "checkCapacityReport");
@@ -21001,11 +21026,14 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
         blind = true;
         if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\u67E5\u8BE2\u5931\u8D25\uFF08" + report.failure + "\uFF09\uFF0C\u672C\u8F6E\u56DE\u9000\u6545\u969C\u57DF\u8F6E\u6362\u76F2\u53D1");
       } else if (!report.picks.length) {
-        const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A\u53EF\u7528\u57DF " + adShortName(adName) + " \u6545\u969C\u57DF 1/2/3 \u5747\u65E0\u5BB9\u91CF\uFF08\u672C\u8F6E\u672A\u53D1\u5F00\u673A\u8BF7\u6C42\uFF09";
+        const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A\u53EF\u7528\u57DF " + adShortName(adName) + " \u5747\u65E0\u5BB9\u91CF\uFF08" + report.detail + "\uFF0C\u672C\u8F6E\u672A\u53D1\u5F00\u673A\u8BF7\u6C42\uFF09";
         capacityErrors.push(msg2);
         if (onCapacity) await onCapacity(adName, msg2, i, orderedAds.length);
         continue;
-      } else pick = report.picks[0];
+      } else {
+        pick = report.picks[0];
+        if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\uFF1A" + report.detail + "\uFF0C\u5411" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "\u8F6E\u6362\u6545\u969C\u57DF") + "\u5F00\u673A");
+      }
     }
     if (blind && blindProbe && onInfo) await onInfo("\u515C\u5E95\u76F2\u63A2\uFF1A\u672C\u8F6E\u4E0D\u67E5\u5BB9\u91CF\u62A5\u544A\uFF0C\u6309\u6545\u969C\u57DF\u8F6E\u6362\u76F4\u63A5\u5C1D\u8BD5");
     const fd = p2.faultDomain ? String(p2.faultDomain) : pick?.faultDomain || rotationFd;
