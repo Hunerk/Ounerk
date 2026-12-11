@@ -24038,14 +24038,14 @@ export async function tasks(box) {
         { title: "\u95F4\u9694", render: (r) => r.interval_sec + "s" }, { title: "\u4E0B\u6B21", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
         { title: "\u6700\u8FD1\u6D88\u606F", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
+          h("button", { class: "btn sm", onclick: () => logs(r) }, "\u65E5\u5FD7"),
+          r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "\u6682\u505C") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "\u7EE7\u7EED"),
+          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load(); }) }, "\u7ACB\u5373\u6267\u884C"),
           r.task_type === "launch" ? h("button", { class: "btn sm", onclick: act(async () => {
             const d = await api("/api/tasks/" + r.id);
             store.accountId = r.account_id;
             if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
           }) }, "\u7F16\u8F91") : null,
-          h("button", { class: "btn sm", onclick: () => logs(r) }, "\u65E5\u5FD7"),
-          r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "\u6682\u505C") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "\u7EE7\u7EED"),
-          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load(); }) }, "\u7ACB\u5373\u6267\u884C"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u4EFB\u52A1\uFF1F")) { await api("/api/tasks/" + r.id, "DELETE"); load(); } }) }, "\u5220\u9664")) }],
         t.items, { empty: "\u6682\u65E0\u4EFB\u52A1\u3002" }));
     const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
