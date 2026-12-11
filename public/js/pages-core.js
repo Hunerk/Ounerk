@@ -756,14 +756,14 @@ export async function tasks(box) {
         { title: "间隔", render: (r) => r.interval_sec + "s" }, { title: "下次", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
         { title: "最近消息", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
         { title: "操作", render: (r) => h("div", { class: "row" },
+          h("button", { class: "btn sm", onclick: () => logs(r) }, "日志"),
+          r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "暂停") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "继续"),
+          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("已排队，下一轮 Cron 执行", "ok"); load(); }) }, "立即执行"),
           r.task_type === "launch" ? h("button", { class: "btn sm", onclick: act(async () => {
             const d = await api("/api/tasks/" + r.id);
             store.accountId = r.account_id;
             if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
           }) }, "编辑") : null,
-          h("button", { class: "btn sm", onclick: () => logs(r) }, "日志"),
-          r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "暂停") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "继续"),
-          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("已排队，下一轮 Cron 执行", "ok"); load(); }) }, "立即执行"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除任务？")) { await api("/api/tasks/" + r.id, "DELETE"); load(); } }) }, "删除")) }],
         t.items, { empty: "暂无任务。" }));
     const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
