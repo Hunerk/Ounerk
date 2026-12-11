@@ -1403,11 +1403,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
       const throttled = /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity;
-      // 抢机任务按用户设定的间隔稳定重试：容量不足与一般瞬时错误都用设定间隔，限流时至多翻倍（上限 300 秒），
-      // 避免指数退避把下次尝试推到几十分钟后错过容量窗口；非抢机任务才指数退避。
-      const backoff = task.task_type === "launch"
-        ? (throttled && !capacity ? Math.min(300, interval * 2) : interval)
-        : Math.min(throttled ? 1800 : 600, interval * Math.pow(2, Math.min(attempts - 1, 4)));
+      // 容量不足按用户设定的间隔稳定重试（抢机场景）；其他失败原因固定退避 10 分钟（600 秒），不走指数退避。
+      const backoff = capacity ? interval : 600;
       // 抢机容量错误已在轮询时逐可用域记过详情，这里只记一行汇总，避免同一尝试出现两条重复日志；任务 last_error 仍保留完整详情
       const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message;
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
