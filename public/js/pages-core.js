@@ -756,6 +756,7 @@ export async function tasks(box) {
   const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
   let alive = true, loading = false, initialized = false, loadError = "";
   let allItems = [], tab = "launch", accountFilter = "", page = 1, lastRefresh = null, targetScrolled = false, accSig = null, accOptionsSig = null;
+  let pollTimer = null, lastSig = null, lastCheck = null;
 
   const tabOf = (r) => r.task_type === "launch" ? "launch" : r.task_type === "resize" ? "resize" : "change";
   const accountOf = (id) => store.accounts.find((a) => a.id === id);
@@ -780,26 +781,39 @@ export async function tasks(box) {
     h("p", { class: "muted small", style: "margin-top:14px" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"));
 
   const updateRefreshBtn = () => { refreshBtn.disabled = loading; mount(refreshBtn, loading ? h("span", { class: "spin" }) : null, loading ? "刷新中…" : "刷新"); };
-  const load = async ({ manual = false } = {}) => {
+  // 数据签名：覆盖卡片上会变的内容（状态/进度/尝试次数/消息/下次时间/摘要），签名不变则不重渲染。
+  const sigOf = (items) => JSON.stringify(items.map((r) => [r.id, r.status, r.success_count, r.attempt_count, r.target_count, r.interval_sec, r.next_run_at, r.last_message, r.last_error, r.updated_at, JSON.stringify(r.summary || {})]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
+  // 自动检查间隔 = 当前视图运行中任务的最小抢机间隔（如 128s）；无运行中任务则不自动检查。
+  const pollInterval = () => { const ivs = filtered().filter((r) => r.status === "running").map((r) => Number(r.interval_sec) || 0).filter((v) => v > 0); return ivs.length ? Math.max(30, Math.min(...ivs)) : 0; };
+  const schedulePoll = () => { clearTimeout(pollTimer); const iv = pollInterval(); if (alive && iv > 0) pollTimer = setTimeout(() => { if (document.hidden) schedulePoll(); else load({ poll: true }); }, iv * 1000); };
+  const onVisible = () => { if (alive && !document.hidden && pollInterval() > 0) load({ poll: true }); };
+  document.addEventListener("visibilitychange", onVisible);
+  const load = async ({ manual = false, poll = false } = {}) => {
     if (!alive || loading) return false; // 防并发重入：进行中时重复触发直接跳过
-    loading = true; updateRefreshBtn();
+    loading = true; if (!poll) updateRefreshBtn();
     try {
       const [t, a] = await Promise.all([api("/api/tasks"), api("/api/accounts").catch(() => null)]);
       if (!alive) return false;
-      allItems = t.items || [];
+      const items = t.items || [];
+      let accChanged = false;
       if (a?.items) {
         const sig = a.items.map((x) => x.id + "|" + x.name + "|" + (x.region || "")).join(",");
-        if (sig !== accSig) { accSig = sig; store.accounts = a.items; window.__refreshAccountSelect?.(); }
+        if (sig !== accSig) { accSig = sig; accChanged = true; store.accounts = a.items; window.__refreshAccountSelect?.(); }
       }
+      lastCheck = new Date();
+      const sig = sigOf(items);
+      if (poll && initialized && !accChanged && sig === lastSig) { renderStatus(); return true; } // 内容没变：只更新检查时间，不重渲染卡片
+      lastSig = sig;
+      allItems = items;
       lastRefresh = new Date(); loadError = "";
       if (!initialized) { initState(); initialized = true; }
       render();
       if (manual) toast("已刷新", "ok");
       return true;
     } catch (e) {
-      if (alive) { loadError = e?.message || String(e); toast("刷新失败：" + loadError, "err"); if (!initialized) render(); }
+      if (alive) { loadError = e?.message || String(e); if (!poll) toast("刷新失败：" + loadError, "err"); if (!initialized) render(); }
       return false; // 失败保留现有列表，不清空
-    } finally { loading = false; if (alive) updateRefreshBtn(); }
+    } finally { loading = false; if (alive) { updateRefreshBtn(); schedulePoll(); } }
   };
   const initState = () => {
     accountFilter = store.accounts.some((a) => a.id === store.accountId) ? store.accountId : "";
@@ -882,6 +896,15 @@ export async function tasks(box) {
       : tab === "change" ? scope + "暂无换 IP 任务，点击「新建换 IP 任务」开始。"
       : scope + "暂无配置升降任务，可在实例页「调整规格」时勾选创建循环任务。";
   };
+  const renderStatus = () => {
+    const list = filtered();
+    const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    const p = Math.min(Math.max(1, page), pages);
+    const runningOnPage = list.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE).filter((r) => r.status === "running").length;
+    const iv = pollInterval();
+    statusLine.textContent = !initialized ? (loadError ? "加载失败：" + loadError : "加载中…")
+      : "本页 " + runningOnPage + " 个运行中 · 共 " + list.length + " 个任务 · " + (iv > 0 ? "每 " + iv + "s 自动检查 · " : "无运行中任务 · ") + "上次检查 " + fmtClock(lastCheck || lastRefresh);
+  };
   const render = () => {
     // 账号列表未变化时不重建下拉选项，避免刷新时打断正在打开的下拉框。
     const optSig = store.accounts.map((a) => a.id + "|" + a.name + "|" + (a.region || "")).join(",");
@@ -898,9 +921,7 @@ export async function tasks(box) {
     if (page > pages) page = pages;
     if (page < 1) page = 1;
     const pageItems = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-    const runningOnPage = pageItems.filter((r) => r.status === "running").length;
-    statusLine.textContent = !initialized ? (loadError ? "加载失败：" + loadError : "加载中…")
-      : "本页 " + runningOnPage + " 个运行中 · 共 " + list.length + " 个任务 · 上次刷新 " + fmtClock(lastRefresh);
+    renderStatus();
     if (!initialized && loadError) mount(grid, h("div", { class: "card empty" }, "任务加载失败：" + loadError, h("div", { style: "margin-top:10px" }, h("button", { class: "btn", onclick: () => load({ manual: true }) }, "重试"))));
     else if (!initialized) mount(grid, h("div", { class: "empty" }, h("span", { class: "spin" })));
     else if (!pageItems.length) mount(grid, h("div", { class: "card empty" }, emptyText()));
@@ -914,6 +935,7 @@ export async function tasks(box) {
       const el = document.getElementById("task-target-" + targetId);
       if (el) { targetScrolled = true; el.scrollIntoView({ behavior: "smooth", block: "center" }); }
     }
+    schedulePoll(); // 页签/筛选变化后按新视图的运行间隔重新排程
   };
 
   const openLogs = ({ title, taskId = "", showTask = false }) => {
@@ -947,5 +969,5 @@ export async function tasks(box) {
 
   render();
   await load();
-  return () => { alive = false; };
+  return () => { alive = false; clearTimeout(pollTimer); document.removeEventListener("visibilitychange", onVisible); };
 }
