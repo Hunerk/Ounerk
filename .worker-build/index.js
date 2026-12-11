@@ -20943,7 +20943,8 @@ function buildSpecLadder(p2) {
 __name(buildSpecLadder, "buildSpecLadder");
 async function checkCapacityReport(c, p2, adName, ladder) {
   const body = {
-    compartmentId: p2.compartmentId || c.compartmentOCID,
+    // 容量报告以租户根 compartment 查询（子 compartment 可能被拒），与 oci-start 的用法一致。
+    compartmentId: c.tenancyOCID,
     availabilityDomain: adName,
     shapeAvailabilities: ladder.map((s) => ({ instanceShape: p2.shape, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } }))
   };
@@ -20953,14 +20954,37 @@ async function checkCapacityReport(c, p2, adName, ladder) {
     err.throttled = true;
     throw err;
   }
-  if (!x.response.ok) return null;
+  if (!x.response.ok) return { picks: null, failure: ociErrorDetail(x) };
   try {
-    return parseCapacityReport(JSON.parse(x.text), ladder);
+    return { picks: parseCapacityReport(JSON.parse(x.text), ladder), failure: "" };
+  } catch {
+    return { picks: null, failure: "\u5BB9\u91CF\u62A5\u544A\u54CD\u5E94\u89E3\u6790\u5931\u8D25" };
+  }
+}
+__name(checkCapacityReport, "checkCapacityReport");
+async function resolveFreshImage(env, c, p2) {
+  const os = String(p2.osName || "").trim();
+  if (!os || !p2.shape) return null;
+  const ver = String(p2.osVersion || "").trim();
+  const key2 = "image:" + c.tenancyOCID + "|" + (c.region || "") + "|" + p2.shape + "|" + os + "|" + ver;
+  const cached = await launchCacheGet(env, key2);
+  if (cached) return cached;
+  const q = new URLSearchParams({ compartmentId: c.compartmentOCID, shape: String(p2.shape), operatingSystem: os, sortBy: "TIMECREATED", sortOrder: "DESC", limit: "20" });
+  if (ver) q.set("operatingSystemVersion", ver);
+  try {
+    const x = await signedRequest(c, "GET", "/20160918/images?" + q.toString());
+    if (!x.response.ok) return null;
+    const items = JSON.parse(x.text);
+    const list = Array.isArray(items) ? items : items?.items || [];
+    const hit = list.find((i) => i?.lifecycleState === "AVAILABLE" && i?.id) || list.find((i) => i?.id);
+    if (!hit?.id) return null;
+    await launchCacheSet(env, key2, String(hit.id), 6 * 3600);
+    return String(hit.id);
   } catch {
     return null;
   }
 }
-__name(checkCapacityReport, "checkCapacityReport");
+__name(resolveFreshImage, "resolveFreshImage");
 async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCount, onCapacity, onInfo) {
   const wait = await launchGateWaitSec(env, c);
   if (wait > 0) throw gatedError(wait);
@@ -20973,14 +20997,16 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
     let pick = null;
     let blind = blindProbe || !!p2.faultDomain;
     if (!blind) {
-      const picks = await checkCapacityReport(c, p2, adName, ladder);
-      if (picks === null) blind = true;
-      else if (!picks.length) {
+      const report = await checkCapacityReport(c, p2, adName, ladder);
+      if (report.picks === null) {
+        blind = true;
+        if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\u67E5\u8BE2\u5931\u8D25\uFF08" + report.failure + "\uFF09\uFF0C\u672C\u8F6E\u56DE\u9000\u6545\u969C\u57DF\u8F6E\u6362\u76F2\u53D1");
+      } else if (!report.picks.length) {
         const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A\u53EF\u7528\u57DF " + adShortName(adName) + " \u6545\u969C\u57DF 1/2/3 \u5747\u65E0\u5BB9\u91CF\uFF08\u672C\u8F6E\u672A\u53D1\u5F00\u673A\u8BF7\u6C42\uFF09";
         capacityErrors.push(msg2);
         if (onCapacity) await onCapacity(adName, msg2, i, orderedAds.length);
         continue;
-      } else pick = picks[0];
+      } else pick = report.picks[0];
     }
     if (blind && blindProbe && onInfo) await onInfo("\u515C\u5E95\u76F2\u63A2\uFF1A\u672C\u8F6E\u4E0D\u67E5\u5BB9\u91CF\u62A5\u544A\uFF0C\u6309\u6545\u969C\u57DF\u8F6E\u6362\u76F4\u63A5\u5C1D\u8BD5");
     const fd = p2.faultDomain ? String(p2.faultDomain) : pick?.faultDomain || rotationFd;
@@ -21332,7 +21358,8 @@ async function handleOciFeatures(req, env) {
         if (!b.displayName) return fjson({ error: "\u5B9E\u4F8B\u540D\u79F0\u5FC5\u586B" }, 400);
         try {
           const ads = await resolveLaunchAds(env, c, b.availabilityDomain, b.subnetId);
-          const launched = await launchAcrossAds(env, c, b, "Ounerk-instance", ads);
+          const freshImage = await resolveFreshImage(env, c, b);
+          const launched = await launchAcrossAds(env, c, freshImage ? { ...b, imageId: freshImage } : b, "Ounerk-instance", ads);
           await audit(env, "INSTANCE_CREATE", launched.item.id, { shape: b.shape, displayName: b.displayName, availabilityDomain: launched.adName });
           return fjson({ item: launched.item, availabilityDomain: launched.adName }, 202);
         } catch (e) {
@@ -22162,7 +22189,7 @@ async function runMonitoringRules(env) {
 }
 __name(runMonitoringRules, "runMonitoringRules");
 async function scheduledOciTasks(env) {
-  const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count,throttle_streak FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5").bind(nowSec(), nowSec()).all();
+  const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count,throttle_streak,next_run_at FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5").bind(nowSec(), nowSec()).all();
   for (const task of due.results || []) {
     try {
       const schedule = JSON.parse(task.payload_json || "{}").dayGap;
@@ -22190,7 +22217,9 @@ async function scheduledOciTasks(env) {
       let result = null;
       if (task.task_type === "launch") {
         const ads = await resolveLaunchAds(env, c, p2.availabilityDomain, p2.subnetId);
-        const launched = await launchWithCapacityGate(env, c, p2, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (adName, message, index, total) => {
+        const freshImage = await resolveFreshImage(env, c, p2);
+        const launchPayload = freshImage ? { ...p2, imageId: freshImage } : p2;
+        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (adName, message, index, total) => {
           await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "\uFF1B\u7EE7\u7EED\u5C1D\u8BD5\u4E0B\u4E00\u4E2A\u53EF\u7528\u57DF" : total > 1 ? "\uFF1B\u672C\u8F6E\u53EF\u7528\u57DF\u5DF2\u8BD5\u5B8C" : ""));
         }, async (message) => {
           await writeTaskLog(env, task.id, task.account_id, "info", message);
@@ -22229,7 +22258,8 @@ async function scheduledOciTasks(env) {
         await env.DB.prepare("UPDATE tasks SET status='completed',success_count=?,last_message=?,last_error=NULL,throttle_streak=0,locked_until=NULL,updated_at=? WHERE id=?").bind(count, "\u4EFB\u52A1\u5B8C\u6210", nowSec(), task.id).run();
         await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5B8C\u6210\uFF1A" + task.task_type + "\uFF08" + task.id + "\uFF09").catch(() => false);
       } else {
-        await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?").bind(count, nowSec() + Number(task.interval_sec || 60), "\u672C\u8F6E\u6210\u529F", nowSec(), task.id).run();
+        const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + Number(task.interval_sec || 60));
+        await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?").bind(count, nextAt, "\u672C\u8F6E\u6210\u529F", nowSec(), task.id).run();
       }
     } catch (e) {
       if (e?.gated) {
@@ -22248,7 +22278,8 @@ async function scheduledOciTasks(env) {
       const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval, streak);
       const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message + (throttled && streak > 1 ? "\uFF08\u8FDE\u7EED\u9650\u6D41\u7B2C " + streak + " \u6B21\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5\uFF09" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
-      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", streak, nowSec(), task.id).run();
+      const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
+      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nextAt, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5931\u8D25\uFF1A" + message).catch(() => false);
     }
   }
@@ -24056,7 +24087,7 @@ export async function launchDialog(prefill = {}) {
   S.ocpus = inp(prefill.ocpus || 4, "number"); S.mem = inp(prefill.memoryInGBs || 24, "number");
   S.boot = inp(prefill.bootVolumeSizeInGBs || 50, "number");
   S.dayGap = inp(prefill.dayGap || "", "text", "\u4F8B\u5982 1-8\uFF0C\u7559\u7A7A\u5168\u5929");
-  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "\u5168\u90E8\u955C\u50CF\uFF08\u542B\u81EA\u5B9A\u4E49\uFF09"]], editing ? "" : "Canonical Ubuntu");
+  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "\u5168\u90E8\u955C\u50CF\uFF08\u542B\u81EA\u5B9A\u4E49\uFF09"]], editing ? (prefill.osName || "") : "Canonical Ubuntu");
   S.image = h("select", null);
   S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
   const login = loginConfig({ ...prefill, nameForKey: S.name.value }, { keepPassword: editing && !!prefill.hasRootPassword });
@@ -24168,7 +24199,8 @@ export async function launchDialog(prefill = {}) {
         const cred = login.collect();
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
           bootVolumeSizeInGBs: Number(S.boot.value), ...cred, dayGap: S.dayGap.value.trim(),
-          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked, specLadder: S.ladder.checked };
+          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked, specLadder: S.ladder.checked,
+          osName: S.os.value || "", osVersion: (S.image.selectedOptions?.[0]?.textContent || "").match(/(\\d{2}\\.\\d{2})/)?.[1] || "" };
         if (!payload.displayName) throw new Error("\u8BF7\u8F93\u5165\u5B9E\u4F8B\u540D\u79F0");
         if (!payload.availabilityDomain || !payload.shape) throw new Error("\u8BF7\u9009\u62E9\u53EF\u7528\u57DF\u548C Shape");
         if (!payload.imageId || !payload.subnetId) throw new Error("\u8BF7\u9009\u62E9\u955C\u50CF\u4E0E\u5B50\u7F51");
@@ -24346,14 +24378,27 @@ export async function tasks(box) {
       h("span", { style: "flex:1" }), refreshBtn,
       h("button", { class: "btn", onclick: () => openLogs({ title: "\u5B9E\u65F6\u65E5\u5FD7", showTask: true }) }, h("span", { class: "btn-ic", html: LOG_SVG }), "\u5B9E\u65F6\u65E5\u5FD7"), newBtn),
     tabsBar, statusLine, grid, pager,
-    h("p", { class: "muted small", style: "margin-top:14px" }, "\u4EFB\u52A1\u7531 Worker \u7684 Cron \u6BCF\u5206\u949F\u8C03\u5EA6\uFF08\u95F4\u9694 \u226430 \u79D2\u7684\u4EFB\u52A1\u6BCF\u5206\u949F\u5C1D\u8BD5 2 \u6B21\uFF09\u3002\u5BB9\u91CF\u4E0D\u8DB3\uFF08Out of host capacity\uFF09\u65F6\u4F1A\u6309\u8BBE\u5B9A\u95F4\u9694\u6301\u7EED\u91CD\u8BD5\uFF0C\u76F4\u5230\u6210\u529F\u6216\u624B\u52A8\u505C\u6B62\u3002"));
+    h("p", { class: "muted small", style: "margin-top:14px" }, "\u4EFB\u52A1\u7531 Worker \u7684 Cron \u8C03\u5EA6\uFF0C\u6BCF\u534A\u5206\u949F\u68C0\u67E5\u4E00\u6B21\u5230\u671F\u4EFB\u52A1\uFF1A\u5230\u300C\u4E0B\u6B21\u6267\u884C\u300D\u65F6\u95F4\u540E\u7684\u534A\u5206\u949F\u5185\u6267\u884C\uFF0C\u6267\u884C\u540E\u672C\u9875\u81EA\u52A8\u5237\u65B0\u3002\u5BB9\u91CF\u4E0D\u8DB3\uFF08Out of host capacity\uFF09\u65F6\u6309\u8BBE\u5B9A\u95F4\u9694\u6301\u7EED\u91CD\u8BD5\uFF0C\u76F4\u5230\u6210\u529F\u6216\u624B\u52A8\u505C\u6B62\u3002"));
 
   const updateRefreshBtn = () => { refreshBtn.disabled = loading; mount(refreshBtn, loading ? h("span", { class: "spin" }) : h("span", { class: "btn-ic", html: REFRESH_SVG }), loading ? "\u5237\u65B0\u4E2D\u2026" : "\u5237\u65B0"); };
   // \u6570\u636E\u7B7E\u540D\uFF1A\u8986\u76D6\u5361\u7247\u4E0A\u4F1A\u53D8\u7684\u5185\u5BB9\uFF08\u72B6\u6001/\u8FDB\u5EA6/\u5C1D\u8BD5\u6B21\u6570/\u6D88\u606F/\u4E0B\u6B21\u65F6\u95F4/\u6458\u8981\uFF09\uFF0C\u7B7E\u540D\u4E0D\u53D8\u5219\u4E0D\u91CD\u6E32\u67D3\u3002
   const sigOf = (items) => JSON.stringify(items.map((r) => [r.id, r.status, r.success_count, r.attempt_count, r.target_count, r.interval_sec, r.next_run_at, r.last_message, r.last_error, r.updated_at, JSON.stringify(r.summary || {})]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
-  // \u81EA\u52A8\u68C0\u67E5\u95F4\u9694 = \u5F53\u524D\u89C6\u56FE\u8FD0\u884C\u4E2D\u4EFB\u52A1\u7684\u6700\u5C0F\u62A2\u673A\u95F4\u9694\uFF08\u5982 128s\uFF09\uFF1B\u65E0\u8FD0\u884C\u4E2D\u4EFB\u52A1\u5219\u4E0D\u81EA\u52A8\u68C0\u67E5\u3002
+  // \u81EA\u52A8\u68C0\u67E5\u6309\u300C\u4E0B\u6B21\u6267\u884C\u300D\u65F6\u95F4\u6392\u7A0B\uFF1AWorker \u6BCF\u534A\u5206\u949F\u8C03\u5EA6\uFF0C\u9884\u8BA1\u6267\u884C\u65F6\u523B = \u4E0D\u65E9\u4E8E\u4E0B\u6B21\u6267\u884C\u65F6\u95F4\u7684\u4E0B\u4E00\u4E2A\u534A\u5206\u949F\uFF1B
+  // \u5230\u9884\u8BA1\u65F6\u523B\u540E\u7ACB\u523B\u68C0\u67E5\uFF0C\u6570\u636E\u8FD8\u6CA1\u53D8\uFF08\u6267\u884C\u4E2D\uFF09\u65F6\u6BCF 5 \u79D2\u8FFD\u8D76\u51E0\u6B21\uFF0C\u53D8\u4E86\u5C31\u6309\u65B0\u7684\u4E0B\u6B21\u6267\u884C\u65F6\u95F4\u6392\u4E0B\u4E00\u6B21\u3002
   const pollInterval = () => { const ivs = filtered().filter((r) => r.status === "running").map((r) => Number(r.interval_sec) || 0).filter((v) => v > 0); return ivs.length ? Math.max(30, Math.min(...ivs)) : 0; };
-  const schedulePoll = () => { clearTimeout(pollTimer); const iv = pollInterval(); if (alive && iv > 0) pollTimer = setTimeout(() => { if (document.hidden) schedulePoll(); else load({ poll: true }); }, iv * 1000); };
+  let fastRetries = 0;
+  const schedulePoll = () => {
+    clearTimeout(pollTimer);
+    if (!alive) return;
+    const dues = filtered().filter((r) => r.status === "running").map((r) => Number(r.next_run_at) || 0).filter((v) => v > 0);
+    if (!dues.length) return;
+    const execAt = Math.ceil(Math.min(...dues) / 30) * 30;
+    const now = Math.floor(Date.now() / 1000);
+    let delay;
+    if (now < execAt) { delay = execAt - now + 4; fastRetries = 0; }
+    else { delay = fastRetries < 6 ? 5 : Math.max(15, pollInterval() || 30); fastRetries++; }
+    pollTimer = setTimeout(() => { if (document.hidden) schedulePoll(); else load({ poll: true }); }, delay * 1000);
+  };
   const onVisible = () => { if (alive && !document.hidden && pollInterval() > 0) load({ poll: true }); };
   document.addEventListener("visibilitychange", onVisible);
   const load = async ({ manual = false, poll = false } = {}) => {
@@ -24485,7 +24530,7 @@ export async function tasks(box) {
     const runningOnPage = list.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE).filter((r) => r.status === "running").length;
     const iv = pollInterval();
     statusLine.textContent = !initialized ? (loadError ? "\u52A0\u8F7D\u5931\u8D25\uFF1A" + loadError : "\u52A0\u8F7D\u4E2D\u2026")
-      : "\u672C\u9875 " + runningOnPage + " \u4E2A\u8FD0\u884C\u4E2D \xB7 \u5171 " + list.length + " \u4E2A\u4EFB\u52A1 \xB7 " + (iv > 0 ? "\u6BCF " + iv + "s \u81EA\u52A8\u68C0\u67E5 \xB7 " : "\u65E0\u8FD0\u884C\u4E2D\u4EFB\u52A1 \xB7 ") + "\u4E0A\u6B21\u68C0\u67E5 " + fmtClock(lastCheck || lastRefresh);
+      : "\u672C\u9875 " + runningOnPage + " \u4E2A\u8FD0\u884C\u4E2D \xB7 \u5171 " + list.length + " \u4E2A\u4EFB\u52A1 \xB7 " + (iv > 0 ? "\u4E0B\u6B21\u6267\u884C\u540E\u81EA\u52A8\u5237\u65B0 \xB7 " : "\u65E0\u8FD0\u884C\u4E2D\u4EFB\u52A1 \xB7 ") + "\u4E0A\u6B21\u68C0\u67E5 " + fmtClock(lastCheck || lastRefresh);
   };
   const render = () => {
     // \u8D26\u53F7\u5217\u8868\u672A\u53D8\u5316\u65F6\u4E0D\u91CD\u5EFA\u4E0B\u62C9\u9009\u9879\uFF0C\u907F\u514D\u5237\u65B0\u65F6\u6253\u65AD\u6B63\u5728\u6253\u5F00\u7684\u4E0B\u62C9\u6846\u3002
