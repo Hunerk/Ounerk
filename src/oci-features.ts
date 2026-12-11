@@ -277,39 +277,28 @@ export function randSuffix(len = 4): string {
 export const isThrottledError = (message: string) => /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message);
 /**
  * 重试间隔（带随机抖动，避免请求节奏过于机械被限流识别）：
- * 容量不足 → 用户间隔 ±10%；其他失败 → 10–12 分钟；
- * OCI 限流 429 归类为可重试、等下一周期：连续限流第 1 次等 2–3 分钟，
- * 第 2 次约 3–5 分钟，逐次拉长、上限 5 分钟；恢复正常（非 429 结果）后次数清零。
+ * 容量不足与 OCI 限流 429 都归类为可重试、等下一周期 → 用户间隔 ±10%，429 不额外退避；
+ * 其他失败 → 10–12 分钟。throttleStreak 仅用于日志与手动执行护栏，不影响间隔。
  */
 export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval: number, throttleStreak = 1): number {
-  if (kind === "capacity") {
+  if (kind === "capacity" || kind === "throttled") {
     const jitter = Math.round(interval * 0.1);
     return Math.max(30, interval - jitter + randInt(jitter * 2 + 1));
   }
-  if (kind === "throttled") {
-    const base = Math.min(300, 120 * Math.pow(1.5, Math.max(0, throttleStreak - 1)));
-    return Math.min(300, Math.round(base) + randInt(61));
-  }
   return 600 + randInt(121);
 }
-/** 把下次执行时间对齐到 Cron 半分钟调度点之前 1–9 秒：到点后数秒内即被调度执行，显示时间与实际执行基本一致。 */
-export function snapNextRun(t: number): number {
-  let n = Math.ceil(t / 30) * 30 - (1 + randInt(9));
-  if (n <= nowSec() + 10) n += 30;
-  return n;
-}
 /* ------------------------------------------------------------ 开机闸门与单次尝试 */
-/** 租户级开机闸门：距上次 LaunchInstance 不足 60 秒时返回还需等待的秒数（防多任务/手动触发叠加打爆限流额度）。 */
+/** 租户级开机闸门：距上次 LaunchInstance 不足 45 秒时返回还需等待的秒数（防多任务/手动触发叠加打爆限流额度；45 秒小于常见抢机间隔，避免正常轮次被顺延）。 */
 async function launchGateWaitSec(env: FeatureEnv, c: AccountConfig): Promise<number> {
   const v = await launchCacheGet(env, "tenant:" + c.tenancyOCID + ":last_launch_at");
   const last = Number(v || 0);
-  return last ? Math.max(0, 60 - (nowSec() - last)) : 0;
+  return last ? Math.max(0, 45 - (nowSec() - last)) : 0;
 }
 async function markLaunchSent(env: FeatureEnv, c: AccountConfig) {
   await launchCacheSet(env, "tenant:" + c.tenancyOCID + ":last_launch_at", String(nowSec()), 3600);
 }
 function gatedError(waitSec: number) {
-  const err = new Error("距上次开机请求不足 60 秒，请 " + waitSec + " 秒后再试");
+  const err = new Error("距上次开机请求不足 45 秒，请 " + waitSec + " 秒后再试");
   (err as any).gated = true;
   (err as any).retryAfterSec = waitSec + randInt(16);
   return err;
@@ -323,7 +312,7 @@ async function tryLaunchOnce(env: FeatureEnv, c: AccountConfig, p: any, fallback
   await markLaunchSent(env, c);
   if (x.response.ok) return { ok: true as const, item: JSON.parse(x.text) };
   const message = "可用域 " + adShortName(adName) + (fd ? "·" + fdShortName(fd) : "") + "：" + ociErrorDetail(x);
-  // 429 限流：立即中止本轮（不再试剩余故障域/可用域火上浇油），由上层按限流退避。
+  // 429 限流：立即中止本轮（不再试剩余故障域/可用域火上浇油），归类为可重试、等下一周期。
   if (x.response.status === 429 || isThrottledError(message)) {
     const err = new Error(message);
     (err as any).throttled = true;
@@ -1648,8 +1637,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
           .bind(count, "任务完成", nowSec(), task.id).run();
         await notifyTelegram(env, "Ounerk 任务完成：" + task.task_type + "（" + task.id + "）").catch(() => false);
       } else {
-        // 固定速率排程：下次执行 = 本轮计划时间 + 间隔，并对齐到半分钟调度点之前数秒。
-        const nextAt = snapNextRun(Number(task.next_run_at || nowSec()) + Number(task.interval_sec || 60));
+        // 固定速率排程：下次执行 = 本轮计划时间 + 间隔，不随执行耗时漂移。
+        const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + Number(task.interval_sec || 60));
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?")
           .bind(count, nextAt, "本轮成功", nowSec(), task.id).run();
       }
@@ -1657,8 +1646,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 开机闸门顺延不算一次尝试：只推迟下次执行，不增加尝试次数、不动限流计数。
       if ((e as any)?.gated) {
         const wait = Number((e as any).retryAfterSec || 60);
-        await writeTaskLog(env, task.id, task.account_id, "info", "开机闸门：距上次开机请求不足 60 秒，本轮顺延 " + wait + " 秒");
-        await env.DB.prepare("UPDATE tasks SET next_run_at=?,locked_until=NULL,updated_at=? WHERE id=?").bind(snapNextRun(nowSec()+wait), nowSec(), task.id).run();
+        await writeTaskLog(env, task.id, task.account_id, "info", "开机闸门：距上次开机请求不足 45 秒，本轮顺延 " + wait + " 秒");
+        await env.DB.prepare("UPDATE tasks SET next_run_at=?,locked_until=NULL,updated_at=? WHERE id=?").bind(nowSec() + wait, nowSec(), task.id).run();
         continue;
       }
       const message = errText(e);
@@ -1667,14 +1656,14 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
       const throttled = !!(e as any)?.throttled || isThrottledError(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
-      // 容量不足按用户间隔 ±10% 抖动重试；其他失败 10–12 分钟；429 可重试等下一周期（第 1 次 2–3 分钟、逐次拉长、上限 5 分钟）。
+      // 容量不足与 429 都按用户间隔 ±10% 抖动重试（429 归类为可重试、等下一周期，不额外退避）；其他失败 10–12 分钟。
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
       const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval, streak);
       // 抢机容量错误已在轮询时逐可用域记过详情，这里只记一行汇总，避免同一尝试出现两条重复日志；任务 last_error 仍保留完整详情
       const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message + (throttled && streak > 1 ? "（连续限流第 " + streak + " 次，" + backoff + " 秒后重试）" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
-      // 固定速率排程：下次执行 = 本轮计划时间 + 退避，并对齐到半分钟调度点之前数秒，到点即执行。
-      const nextAt = snapNextRun(Number(task.next_run_at || nowSec()) + backoff);
+      // 固定速率排程：下次执行 = 本轮计划时间 + 本轮间隔，不随执行耗时漂移。
+      const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?")
         .bind(permanent ? "failed" : "running", attempts, nextAt, message, capacity ? "容量不足，稍后自动重试" : throttled ? "OCI 限流（429），" + backoff + " 秒后重试" : "执行失败，" + backoff + " 秒后重试", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk 任务失败：" + message).catch(() => false);
