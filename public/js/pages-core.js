@@ -744,12 +744,17 @@ export async function changeIpTaskDialog() {
 }
 
 export async function tasks(box) {
-  const PAGE_SIZE = 10, REFRESH_MS = 10000;
+  const PAGE_SIZE = 10;
+  const TAB_ICONS = {
+    launch: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h9M19 6h1M4 12h3M13 12h7M4 18h9M19 18h1"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg>',
+    change: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13M13 3l4 4-4 4M20 17H7M11 13l-4 4 4 4"/></svg>',
+    resize: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v12M7 16l-3-3M7 16l3-3M17 20V8M17 8l-3 3M17 8l3 3"/></svg>',
+  };
   const TABS = [["launch", "抢机任务"], ["change", "换IP任务"], ["resize", "配置升降"]];
   const STATUS = { running: ["运行中", "info"], paused: ["已暂停", "warn"], completed: ["已完成", "ok"], failed: ["已失败", "err"] };
   const TRASH_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7m4 4v6m4-6v6"/></svg>';
   const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
-  let timer = null, alive = true, loading = false, initialized = false, loadError = "";
+  let alive = true, loading = false, initialized = false, loadError = "";
   let allItems = [], tab = "launch", accountFilter = "", page = 1, lastRefresh = null, targetScrolled = false, accSig = null, accOptionsSig = null;
 
   const tabOf = (r) => r.task_type === "launch" ? "launch" : r.task_type === "resize" ? "resize" : "change";
@@ -775,8 +780,6 @@ export async function tasks(box) {
     h("p", { class: "muted small", style: "margin-top:14px" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"));
 
   const updateRefreshBtn = () => { refreshBtn.disabled = loading; mount(refreshBtn, loading ? h("span", { class: "spin" }) : null, loading ? "刷新中…" : "刷新"); };
-  // 单一计时器：每次调度前先清除旧的，页面清理时再清除，避免叠加。
-  const schedule = () => { clearTimeout(timer); if (alive) timer = setTimeout(() => load(), REFRESH_MS); };
   const load = async ({ manual = false } = {}) => {
     if (!alive || loading) return false; // 防并发重入：进行中时重复触发直接跳过
     loading = true; updateRefreshBtn();
@@ -796,7 +799,7 @@ export async function tasks(box) {
     } catch (e) {
       if (alive) { loadError = e?.message || String(e); toast("刷新失败：" + loadError, "err"); if (!initialized) render(); }
       return false; // 失败保留现有列表，不清空
-    } finally { loading = false; if (alive) updateRefreshBtn(); schedule(); }
+    } finally { loading = false; if (alive) updateRefreshBtn(); }
   };
   const initState = () => {
     accountFilter = store.accounts.some((a) => a.id === store.accountId) ? store.accountId : "";
@@ -880,7 +883,7 @@ export async function tasks(box) {
       : scope + "暂无配置升降任务，可在实例页「调整规格」时勾选创建循环任务。";
   };
   const render = () => {
-    // 账号列表未变化时不重建下拉选项，避免自动刷新打断正在打开的下拉框。
+    // 账号列表未变化时不重建下拉选项，避免刷新时打断正在打开的下拉框。
     const optSig = store.accounts.map((a) => a.id + "|" + a.name + "|" + (a.region || "")).join(",");
     if (optSig !== accOptionsSig) {
       accOptionsSig = optSig;
@@ -888,7 +891,7 @@ export async function tasks(box) {
         store.accounts.map((a) => h("option", { value: a.id }, a.name + " · " + (regionLabel(a.home_region || a.region) || a.region || ""))));
     }
     accSel.value = accountFilter;
-    mount(tabsBar, TABS.map(([k, l]) => h("button", { class: k === tab ? "on" : "", onclick: () => { if (tab !== k) { tab = k; page = 1; render(); } } }, l)));
+    mount(tabsBar, TABS.map(([k, l]) => h("button", { class: k === tab ? "on" : "", onclick: () => { if (tab !== k) { tab = k; page = 1; render(); } } }, h("span", { class: "tab-ic", html: TAB_ICONS[k] }), l)));
     newBtn.textContent = tab === "launch" ? "＋ 新建抢机任务" : tab === "change" ? "＋ 新建换 IP 任务" : "去实例页调整规格";
     const list = filtered();
     const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
@@ -897,7 +900,7 @@ export async function tasks(box) {
     const pageItems = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
     const runningOnPage = pageItems.filter((r) => r.status === "running").length;
     statusLine.textContent = !initialized ? (loadError ? "加载失败：" + loadError : "加载中…")
-      : "本页 " + runningOnPage + " 个运行中 · 共 " + list.length + " 个任务 · 每 10s 刷新 · 上次刷新 " + fmtClock(lastRefresh);
+      : "本页 " + runningOnPage + " 个运行中 · 共 " + list.length + " 个任务 · 上次刷新 " + fmtClock(lastRefresh);
     if (!initialized && loadError) mount(grid, h("div", { class: "card empty" }, "任务加载失败：" + loadError, h("div", { style: "margin-top:10px" }, h("button", { class: "btn", onclick: () => load({ manual: true }) }, "重试"))));
     else if (!initialized) mount(grid, h("div", { class: "empty" }, h("span", { class: "spin" })));
     else if (!pageItems.length) mount(grid, h("div", { class: "card empty" }, emptyText()));
@@ -944,5 +947,5 @@ export async function tasks(box) {
 
   render();
   await load();
-  return () => { alive = false; clearTimeout(timer); };
+  return () => { alive = false; };
 }
