@@ -371,41 +371,48 @@ export function compressFdCapacityFailures(adName: string, failures: { fd: strin
 export function composeCapacityRetryLog(details: string[], backoffSec: number): string {
   return details.join("；") + "，" + backoffSec + " 秒后自动重试";
 }
+/** 快速开机随机选一个故障域（租户开机限流额度约 1 个令牌，同轮连试多个故障域第二个请求即 429，故每次只试一个）。 */
+export function pickRandomFaultDomain(): string {
+  return shuffled(FAULT_DOMAINS)[0] as string;
+}
+/** 已有可用域容量不足后又触发限流时的汇总文案：保留容量详情供前端引导转抢机任务，同时说明剩余可用域因限流未试。 */
+export function wrapThrottledAfterCapacity(capacityErrors: string[]): string {
+  return capacityErrors.join("；") + "；随后触发 OCI 限流（429），剩余可用域未再尝试";
+}
 /**
- * 逐个尝试开机：可用域顺序每轮随机洗牌，每个 AD 内再按随机顺序逐个故障域尝试
- * （容量按故障域的宿主机池分配，单 AD 区域如圣何塞靠故障域扩大每轮探测的容量池）；
- * 容量不足时换下一个，非容量错误立即抛出。全部容量不足时抛出包含“所有可用域均容量不足”
- * 的错误，供上层按间隔重试或转抢机任务。
+ * 快速开机（即时开机）：可用域顺序随机洗牌，每个可用域只试一个随机故障域
+ * （容量按故障域的宿主机池分配，但租户开机限流额度约 1 个令牌，同轮连试多个故障域第二个请求即 429，
+ * 故每次点击只发少量请求；容量不足时换下一个可用域，全部容量不足时抛出容量错误供前端引导转抢机任务，
+ * 抢机任务会按间隔持续探测各故障域）。
  */
 export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>, opts?: { fdIndex?: number }) {
   const wait = await launchGateWaitSec(env, c);
   if (wait > 0) throw gatedError(wait);
   const capacityErrors: string[] = [];
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
-  // 故障域选择：payload 显式指定时只试该故障域；抢机任务每轮只试一个故障域、按尝试次数 1→2→3→1 轮换
-  // （每轮 1 次开机请求，避免短时间内多次请求触发 OCI 429）；即时开机（无 fdIndex）则随机顺序逐个试。
-  const fixedFds: (string | undefined)[] | null = p.faultDomain
-    ? [String(p.faultDomain)]
+  // 故障域选择：payload 显式指定时只试该故障域；fdIndex 指定时按轮换试一个；否则每个可用域随机试一个。
+  const fixedFd: string | undefined = p.faultDomain
+    ? String(p.faultDomain)
     : opts?.fdIndex != null
-      ? [FAULT_DOMAINS[((opts.fdIndex % 3) + 3) % 3] as string]
-      : null;
+      ? FAULT_DOMAINS[((opts.fdIndex % 3) + 3) % 3] as string
+      : undefined;
   for (const [i, adName] of orderedAds.entries()) {
-    const fds: (string | undefined)[] = fixedFds || shuffled(FAULT_DOMAINS);
-    const adCapacityErrors: string[] = [];
-    for (const fd of fds) {
-      const r = await tryLaunchOnce(env, c, p, fallbackName, adName, fd);
-      if (r.ok) return { item: r.item, adName, faultDomain: fd };
-      adCapacityErrors.push(r.message);
+    const fd = fixedFd ?? pickRandomFaultDomain();
+    let r;
+    try {
+      r = await tryLaunchOnce(env, c, p, fallbackName, adName, fd);
+    } catch (e) {
+      // 已有可用域容量不足后触发限流：保留容量详情（前端据此引导转抢机任务），并说明剩余可用域因限流未试。
+      if ((e as any)?.throttled && capacityErrors.length) {
+        const wrapped = new Error(wrapThrottledAfterCapacity(capacityErrors));
+        (wrapped as any).throttled = true;
+        throw wrapped;
+      }
+      throw e;
     }
-    capacityErrors.push(...adCapacityErrors);
-    if (onCapacity && adCapacityErrors.length) {
-      const lastDetail = (adCapacityErrors[adCapacityErrors.length - 1] || "").split("：").slice(1).join("：");
-      const order = fds.map((fd) => (fd || "").match(/(\d+)$/)?.[1] || "").filter(Boolean).join("→");
-      const summary = fds.length > 1
-        ? "可用域 " + adShortName(adName) + " 故障域 " + order + " 均容量不足：" + lastDetail
-        : (adCapacityErrors[0] || "");
-      await onCapacity(adName, summary, i, orderedAds.length);
-    }
+    if (r.ok) return { item: r.item, adName, faultDomain: fd };
+    capacityErrors.push(r.message);
+    if (onCapacity) await onCapacity(adName, r.message, i, orderedAds.length);
   }
   const err = new Error((ads.length > 1 ? "所有可用域均容量不足；" : "容量不足；") + capacityErrors.join("；"));
   // 每个可用域的容量错误已由 onCapacity 逐条写过日志时，标记避免上层再把同一详情重复记一遍

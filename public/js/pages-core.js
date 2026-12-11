@@ -441,7 +441,7 @@ async function directBootDialog(account, onDone) {
         toast("开机请求已提交，OCI 正在创建实例", "ok");
       } catch (e) {
         if (!/capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(e?.message || String(e))) throw e;
-        if (await confirmBox("当前区域所有可用域均容量不足。是否转为抢机任务，容量释放后自动开机？", { danger: false, label: "转为抢机任务" })) {
+        if (await confirmBox("当前区域容量不足（或已触发 OCI 限流）。是否转为抢机任务，容量释放后自动开机？", { danger: false, label: "转为抢机任务" })) {
           await api("/api/tasks", "POST", { accountId: account.id, taskType: "launch", name: "抢机 " + payload.displayName, payload, targetCount: 1, intervalSec: 60 });
           toast("已转为抢机任务，可在任务页查看日志", "ok");
         } else { toast("已取消，可稍后再试或改用抢机任务", "err"); return; }
