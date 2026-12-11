@@ -20734,24 +20734,44 @@ async function listAll(c, path, service = "iaas") {
 __name(listAll, "listAll");
 var ALL_AVAILABILITY_DOMAINS = "__ALL__";
 var adShortName = /* @__PURE__ */ __name((name) => String(name || "").split(":").pop() || String(name || ""), "adShortName");
-var adsCache = /* @__PURE__ */ new Map();
-var subnetAdCache = /* @__PURE__ */ new Map();
-async function listOrderedAds(c) {
-  const key2 = c.tenancyOCID + "|" + (c.region || "");
-  const hit = adsCache.get(key2);
-  if (hit && hit.exp > Date.now()) return hit.ads;
+async function launchCacheGet(env, key2) {
+  try {
+    const r = await env.DB.prepare("SELECT value,expires_at FROM launch_cache WHERE key=?").bind(key2).first();
+    return r && Number(r.expires_at) > nowSec() ? String(r.value) : null;
+  } catch {
+    return null;
+  }
+}
+__name(launchCacheGet, "launchCacheGet");
+async function launchCacheSet(env, key2, value, ttlSec) {
+  try {
+    await env.DB.prepare("INSERT INTO launch_cache(key,value,expires_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,expires_at=excluded.expires_at").bind(key2, value, nowSec() + ttlSec).run();
+  } catch {
+  }
+}
+__name(launchCacheSet, "launchCacheSet");
+async function listOrderedAds(env, c) {
+  const key2 = "ads:" + c.tenancyOCID + "|" + (c.region || "");
+  const cached = await launchCacheGet(env, key2);
+  if (cached) {
+    try {
+      const v = JSON.parse(cached);
+      if (Array.isArray(v) && v.length) return v;
+    } catch {
+    }
+  }
   const ads = await listAll(c, "/20160918/availabilityDomains?compartmentId=" + encodeURIComponent(c.tenancyOCID), "identity");
   const ordered = ads.filter((ad) => typeof ad.name === "string" && ad.name).map((ad) => ad.name).sort((a, b) => {
     const ai = Number((a.match(/-AD-(\d+)$/i) || [])[1] || 999);
     const bi = Number((b.match(/-AD-(\d+)$/i) || [])[1] || 999);
     return ai - bi || a.localeCompare(b);
   });
-  if (ordered.length) adsCache.set(key2, { ads: ordered, exp: Date.now() + 10 * 60 * 1e3 });
+  if (ordered.length) await launchCacheSet(env, key2, JSON.stringify(ordered), 24 * 3600);
   return ordered;
 }
 __name(listOrderedAds, "listOrderedAds");
-async function resolveLaunchAds(c, requested, subnetId) {
-  const all = await listOrderedAds(c);
+async function resolveLaunchAds(env, c, requested, subnetId) {
+  const all = await listOrderedAds(env, c);
   if (!all.length) throw new Error("OCI \u672A\u8FD4\u56DE\u53EF\u7528\u57DF\u5217\u8868\uFF0C\u65E0\u6CD5\u5B89\u5168\u6267\u884C\u5F00\u673A");
   const want = String(requested || "").trim();
   let ads;
@@ -20761,14 +20781,14 @@ async function resolveLaunchAds(c, requested, subnetId) {
   if (subnetId) {
     try {
       let subnetAd;
-      const cached = subnetAdCache.get(subnetId);
-      if (cached && cached.exp > Date.now()) subnetAd = cached.ad;
+      const cachedAd = await launchCacheGet(env, "subnet-ad:" + subnetId);
+      if (cachedAd !== null) subnetAd = cachedAd || null;
       else {
         const x = await signedRequest(c, "GET", "/20160918/subnets/" + encodeURIComponent(subnetId));
         if (x.response.ok) {
           const adVal = JSON.parse(x.text)?.availabilityDomain || null;
           subnetAd = adVal;
-          subnetAdCache.set(subnetId, { ad: adVal, exp: Date.now() + 60 * 60 * 1e3 });
+          await launchCacheSet(env, "subnet-ad:" + subnetId, adVal || "", 30 * 24 * 3600);
         }
       }
       if (subnetAd) {
@@ -20820,12 +20840,15 @@ function randSuffix(len = 4) {
 }
 __name(randSuffix, "randSuffix");
 var isThrottledError = /* @__PURE__ */ __name((message) => /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message), "isThrottledError");
-function retryDelaySec(kind, interval) {
+function retryDelaySec(kind, interval, throttleStreak = 1) {
   if (kind === "capacity") {
     const jitter = Math.round(interval * 0.1);
     return Math.max(30, interval - jitter + randInt(jitter * 2 + 1));
   }
-  if (kind === "throttled") return 780 + randInt(121);
+  if (kind === "throttled") {
+    const base = Math.min(3600, 780 * Math.pow(2, Math.max(0, throttleStreak - 1)));
+    return base + randInt(121);
+  }
   return 600 + randInt(121);
 }
 __name(retryDelaySec, "retryDelaySec");
@@ -21205,7 +21228,7 @@ async function handleOciFeatures(req, env) {
         const b = await req.json();
         if (!b.displayName) return fjson({ error: "\u5B9E\u4F8B\u540D\u79F0\u5FC5\u586B" }, 400);
         try {
-          const ads = await resolveLaunchAds(c, b.availabilityDomain, b.subnetId);
+          const ads = await resolveLaunchAds(env, c, b.availabilityDomain, b.subnetId);
           const launched = await launchAcrossAds(env, c, b, "Ounerk-instance", ads);
           await audit(env, "INSTANCE_CREATE", launched.item.id, { shape: b.shape, displayName: b.displayName, availabilityDomain: launched.adName });
           return fjson({ item: launched.item, availabilityDomain: launched.adName }, 202);
@@ -22056,7 +22079,7 @@ async function scheduledOciTasks(env) {
       const p2 = JSON.parse(task.payload_json || "{}");
       let result = null;
       if (task.task_type === "launch") {
-        const ads = await resolveLaunchAds(c, p2.availabilityDomain, p2.subnetId);
+        const ads = await resolveLaunchAds(env, c, p2.availabilityDomain, p2.subnetId);
         const launched = await launchAcrossAds(env, c, p2, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message, index, total) => {
           await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "\uFF1B\u7EE7\u7EED\u5C1D\u8BD5\u4E0B\u4E00\u4E2A\u53EF\u7528\u57DF" : total > 1 ? "\uFF1B\u672C\u8F6E\u53EF\u7528\u57DF\u5DF2\u8BD5\u5B8C" : ""));
         }, { fdIndex: Number(task.attempt_count || 0) });
@@ -22091,10 +22114,10 @@ async function scheduledOciTasks(env) {
       if (task.task_type === "launch") await notifyTelegram(env, "Ounerk \u5F00\u673A\u6210\u529F\uFF1A" + (result?.displayName || "") + "\uFF08" + (result?.shape || "") + "\uFF09").catch(() => false);
       if (task.task_type === "change-ip" && result?.ip) await notifyTelegram(env, "Ounerk \u6362 IP \u6210\u529F\uFF1A" + result.ip).catch(() => false);
       if (count >= Number(task.target_count || 1)) {
-        await env.DB.prepare("UPDATE tasks SET status='completed',success_count=?,last_message=?,last_error=NULL,locked_until=NULL,updated_at=? WHERE id=?").bind(count, "\u4EFB\u52A1\u5B8C\u6210", nowSec(), task.id).run();
+        await env.DB.prepare("UPDATE tasks SET status='completed',success_count=?,last_message=?,last_error=NULL,throttle_streak=0,locked_until=NULL,updated_at=? WHERE id=?").bind(count, "\u4EFB\u52A1\u5B8C\u6210", nowSec(), task.id).run();
         await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5B8C\u6210\uFF1A" + task.task_type + "\uFF08" + task.id + "\uFF09").catch(() => false);
       } else {
-        await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,updated_at=? WHERE id=?").bind(count, nowSec() + Number(task.interval_sec || 60), "\u672C\u8F6E\u6210\u529F", nowSec(), task.id).run();
+        await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?").bind(count, nowSec() + Number(task.interval_sec || 60), "\u672C\u8F6E\u6210\u529F", nowSec(), task.id).run();
       }
     } catch (e) {
       const message = errText(e);
@@ -22103,10 +22126,11 @@ async function scheduledOciTasks(env) {
       const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
       const throttled = !!e?.throttled || isThrottledError(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
-      const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval);
-      const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message;
+      const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
+      const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval, streak);
+      const logMessage = capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : message + (throttled && streak > 1 ? "\uFF08\u8FDE\u7EED\u9650\u6D41\u7B2C " + streak + " \u6B21\uFF0C\u9000\u907F\u62C9\u957F\u81F3 " + backoff + " \u79D2\uFF09" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
-      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", nowSec(), task.id).run();
+      await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nowSec() + backoff, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5931\u8D25\uFF1A" + message).catch(() => false);
     }
   }
@@ -23227,6 +23251,13 @@ async function ensureSchema(db) {
       const message = e instanceof Error ? e.message : String(e);
       if (!/duplicate column name/i.test(message)) throw e;
     }
+  }
+  await db.prepare("CREATE TABLE IF NOT EXISTS launch_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL)").run();
+  try {
+    await db.prepare("ALTER TABLE tasks ADD COLUMN throttle_streak INTEGER NOT NULL DEFAULT 0").run();
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (!/duplicate column name/i.test(message)) throw e;
   }
   initialized = true;
 }
