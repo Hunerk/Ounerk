@@ -323,6 +323,38 @@ async function tryLaunchOnce(env: FeatureEnv, c: AccountConfig, p: any, fallback
   if (fd && /fault ?domain/i.test(message)) return { ok: false as const, message };
   throw new Error(message);
 }
+/** 兜底盲探要依次尝试的故障域：1→2→3 全部探一遍（容量报告不可信时逐池确认真实容量）。 */
+export const BLIND_PROBE_FDS = [...FAULT_DOMAINS];
+/** 依次尝试一组故障域：成功即停；容量类失败收集后换下一个；429 与其他错误由 attempt 抛出并中止本轮。 */
+export async function attemptFdsSequentially<T>(fds: string[], attempt: (fd: string) => Promise<{ ok: true; value: T } | { ok: false; message: string }>) {
+  const failures: { fd: string; message: string }[] = [];
+  for (const fd of fds) {
+    const r = await attempt(fd);
+    if (r.ok) return { ok: true as const, value: r.value, fd, priorFailures: failures };
+    failures.push({ fd, message: r.message });
+  }
+  return { ok: false as const, failures };
+}
+/** 把同一可用域内逐故障域的容量失败压成一段日志：错误详情相同的连续故障域合并为「故障域1-3」。 */
+export function compressFdCapacityFailures(adName: string, failures: { fd: string; message: string }[]): string {
+  if (!failures.length) return "";
+  if (failures.length === 1) return failures[0]!.message;
+  const detailOf = (m: string) => m.split("：").slice(1).join("：") || m;
+  const numOf = (fd: string) => Number(fd.match(/(\d+)$/)?.[1] || 0);
+  const parts: string[] = [];
+  let i = 0;
+  while (i < failures.length) {
+    let j = i;
+    while (j + 1 < failures.length && numOf(failures[j + 1]!.fd) === numOf(failures[j]!.fd) + 1 && detailOf(failures[j + 1]!.message) === detailOf(failures[i]!.message)) j++;
+    parts.push("故障域" + (j > i ? numOf(failures[i]!.fd) + "-" + numOf(failures[j]!.fd) : numOf(failures[i]!.fd)) + "：" + detailOf(failures[i]!.message));
+    i = j + 1;
+  }
+  return "可用域 " + adShortName(adName) + "·" + parts.join("；");
+}
+/** 容量失败的单行日志：逐可用域详情与重试秒数合并为一条，避免同一轮出现两条 warn。 */
+export function composeCapacityRetryLog(details: string[], backoffSec: number): string {
+  return details.join("；") + "，" + backoffSec + " 秒后自动重试";
+}
 /**
  * 逐个尝试开机：可用域顺序每轮随机洗牌，每个 AD 内再按随机顺序逐个故障域尝试
  * （容量按故障域的宿主机池分配，单 AD 区域如圣何塞靠故障域扩大每轮探测的容量池）；
@@ -491,7 +523,7 @@ export async function resolveFreshImage(env: FeatureEnv, c: AccountConfig, p: an
 }
 /**
  * 抢机任务的容量门控开机：每轮先查容量报告，向报告显示有容量的故障域开机（规格阶梯选最大可用规格）；
- * 全部无容量时本轮不发开机请求；报告失败 fail-open 回退故障域轮换盲发；每 10 轮兜底盲探一次防报告不准。
+ * 全部无容量时本轮不发开机请求；报告失败 fail-open 回退故障域轮换盲发；每 10 轮兜底盲探一次（依次尝试故障域1→2→3）防报告不准。
  */
 export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], attemptCount: number, onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>, onInfo?: (message: string) => Promise<void>) {
   const wait = await launchGateWaitSec(env, c);
@@ -519,12 +551,16 @@ export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, 
         if (onInfo) await onInfo("容量报告：" + report.detail + "，向" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "轮换故障域") + "开机");
       }
     }
-    if (blind && blindProbe && onInfo) await onInfo("兜底盲探：本轮不查容量报告，按故障域轮换直接尝试");
-    const fd = p.faultDomain ? String(p.faultDomain) : pick?.faultDomain || rotationFd;
+    if (blind && blindProbe && onInfo) await onInfo("兜底盲探：本轮不查容量报告，依次尝试故障域1→2→3");
+    // 故障域选择：payload 指定时只试该域；兜底盲探时依次试 1→2→3 逐池确认；报告选池用报告故障域；报告失败回退时用轮换故障域。
+    const fdsToTry = p.faultDomain ? [String(p.faultDomain)] : blind && blindProbe ? BLIND_PROBE_FDS : [pick?.faultDomain || rotationFd];
     const spec = pick && (pick.ocpus !== ladder[0]?.ocpus || pick.memoryInGBs !== ladder[0]?.memoryInGBs) ? { ocpus: pick.ocpus, memoryInGBs: pick.memoryInGBs } : undefined;
-    const r = await tryLaunchOnce(env, c, p, fallbackName, adName, fd, spec);
-    if (r.ok) return { item: r.item, adName, faultDomain: fd, specUsed: spec };
-    const msg = pick ? r.message + "（容量报告显示有容量但开机仍容量不足）" : r.message;
+    const attempt = await attemptFdsSequentially(fdsToTry, async (fd) => {
+      const r = await tryLaunchOnce(env, c, p, fallbackName, adName, fd, spec);
+      return r.ok ? { ok: true as const, value: r.item } : { ok: false as const, message: r.message };
+    });
+    if (attempt.ok) return { item: attempt.value, adName, faultDomain: attempt.fd, specUsed: spec, priorCapacityFds: attempt.priorFailures.map((f) => f.fd) };
+    const msg = compressFdCapacityFailures(adName, attempt.failures) + (pick ? "（容量报告显示有容量但开机仍容量不足）" : "");
     capacityErrors.push(msg);
     if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
   }
@@ -1647,6 +1683,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
     const lock = await env.DB.prepare("UPDATE tasks SET locked_until=?,updated_at=? WHERE id=? AND (locked_until IS NULL OR locked_until<?)")
       .bind(nowSec()+110, nowSec(), task.id, nowSec()).run();
     if (!lock.meta.changes) continue;
+    // 容量详情先收集、轮次结束时与重试秒数合并成一条日志，避免同一轮两条 warn。
+    const capacityDetails: string[] = [];
     try {
       const c = await readAccount(env, task.account_id);
       if (!c) throw new Error("OCI 账号配置不存在");
@@ -1658,12 +1696,12 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         // 镜像动态解析：任务存了 OS 信息时用当前最新可用镜像，避免镜像下线后一直失败。
         const freshImage = await resolveFreshImage(env, c, p);
         const launchPayload = freshImage ? { ...p, imageId: freshImage } : p;
-        // 容量报告门控：先查报告再决定是否发开机请求；报告选池失败时回退故障域 1→2→3 轮换盲发。
-        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (adName, message, index, total) => {
-          await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "；继续尝试下一个可用域" : total > 1 ? "；本轮可用域已试完" : ""));
+        // 容量报告门控：先查报告再决定是否发开机请求；报告失败回退故障域轮换盲发；每 10 轮兜底盲探依次试故障域1→2→3。
+        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (_adName, message) => {
+          capacityDetails.push(message);
         }, async (message) => { await writeTaskLog(env, task.id, task.account_id, "info", message); });
         result = launched.item;
-        await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adShortName(launched.adName) + (launched.faultDomain ? "·" + fdShortName(launched.faultDomain) : "") + " 开机请求成功" + (launched.specUsed ? "（规格阶梯抢到 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G，可用配置升降升到目标规格）" : ""));
+        await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adShortName(launched.adName) + (launched.faultDomain ? "·" + fdShortName(launched.faultDomain) : "") + " 开机请求成功" + (launched.priorCapacityFds?.length ? "（" + launched.priorCapacityFds.map((f: string) => fdShortName(f)).join("、") + "容量不足后改试成功）" : "") + (launched.specUsed ? "（规格阶梯抢到 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G，可用配置升降升到目标规格）" : ""));
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p.instanceId, p.reservedIpId, p.cidrList);
         if (p.dnsRecord) {
@@ -1715,8 +1753,12 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 容量不足与 429 都按用户间隔 ±10% 抖动重试（429 归类为可重试、等下一周期，不额外退避）；其他失败 10–12 分钟。
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
       const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval, streak);
-      // 抢机容量错误已在轮询时逐可用域记过详情，这里只记一行汇总，避免同一尝试出现两条重复日志；任务 last_error 仍保留完整详情
-      const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message + (throttled && streak > 1 ? "（连续限流第 " + streak + " 次，" + backoff + " 秒后重试）" : "");
+      // 容量详情与重试秒数合并成一条日志；限流/其他错误若此前已有故障域容量失败，前置详情保留上下文。任务 last_error 仍保留完整详情。
+      const logMessage = capacity && capacityDetails.length
+        ? composeCapacityRetryLog(capacityDetails, backoff)
+        : capacity && (e as any)?.capacityDetailLogged
+          ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试"
+          : (capacityDetails.length ? capacityDetails.join("；") + "；" : "") + message + (throttled && streak > 1 ? "（连续限流第 " + streak + " 次，" + backoff + " 秒后重试）" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       // 固定速率排程：下次执行 = 本轮计划时间 + 本轮间隔，不随执行耗时漂移。
       const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
