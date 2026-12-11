@@ -20553,7 +20553,12 @@ async function seal(env, value) {
 }
 __name(seal, "seal");
 async function unseal(env, ciphertext, iv) {
-  const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env), b64d(ciphertext));
+  let data;
+  try {
+    data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env), b64d(ciphertext));
+  } catch {
+    throw new Error("\u654F\u611F\u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1AKEY_ENCRYPTION_SECRET \u53EF\u80FD\u5DF2\u53D8\u66F4\uFF0C\u5DF2\u5F55\u5165\u7684\u654F\u611F\u914D\u7F6E\u9700\u91CD\u65B0\u6DFB\u52A0\u3002");
+  }
   return td.decode(data);
 }
 __name(unseal, "unseal");
@@ -20693,7 +20698,12 @@ async function migrateLegacyAccount(env) {
     salt: te.encode("Ounerk-v1"),
     info: te.encode("OCI-private-config")
   }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, legacyKey, b64d(old.ciphertext));
+  let plain;
+  try {
+    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, legacyKey, b64d(old.ciphertext));
+  } catch {
+    throw new Error("\u65E7\u7248 OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1AKEY_ENCRYPTION_SECRET \u53EF\u80FD\u5DF2\u53D8\u66F4\uFF0C\u5DF2\u5F55\u5165\u7684\u654F\u611F\u914D\u7F6E\u9700\u91CD\u65B0\u6DFB\u52A0\u3002");
+  }
   const c = JSON.parse(td.decode(plain));
   const encrypted = await seal(env, c.privateKey);
   const id = hexid(), now = nowSec();
@@ -21668,8 +21678,63 @@ async function handleOciFeatures(req, env) {
     }
     if (u.pathname.startsWith("/api/dns/")) return await handleDns(env, req, u);
     if (u.pathname === "/api/tasks" && req.method === "GET") {
-      const r = await env.DB.prepare("SELECT id,account_id,task_type,status,name,target_count,success_count,attempt_count,interval_sec,next_run_at,last_message,last_error,created_at,updated_at FROM tasks ORDER BY created_at DESC LIMIT 200").all();
-      return fjson({ items: r.results || [] });
+      const r = await env.DB.prepare("SELECT id,account_id,task_type,status,name,payload_json,target_count,success_count,attempt_count,interval_sec,next_run_at,last_message,last_error,created_at,updated_at FROM tasks ORDER BY created_at DESC LIMIT 200").all();
+      const num = /* @__PURE__ */ __name((v) => {
+        const n = Number(v);
+        return v == null || v === "" || !Number.isFinite(n) ? null : n;
+      }, "num");
+      const str = /* @__PURE__ */ __name((v) => typeof v === "string" && v ? v : null, "str");
+      const instanceNameOf = /* @__PURE__ */ __name((name) => String(name || "").replace(/^(?:换 IP|调整规格)\s+/, "").trim() || null, "instanceNameOf");
+      const summarize = /* @__PURE__ */ __name((task) => {
+        let p2 = {};
+        try {
+          p2 = JSON.parse(task.payload_json || "{}");
+        } catch {
+          return {};
+        }
+        if (!p2 || typeof p2 !== "object") return {};
+        if (task.task_type === "launch") {
+          const loginMethod = p2.rootPasswordEnc || p2.rootPassword ? "root" : p2.sshPublicKey ? "ssh" : null;
+          return {
+            shape: str(p2.shape),
+            ocpus: num(p2.ocpus),
+            memoryInGBs: num(p2.memoryInGBs),
+            bootVolumeSizeInGBs: num(p2.bootVolumeSizeInGBs),
+            availabilityDomain: str(p2.availabilityDomain),
+            // 全名（含租户前缀），前端用 adShort 显示短名
+            loginMethod,
+            displayName: str(p2.displayName)
+          };
+        }
+        if (task.task_type === "change-ip") {
+          return {
+            instanceId: str(p2.instanceId),
+            instanceName: instanceNameOf(task.name),
+            cidrList: Array.isArray(p2.cidrList) ? p2.cidrList.filter((x) => typeof x === "string").slice(0, 20) : [],
+            hasReservedIp: !!p2.reservedIpId,
+            dnsRecord: str(p2.dnsRecord),
+            proxied: !!p2.proxied
+          };
+        }
+        if (task.task_type === "change-ipv6") {
+          return { instanceId: str(p2.instanceId), instanceName: instanceNameOf(task.name), enabled: p2.enabled !== false };
+        }
+        if (task.task_type === "resize") {
+          return {
+            instanceId: str(p2.instanceId),
+            instanceName: instanceNameOf(task.name),
+            shape: str(p2.shape),
+            ocpus: num(p2.ocpus),
+            memoryInGBs: num(p2.memoryInGBs)
+          };
+        }
+        return {};
+      }, "summarize");
+      const items = (r.results || []).map((task) => {
+        const { payload_json, ...rest } = task;
+        return { ...rest, summary: summarize(task) };
+      });
+      return fjson({ items });
     }
     if (u.pathname === "/api/tasks" && req.method === "POST") {
       const b = await req.json();
@@ -23081,6 +23146,7 @@ var initialized = false;
 async function ensureSchema(db) {
   if (initialized) return;
   await db.batch(SCHEMA_STATEMENTS.map((s) => db.prepare(s)));
+  await db.prepare("CREATE TABLE IF NOT EXISTS panel_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
   for (const column of ["subscription_plan_number TEXT", "email_address TEXT", "registration_address TEXT"]) {
     try {
       await db.prepare("ALTER TABLE oci_account_meta ADD COLUMN " + column).run();
@@ -24020,45 +24086,205 @@ export async function changeIpTaskDialog() {
 }
 
 export async function tasks(box) {
-  let timer, alive = true;
-  const load = async () => {
-    const [t] = await Promise.all([api("/api/tasks")]);
-    if (!alive) return;
-    const names = Object.fromEntries(store.accounts.map((a) => [a.id, a.name]));
-    mount(box, h("h1", null, "\u5F00\u673A / \u6362 IP \u4EFB\u52A1", h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("\u8BF7\u5148\u9009\u62E9\u8D26\u53F7", "err"); if (await launchDialog({ mode: "task" })) load(); }) }, "\uFF0B \u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1"), h("button", { class: "btn pri", onclick: act(async () => { if (!store.accountId) return toast("\u8BF7\u5148\u9009\u62E9\u8D26\u53F7", "err"); if (await changeIpTaskDialog()) load(); }) }, "\uFF0B \u65B0\u5EFA\u6362 IP \u4EFB\u52A1"), h("button", { class: "btn", onclick: load }, "\u5237\u65B0")),
-      h("p", { class: "muted small" }, "\u4EFB\u52A1\u7531 Worker \u7684 Cron \u6BCF\u5206\u949F\u8C03\u5EA6\uFF08\u95F4\u9694 \u226430 \u79D2\u7684\u4EFB\u52A1\u6BCF\u5206\u949F\u5C1D\u8BD5 2 \u6B21\uFF09\u3002\u5BB9\u91CF\u4E0D\u8DB3\uFF08Out of host capacity\uFF09\u65F6\u4F1A\u6309\u8BBE\u5B9A\u95F4\u9694\u6301\u7EED\u91CD\u8BD5\uFF0C\u76F4\u5230\u6210\u529F\u6216\u624B\u52A8\u505C\u6B62\u3002"),
-      table([{ title: "\u4EFB\u52A1", render: (r) => h("div", { id: "task-target-" + r.id }, h("b", null, r.name), h("div", { class: "small muted" }, (TYPE[r.task_type] || r.task_type) + " \xB7 " + (names[r.account_id] || short(r.account_id)))) },
-        { title: "\u521B\u5EFA\u65F6\u95F4", render: (r) => r.created_at ? new Date(Number(r.created_at) * 1000).toLocaleString("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "-" }, { title: "\u72B6\u6001", render: (r) => r.status === "running" ? h("span", { class: "badge info task-running-badge" }, "running") : ociStatusBadge(r.status) }, { title: "\u8FDB\u5EA6", render: (r) => r.success_count + " / " + r.target_count + "\uFF08\u5C1D\u8BD5 " + r.attempt_count + "\uFF09" },
-        { title: "\u95F4\u9694", render: (r) => r.interval_sec + "s" }, { title: "\u4E0B\u6B21", render: (r) => r.status === "running" ? fmtTime(r.next_run_at) : "-" },
-        { title: "\u6700\u8FD1\u6D88\u606F", render: (r) => h("span", { class: "small", title: r.last_error || "" }, r.last_message || "-") },
-        { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row" },
-          h("button", { class: "btn sm", onclick: () => logs(r) }, "\u65E5\u5FD7"),
-          r.status === "running" ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); load(); }) }, "\u6682\u505C") : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); load(); }) }, "\u7EE7\u7EED"),
-          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load(); }) }, "\u7ACB\u5373\u6267\u884C"),
-          r.task_type === "launch" ? h("button", { class: "btn sm", onclick: act(async () => {
-            const d = await api("/api/tasks/" + r.id);
-            store.accountId = r.account_id;
-            if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
-          }) }, "\u7F16\u8F91") : null,
-          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u4EFB\u52A1\uFF1F")) { await api("/api/tasks/" + r.id, "DELETE"); load(); } }) }, "\u5220\u9664")) }],
-        t.items, { empty: "\u6682\u65E0\u4EFB\u52A1\u3002" }));
-    const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
-    if (targetId) {
-      const target = document.getElementById("task-target-" + targetId);
-      if (target) { target.scrollIntoView({ behavior: "smooth", block: "center" }); target.style.outline = "2px solid var(--accent)"; target.style.outlineOffset = "5px"; }
-    }
-    timer = setTimeout(load, 15000);
+  const PAGE_SIZE = 10, REFRESH_MS = 10000;
+  const TABS = [["launch", "\u62A2\u673A\u4EFB\u52A1"], ["change", "\u6362IP\u4EFB\u52A1"], ["resize", "\u914D\u7F6E\u5347\u964D"]];
+  const STATUS = { running: ["\u8FD0\u884C\u4E2D", "info"], paused: ["\u5DF2\u6682\u505C", "warn"], completed: ["\u5DF2\u5B8C\u6210", "ok"], failed: ["\u5DF2\u5931\u8D25", "err"] };
+  const TRASH_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7m4 4v6m4-6v6"/></svg>';
+  const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
+  let timer = null, alive = true, loading = false, initialized = false, loadError = "";
+  let allItems = [], tab = "launch", accountFilter = "", page = 1, lastRefresh = null, targetScrolled = false, accSig = null, accOptionsSig = null;
+
+  const tabOf = (r) => r.task_type === "launch" ? "launch" : r.task_type === "resize" ? "resize" : "change";
+  const accountOf = (id) => store.accounts.find((a) => a.id === id);
+  const pad = (n) => String(n).padStart(2, "0");
+  const fmtClock = (d) => d ? pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) : "--:--:--";
+  const fmtDateTime = (sec) => { if (!sec) return "-"; const d = new Date(Number(sec) * 1000); return isNaN(d) ? "-" : d.getFullYear() + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getDate()) + " " + fmtClock(d); };
+  const filtered = () => allItems.filter((r) => tabOf(r) === tab && (!accountFilter || r.account_id === accountFilter));
+
+  const accSel = h("select", { class: "task-acc-sel", onchange: (e) => { accountFilter = e.target.value; page = 1; render(); } });
+  const refreshBtn = h("button", { class: "btn", onclick: () => load({ manual: true }) }, "\u5237\u65B0");
+  const newBtn = h("button", { class: "btn pri", onclick: act(() => onNew()) }, "\uFF0B \u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1");
+  const tabsBar = h("div", { class: "tabs task-tabs" });
+  const statusLine = h("div", { class: "task-status small muted" });
+  const grid = h("div", { class: "task-grid" });
+  const pager = h("div", { class: "task-pager" });
+  mount(box, h("h1", null, "\u4EFB\u52A1\u7BA1\u7406"), h("div", { class: "page-sub" }, "\u62A2\u673A / \u6362 IP / \u5B9E\u65F6\u65E5\u5FD7"),
+    h("div", { class: "task-toolbar" },
+      h("label", { class: "task-acc" }, h("span", { class: "small muted" }, "OCI \u914D\u7F6E"), accSel),
+      h("span", { style: "flex:1" }), refreshBtn,
+      h("button", { class: "btn", onclick: () => openLogs({ title: "\u5B9E\u65F6\u65E5\u5FD7", showTask: true }) }, "\u5B9E\u65F6\u65E5\u5FD7"), newBtn),
+    tabsBar, statusLine, grid, pager,
+    h("p", { class: "muted small", style: "margin-top:14px" }, "\u4EFB\u52A1\u7531 Worker \u7684 Cron \u6BCF\u5206\u949F\u8C03\u5EA6\uFF08\u95F4\u9694 \u226430 \u79D2\u7684\u4EFB\u52A1\u6BCF\u5206\u949F\u5C1D\u8BD5 2 \u6B21\uFF09\u3002\u5BB9\u91CF\u4E0D\u8DB3\uFF08Out of host capacity\uFF09\u65F6\u4F1A\u6309\u8BBE\u5B9A\u95F4\u9694\u6301\u7EED\u91CD\u8BD5\uFF0C\u76F4\u5230\u6210\u529F\u6216\u624B\u52A8\u505C\u6B62\u3002"));
+
+  const updateRefreshBtn = () => { refreshBtn.disabled = loading; mount(refreshBtn, loading ? h("span", { class: "spin" }) : null, loading ? "\u5237\u65B0\u4E2D\u2026" : "\u5237\u65B0"); };
+  // \u5355\u4E00\u8BA1\u65F6\u5668\uFF1A\u6BCF\u6B21\u8C03\u5EA6\u524D\u5148\u6E05\u9664\u65E7\u7684\uFF0C\u9875\u9762\u6E05\u7406\u65F6\u518D\u6E05\u9664\uFF0C\u907F\u514D\u53E0\u52A0\u3002
+  const schedule = () => { clearTimeout(timer); if (alive) timer = setTimeout(() => load(), REFRESH_MS); };
+  const load = async ({ manual = false } = {}) => {
+    if (!alive || loading) return false; // \u9632\u5E76\u53D1\u91CD\u5165\uFF1A\u8FDB\u884C\u4E2D\u65F6\u91CD\u590D\u89E6\u53D1\u76F4\u63A5\u8DF3\u8FC7
+    loading = true; updateRefreshBtn();
+    try {
+      const [t, a] = await Promise.all([api("/api/tasks"), api("/api/accounts").catch(() => null)]);
+      if (!alive) return false;
+      allItems = t.items || [];
+      if (a?.items) {
+        const sig = a.items.map((x) => x.id + "|" + x.name + "|" + (x.region || "")).join(",");
+        if (sig !== accSig) { accSig = sig; store.accounts = a.items; window.__refreshAccountSelect?.(); }
+      }
+      lastRefresh = new Date(); loadError = "";
+      if (!initialized) { initState(); initialized = true; }
+      render();
+      if (manual) toast("\u5DF2\u5237\u65B0", "ok");
+      return true;
+    } catch (e) {
+      if (alive) { loadError = e?.message || String(e); toast("\u5237\u65B0\u5931\u8D25\uFF1A" + loadError, "err"); if (!initialized) render(); }
+      return false; // \u5931\u8D25\u4FDD\u7559\u73B0\u6709\u5217\u8868\uFF0C\u4E0D\u6E05\u7A7A
+    } finally { loading = false; if (alive) updateRefreshBtn(); schedule(); }
   };
-  const logs = (r) => {
-    const pre = h("div", { class: "logbox" }); let after = 0, stop = false;
-    const m = modal({ title: "\u4EFB\u52A1\u65E5\u5FD7 \u2014 " + r.name, size: "wide", body: pre, onClose: () => { stop = true; } });
+  const initState = () => {
+    accountFilter = store.accounts.some((a) => a.id === store.accountId) ? store.accountId : "";
+    const target = targetId ? allItems.find((r) => r.id === targetId) : null;
+    if (target) {
+      tab = tabOf(target); accountFilter = store.accounts.some((a) => a.id === target.account_id) ? target.account_id : "";
+      const idx = filtered().findIndex((r) => r.id === targetId);
+      if (idx >= 0) page = Math.floor(idx / PAGE_SIZE) + 1;
+    }
+  };
+  const onNew = async () => {
+    if (tab === "resize") { if (accountFilter) { store.accountId = accountFilter; reloadAccounts(); } location.hash = "#/instances"; return; }
+    const target = accountFilter || store.accountId;
+    if (!target) return toast("\u8BF7\u5148\u9009\u62E9\u8D26\u53F7", "err");
+    if (store.accountId !== target) { store.accountId = target; reloadAccounts(); }
+    if (tab === "launch") { if (await launchDialog({ mode: "task" })) load(); }
+    else if (await changeIpTaskDialog()) load();
+  };
+
+  const card = (r) => {
+    const s = r.summary || {};
+    const acc = accountOf(r.account_id);
+    const [stLabel, stKind] = STATUS[r.status] || [r.status || "-", ""];
+    const isLaunch = r.task_type === "launch";
+    const total = Math.max(0, Number(r.target_count) || 0), done = Math.max(0, Number(r.success_count) || 0);
+    const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
+    const progKind = r.status === "completed" ? "ok" : r.status === "failed" ? "err" : r.status === "paused" ? "warn" : "";
+    const instanceLabel = s.instanceName || (s.instanceId ? short(s.instanceId, 10) : "");
+    const metaParts = [acc?.name || short(r.account_id), acc ? (regionLabel(acc.home_region || acc.region) || acc.region) : "", isLaunch ? (s.shape || "") : (instanceLabel || TYPE[r.task_type] || r.task_type)].filter(Boolean);
+    const specText = () => {
+      if (isLaunch) {
+        if (/E2\\.1\\.Micro/i.test(s.shape || "")) return "1C / 1G";
+        if (s.ocpus != null || s.memoryInGBs != null) return (s.ocpus ?? "-") + "C / " + (s.memoryInGBs ?? "-") + "G";
+        return s.shape ? short(s.shape, 22) : "\u89C4\u683C\u672A\u77E5";
+      }
+      if (r.task_type === "resize") {
+        if (s.ocpus != null || s.memoryInGBs != null) return "\u65B0\u89C4\u683C " + (s.ocpus ?? "-") + "C / " + (s.memoryInGBs ?? "-") + "G";
+        return s.shape ? "\u65B0\u89C4\u683C " + short(s.shape, 20) : "\u89C4\u683C\u4E0D\u53D8";
+      }
+      if (r.task_type === "change-ipv6") return "IPv6 " + (s.enabled === false ? "\u505C\u7528" : "\u542F\u7528");
+      if (s.hasReservedIp) return "\u7ED1\u5B9A\u9884\u7559 IP";
+      return s.cidrList?.length ? "\u76EE\u6807\u7F51\u6BB5 " + s.cidrList.length + " \u6BB5" : "\u4EFB\u610F\u65B0 IP";
+    };
+    const chips = [h("span", { class: "task-chip", title: s.shape || "" }, specText())];
+    if (isLaunch) {
+      if (s.bootVolumeSizeInGBs != null) chips.push(h("span", { class: "task-chip" }, "\u78C1\u76D8 " + s.bootVolumeSizeInGBs + "G"));
+      chips.push(h("span", { class: "task-chip" }, "\u53EF\u7528\u57DF " + (!s.availabilityDomain || s.availabilityDomain === ALL_ADS ? "\u5168\u90E8\uFF08\u8F6E\u8BE2\uFF09" : adShort(s.availabilityDomain))));
+    }
+    chips.push(h("span", { class: "task-chip" }, "\u95F4\u9694 " + r.interval_sec + "s"));
+    chips.push(h("span", { class: "task-chip" }, "\u5C1D\u8BD5 " + (r.attempt_count || 0) + " \u6B21"));
+    chips.push(h("span", { class: "task-chip" }, isLaunch ? (s.loginMethod === "root" ? "root \u5BC6\u7801" : s.loginMethod === "ssh" ? "SSH \u5BC6\u94A5" : "\u767B\u5F55\u65B9\u5F0F\u672A\u8BB0\u5F55") : (TYPE[r.task_type] || r.task_type)));
+    if (r.task_type === "change-ip" && s.cidrList?.length) chips.push(h("span", { class: "task-chip", title: s.cidrList.join("\\n") }, s.cidrList[0] + (s.cidrList.length > 1 ? " \u7B49" : "")));
+    if (r.task_type === "change-ip" && s.dnsRecord) chips.push(h("span", { class: "task-chip" }, "DNS " + s.dnsRecord));
+    const msg = r.last_error || r.last_message || "";
+    return h("div", { class: "card task-card" + (r.id === targetId ? " task-highlight" : ""), id: "task-target-" + r.id },
+      h("div", { class: "task-card-head" }, h("span", { class: "task-name", title: r.name }, r.name), badge(stLabel, (stKind ? stKind + " " : "") + "task-status-badge")),
+      h("div", { class: "task-meta", title: metaParts.join(" \xB7 ") }, metaParts.join(" \xB7 ")),
+      h("div", { class: "task-progress-row" }, h("span", null, (isLaunch ? "\u5DF2\u5F00\u673A " : "\u5DF2\u5B8C\u6210 ") + done + "/" + total), h("span", null, pct + "%")),
+      h("div", { class: "task-progress " + progKind }, h("i", { style: "width:" + pct + "%" })),
+      h("div", { class: "task-chips" }, chips),
+      h("div", { class: "task-msg" + (r.last_error ? " err" : ""), title: msg }, msg ? short(msg, 140) : "\u6682\u65E0\u6D88\u606F"),
+      r.status === "running" ? h("div", { class: "task-next" }, "\u4E0B\u6B21 " + fmtDateTime(r.next_run_at)) : null,
+      h("div", { class: "task-actions" },
+        h("button", { class: "btn sm pri", onclick: act(async () => { await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6392\u961F\uFF0C\u4E0B\u4E00\u8F6E Cron \u6267\u884C", "ok"); load(); }) }, "\u7ACB\u5373\u6267\u884C"),
+        h("button", { class: "btn sm", onclick: () => openLogs({ title: "\u4EFB\u52A1\u65E5\u5FD7 \u2014 " + r.name, taskId: r.id }) }, "\u65E5\u5FD7"),
+        r.status === "running"
+          ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); toast("\u5DF2\u6682\u505C", "ok"); load(); }) }, "\u6682\u505C")
+          : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6062\u590D", "ok"); load(); }) }, "\u6062\u590D"),
+        isLaunch ? h("button", { class: "btn sm", onclick: act(async () => {
+          const d = await api("/api/tasks/" + r.id);
+          store.accountId = r.account_id; reloadAccounts();
+          if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
+        }) }, "\u7F16\u8F91") : null,
+        h("button", { class: "btn sm dan task-del", title: "\u5220\u9664\u4EFB\u52A1", "aria-label": "\u5220\u9664\u4EFB\u52A1", html: TRASH_SVG, onclick: act(async () => { if (await confirmBox("\u5220\u9664\u4EFB\u52A1\u300C" + r.name + "\u300D\uFF1F")) { await api("/api/tasks/" + r.id, "DELETE"); toast("\u5DF2\u5220\u9664", "ok"); load(); } }) })));
+  };
+
+  const emptyText = () => {
+    const scope = accountFilter ? "\u8BE5\u8D26\u53F7\u4E0B" : "";
+    return tab === "launch" ? scope + "\u6682\u65E0\u62A2\u673A\u4EFB\u52A1\uFF0C\u70B9\u51FB\u300C\u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1\u300D\u5F00\u59CB\u3002"
+      : tab === "change" ? scope + "\u6682\u65E0\u6362 IP \u4EFB\u52A1\uFF0C\u70B9\u51FB\u300C\u65B0\u5EFA\u6362 IP \u4EFB\u52A1\u300D\u5F00\u59CB\u3002"
+      : scope + "\u6682\u65E0\u914D\u7F6E\u5347\u964D\u4EFB\u52A1\uFF0C\u53EF\u5728\u5B9E\u4F8B\u9875\u300C\u8C03\u6574\u89C4\u683C\u300D\u65F6\u52FE\u9009\u521B\u5EFA\u5FAA\u73AF\u4EFB\u52A1\u3002";
+  };
+  const render = () => {
+    // \u8D26\u53F7\u5217\u8868\u672A\u53D8\u5316\u65F6\u4E0D\u91CD\u5EFA\u4E0B\u62C9\u9009\u9879\uFF0C\u907F\u514D\u81EA\u52A8\u5237\u65B0\u6253\u65AD\u6B63\u5728\u6253\u5F00\u7684\u4E0B\u62C9\u6846\u3002
+    const optSig = store.accounts.map((a) => a.id + "|" + a.name + "|" + (a.region || "")).join(",");
+    if (optSig !== accOptionsSig) {
+      accOptionsSig = optSig;
+      mount(accSel, h("option", { value: "" }, "\u5168\u90E8\u8D26\u53F7"),
+        store.accounts.map((a) => h("option", { value: a.id }, a.name + " \xB7 " + (regionLabel(a.home_region || a.region) || a.region || ""))));
+    }
+    accSel.value = accountFilter;
+    mount(tabsBar, TABS.map(([k, l]) => h("button", { class: k === tab ? "on" : "", onclick: () => { if (tab !== k) { tab = k; page = 1; render(); } } }, l)));
+    newBtn.textContent = tab === "launch" ? "\uFF0B \u65B0\u5EFA\u62A2\u673A\u4EFB\u52A1" : tab === "change" ? "\uFF0B \u65B0\u5EFA\u6362 IP \u4EFB\u52A1" : "\u53BB\u5B9E\u4F8B\u9875\u8C03\u6574\u89C4\u683C";
+    const list = filtered();
+    const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+    if (page > pages) page = pages;
+    if (page < 1) page = 1;
+    const pageItems = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const runningOnPage = pageItems.filter((r) => r.status === "running").length;
+    statusLine.textContent = !initialized ? (loadError ? "\u52A0\u8F7D\u5931\u8D25\uFF1A" + loadError : "\u52A0\u8F7D\u4E2D\u2026")
+      : "\u672C\u9875 " + runningOnPage + " \u4E2A\u8FD0\u884C\u4E2D \xB7 \u5171 " + list.length + " \u4E2A\u4EFB\u52A1 \xB7 \u6BCF 10s \u5237\u65B0 \xB7 \u4E0A\u6B21\u5237\u65B0 " + fmtClock(lastRefresh);
+    if (!initialized && loadError) mount(grid, h("div", { class: "card empty" }, "\u4EFB\u52A1\u52A0\u8F7D\u5931\u8D25\uFF1A" + loadError, h("div", { style: "margin-top:10px" }, h("button", { class: "btn", onclick: () => load({ manual: true }) }, "\u91CD\u8BD5"))));
+    else if (!initialized) mount(grid, h("div", { class: "empty" }, h("span", { class: "spin" })));
+    else if (!pageItems.length) mount(grid, h("div", { class: "card empty" }, emptyText()));
+    else mount(grid, pageItems.map(card));
+    if (list.length) mount(pager, h("span", { class: "small muted" }, "\u5171 " + list.length + " \u4E2A\u4EFB\u52A1 \xB7 " + PAGE_SIZE + "/\u9875"),
+      h("button", { class: "btn sm", disabled: page <= 1, onclick: () => { page--; render(); } }, "\u4E0A\u4E00\u9875"),
+      h("span", { class: "small muted" }, "\u7B2C " + page + "/" + pages + " \u9875"),
+      h("button", { class: "btn sm", disabled: page >= pages, onclick: () => { page++; render(); } }, "\u4E0B\u4E00\u9875"));
+    else mount(pager);
+    if (targetId && !targetScrolled) {
+      const el = document.getElementById("task-target-" + targetId);
+      if (el) { targetScrolled = true; el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+    }
+  };
+
+  const openLogs = ({ title, taskId = "", showTask = false }) => {
+    const pre = h("div", { class: "logbox" });
+    const waiting = h("div", null, "\u7B49\u5F85\u65E5\u5FD7\u2026"); pre.append(waiting);
+    let after = 0, stop = false, paused = false, fetching = false, logTimer = null;
+    const pauseBtn = h("button", { class: "btn sm", onclick: () => { paused = !paused; pauseBtn.textContent = paused ? "\u7EE7\u7EED" : "\u6682\u505C"; if (!paused) tick(); } }, "\u6682\u505C");
+    const body = h("div", null, h("div", { class: "row", style: "margin-bottom:8px" }, pauseBtn, h("span", { class: "small muted" }, (showTask ? "\u5168\u90E8\u4EFB\u52A1\u65E5\u5FD7" : "\u5355\u4EFB\u52A1\u65E5\u5FD7") + " \xB7 \u6BCF 2.5 \u79D2\u5237\u65B0")), pre);
+    modal({ title, size: "wide", body, onClose: () => { stop = true; clearTimeout(logTimer); } });
+    const nameOf = (id) => allItems.find((x) => x.id === id)?.name || (id ? short(id, 8) : "\u7CFB\u7EDF");
     const tick = async () => {
-      if (stop) return;
-      try { const d = await api("/api/logs/tail?taskId=" + r.id + "&after=" + after); for (const l of d.items) { after = Math.max(after, l.id); pre.append(h("div", { class: l.level === "error" ? "e" : l.level === "warn" ? "w" : l.level === "success" ? "s" : "" }, fmtTime(l.created_at) + "  [" + l.level + "]  " + l.message + (l.detail ? "  " + l.detail.slice(0, 200) : ""))); } if (d.items.length) pre.scrollTop = pre.scrollHeight; } catch { /* ignore */ }
-      setTimeout(tick, 2500);
+      if (stop || paused || fetching) return;
+      fetching = true;
+      try {
+        const d = await api("/api/logs/tail?after=" + after + (taskId ? "&taskId=" + encodeURIComponent(taskId) : ""));
+        const items = d.items || [];
+        if (items.length) waiting.remove();
+        for (const l of items) {
+          after = Math.max(after, l.id);
+          pre.append(h("div", { class: l.level === "error" ? "e" : l.level === "warn" ? "w" : l.level === "success" ? "s" : "" },
+            fmtTime(l.created_at) + "  [" + l.level + "]" + (showTask ? " [" + nameOf(l.task_id) + "]" : "") + "  " + l.message + (l.detail ? "  " + String(l.detail).slice(0, 200) : "")));
+        }
+        while (pre.childNodes.length > 600) pre.firstChild.remove();
+        if (items.length) pre.scrollTop = pre.scrollHeight;
+      } catch { /* \u5FFD\u7565\u5355\u6B21\u5931\u8D25\uFF0C\u4E0B\u4E00\u8F6E\u7EE7\u7EED */ }
+      fetching = false;
+      if (!stop && !paused) { clearTimeout(logTimer); logTimer = setTimeout(tick, 2500); }
     };
     tick();
   };
+
+  render();
   await load();
   return () => { alive = false; clearTimeout(timer); };
 }
@@ -24347,7 +24573,7 @@ export async function cost(box) {
   mount(box, h("h1", null, "\u8D39\u7528\u5206\u6790", h("span", { class: "small muted", style: "font-weight:400" }, "OCI Usage API \xB7 \u8D39\u7528\u4E0E\u7528\u91CF")), filters, out);
   drawFilters(); query();
 }
-`, "type": "text/javascript; charset=utf-8" }, "css/app.css": { "body": ':root{--bg:#f5f6f8;--panel:#fff;--panel2:#f0f2f5;--text:#1b1f27;--muted:#667085;--line:#e3e6ec;--brand:#f97316;--brand-ink:#fff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--info:#2563eb;--shadow:0 1px 3px rgba(16,24,40,.08),0 6px 20px rgba(16,24,40,.06);--r:12px}\n@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--text:#e8eaf0;--muted:#98a2b3;--line:#2a303c;--shadow:0 1px 3px rgba(0,0,0,.5)}}\n*{box-sizing:border-box}html,body{margin:0;height:100%}\nbody{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}\na{color:var(--info)}button,input,select,textarea{font:inherit;color:inherit}\n.hide{display:none!important}\n.layout{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100%;transition:grid-template-columns .18s ease}.layout.sidebar-collapsed{grid-template-columns:68px minmax(0,1fr)}\n.side{width:auto;min-width:0;background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}\n.brand{display:flex;align-items:center;gap:10px;padding:6px 10px 14px;font-weight:700;font-size:17px}\n.brand i{width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-style:normal}\n.side a{display:flex;gap:9px;align-items:center;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none}\n.side a:hover{background:var(--panel2)}.side a.on{background:var(--brand);color:var(--brand-ink)}\n.side .grp{font-size:11px;color:var(--muted);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.06em}\n.main{flex:1;min-width:0;display:flex;flex-direction:column}\n.top{display:flex;gap:10px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;padding-top:calc(10px + env(safe-area-inset-top,0px))}\n.top .sp{flex:1}.top select{max-width:260px}\n.btn.menu-btn{display:none}\n.page{padding:18px;max-width:1280px;width:100%}\nh1{font-size:20px;margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}\nh1 .btn{font-size:14px;font-weight:400}\nh2{font-size:15px;margin:18px 0 8px}\n.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px;margin-bottom:14px}\n.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}\n.stat{font-size:26px;font-weight:700}.muted{color:var(--muted)}.small{font-size:12px}\n.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.sp{justify-content:space-between}\n.btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}\n.btn:hover{background:var(--panel2)}.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}\n.btn.dan{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,var(--line))}.btn.sm{padding:3px 8px;font-size:12px}\n.btn:disabled{opacity:.5;cursor:not-allowed}\ninput,select,textarea{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);outline:none}\ninput:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}\ntextarea{min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}\ninput[type=checkbox]{width:auto}\nlabel.f{display:block;margin-bottom:10px}label.f>span{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}\n.twrap{overflow:auto;border:1px solid var(--line);border-radius:10px}\ntable{border-collapse:collapse;width:100%;min-width:560px}\nth,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}\nth{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap}tr:last-child td{border-bottom:0}\n.badge{display:inline-block;white-space:nowrap;flex-shrink:0;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--panel2);color:var(--muted)}\n.badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}\n.badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}\n.badge.err{background:color-mix(in srgb,var(--err) 16%,transparent);color:var(--err)}\n.badge.info{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}\n.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}\n.ovl{position:fixed;inset:0;background:rgba(10,12,18,.55);display:grid;place-items:center;z-index:50;padding:12px}\n.dlg{background:var(--panel);border-radius:14px;width:min(640px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)}\n.dlg.wide{width:min(980px,100%)}.dlg.full{width:min(1200px,100%)}\n.dlg header{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center}\n.dlg .bd{padding:14px 16px;overflow:auto}.dlg footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}\n.fgrid{display:grid;gap:0 12px;grid-template-columns:repeat(2,minmax(0,1fr))}.fgrid .full{grid-column:1/-1}\n#toasts{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:99}\n.toast{background:var(--text);color:var(--bg);padding:9px 14px;border-radius:10px;box-shadow:var(--shadow);max-width:360px;word-break:break-word}\n.toast.err{background:var(--err);color:#fff}.toast.ok{background:var(--ok);color:#fff}\n.login{min-height:100vh;display:grid;place-items:center;padding:16px}.login .card{width:min(380px,100%)}\n.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow:auto}\n.tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}\n.tabs button.on{color:var(--brand);border-color:var(--brand);font-weight:600}\n.term{background:#0b0e14;border-radius:10px;padding:6px;height:60vh;min-height:300px}\n.logbox{background:#0b0e14;color:#d6deeb;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}\n.logbox .e{color:#ff7b72}.logbox .w{color:#e3b341}.logbox .s{color:#56d364}\n.vnc{background:#000;height:68vh;border-radius:10px;overflow:hidden}\n.empty{padding:28px;text-align:center;color:var(--muted)}\n.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:s .8s linear infinite}\n@keyframes s{to{transform:rotate(360deg)}}\n@media(max-width:860px){\n .side{position:fixed;left:0;top:0;bottom:0;z-index:40;transform:translateX(-100%);transition:transform .2s;box-shadow:var(--shadow)}\n .side.open{transform:none}.btn.menu-btn{display:inline-flex}.page{padding:12px}.fgrid{grid-template-columns:1fr}\n}\n\n/* \u4FA7\u680F\u6298\u53E0\uFF1A\u7531 Grid \u5217\u5BBD\u9A71\u52A8\uFF0C\u4E3B\u5185\u5BB9\u540C\u6B65\u6269\u5C55 */\n.sidebar-toggle{display:inline-flex!important;visibility:visible!important;min-width:92px;justify-content:center;flex:none}\n.layout.sidebar-collapsed .side{padding-left:8px;padding-right:8px;overflow-x:hidden}\n.layout.sidebar-collapsed .side .brand{justify-content:center;padding-left:4px;padding-right:4px}\n.layout.sidebar-collapsed .side .brand-label,\n.layout.sidebar-collapsed .side .nav-group-label,\n.layout.sidebar-collapsed .side .nav-label{display:none}\n.layout.sidebar-collapsed .side .grp{justify-content:center;padding:9px 0}\n.layout.sidebar-collapsed .side .nav-group-left{justify-content:center;width:100%}\n.layout.sidebar-collapsed .side .nav-group-icon{width:100%;flex-basis:100%;font-size:22px}\n.layout.sidebar-collapsed .side a{justify-content:center;padding:10px 6px}\n.layout.sidebar-collapsed .side a .nav-icon{font-size:20px;width:28px;text-align:center}\n.side .nav-groups{display:grid;grid-template-columns:max-content;width:max-content;max-width:100%;min-width:0;align-self:flex-start}.side .nav-section{width:100%;min-width:0;margin:2px 0}\n.side .grp{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:0;border-radius:7px;background:transparent;color:var(--text);font-family:inherit;font-size:14px;font-weight:500;line-height:1.4;text-align:left;cursor:pointer}\n.side .grp:hover,.side .nav-section.expanded>.grp{background:var(--panel2)}\n.side .nav-group-left{display:flex;align-items:center;gap:11px;min-width:0}\n.side .nav-group-icon{width:25px;flex:0 0 25px;text-align:center;font-size:22px;line-height:1;color:var(--muted)}\n.side .nav-group-label{white-space:nowrap}\n.side .nav-group-chevron{color:var(--muted);font-size:21px;font-weight:400;line-height:1;transition:transform .16s ease}\n.side .nav-section.expanded .nav-group-chevron{transform:rotate(90deg)}\n.side .nav-items{display:grid;gap:3px;padding:2px 0 6px}\n.side .nav-items[hidden]{display:grid;visibility:hidden;height:0;overflow:hidden;padding:0}\n.layout.sidebar-collapsed .side .nav-group-chevron{display:none}\n.side .nav-items{width:100%;min-width:0;max-width:100%}\n.side .nav-items a{width:100%;min-width:0;box-sizing:border-box;padding-top:6px;padding-bottom:6px}\n.side .nav-items a .nav-label{font-size:14px;white-space:nowrap}\n.side .nav-items a.on{width:100%;max-width:100%;box-sizing:border-box}\n.object-storage-icon{display:inline-grid;place-items:center;width:28px;height:28px;font-size:22px;line-height:1;vertical-align:middle}\n.launch-dialog{width:min(920px,calc(100vw - 28px));max-height:94vh}\n.launch-dialog .bd{padding:16px;background:var(--bg);overflow:auto}\n.launch-form{display:grid;gap:14px}\n.launch-section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}\n.launch-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}\n.launch-section-head strong{font-size:14px}\n.launch-section .fgrid{gap:0 14px}\n.launch-section .f{min-width:0}\n.launch-spec-presets{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 8px}\n.launch-presets{display:flex;gap:7px;flex-wrap:wrap}\n.launch-tools{margin:-4px 0 10px}\n.launch-dialog .dlg footer{background:var(--panel);position:sticky;bottom:0}\n@media(max-width:640px){.launch-section-head{display:block}.launch-section-head .small{display:block;margin-top:3px}.launch-dialog .bd{padding:10px}.launch-section{padding:12px}}\n@media(max-width:860px){\n  .layout,.layout.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}\n  .side{width:216px;min-width:216px}\n}\n\n/* \u5B9E\u4F8B\u6A21\u677F\u5361\u7247\u4E0E\u4FA7\u680F\u5185\u53EF\u89C1\u6298\u53E0\u63A7\u4EF6 */\n.boot-template-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:4px 0 14px}\n.boot-template-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;padding:13px 14px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;min-height:94px}\n.boot-template-card:hover{border-color:var(--brand)}\n.boot-template-card.selected{border:2px solid var(--brand);background:var(--panel2);padding:12px 13px}\n.boot-template-card strong{font-size:14px}\n.boot-template-card>span{font-size:12px;color:var(--muted)}\n.boot-template-card .template-paid{color:var(--warn);font-weight:600}\n.boot-template-card .template-free{color:var(--ok)}\n.boot-custom-shape{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n@media(max-width:640px){.boot-template-grid{grid-template-columns:1fr}}\n\n.boot-disk-presets{margin:6px 0 12px}.boot-disk-presets>.small{margin-bottom:6px}\n\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n\n.side .nav-group-icon svg{width:22px;height:22px;display:block;fill:currentColor}\n\n/* ===== \u7EDF\u4E00\u56FE\u6807 + \u6536\u8D77\u6001\u5BF9\u9F50\uFF08\u8986\u76D6\u4E0A\u65B9\u65E7\u89C4\u5219\uFF09 ===== */\n.nav-icon,.nav-group-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:0;line-height:0}\n.nav-icon{width:22px;height:22px}.nav-group-icon{width:24px;height:24px;flex-basis:24px}\n.nav-icon svg.ic,.nav-group-icon svg.ic{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}\n.layout.sidebar-collapsed .side .nav-groups{width:100%;max-width:100%;align-self:stretch;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px}\n.layout.sidebar-collapsed .side .nav-section{width:100%;margin:0;display:flex;flex-direction:column;align-items:center}\n.layout.sidebar-collapsed .side .grp{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;gap:0;justify-content:center;border-radius:10px}\n.layout.sidebar-collapsed .side .nav-group-left{width:auto;justify-content:center;gap:0}\n.layout.sidebar-collapsed .side .brand{flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:2px 0 12px}\n.layout.sidebar-collapsed .side-collapse-btn{position:static;right:auto;top:auto;width:36px;height:28px;margin:0 auto}\n.layout.sidebar-collapsed .side .nav-items{width:44px;justify-items:center}\n.layout.sidebar-collapsed .side .nav-items a{width:44px;min-width:44px;height:40px;padding:0;justify-content:center}\n.layout.sidebar-collapsed .side .nav-items a .nav-icon{width:22px}\n\n/* \u5B50\u83DC\u5355\u56FE\u6807\u6BD4\u4E3B\u83DC\u5355\u56FE\u6807\u5C0F\u4E00\u6863\uFF0820px \u2192 17px\uFF0C\u7EA6 0.85 \u500D\uFF09 */\n.nav-items a .nav-icon svg.ic{width:17px;height:17px}\n\n/* Task running status emphasis */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:68px;height:24px;padding:0 10px;line-height:24px;text-align:center;vertical-align:middle}\n\n/* Enlarge green valid-status pills */\n.badge.ok{font-size:13px;padding:3px 12px;line-height:1.35}\n\n/* \u8D26\u53F7\u8BE6\u60C5\uFF1A\u5185\u5BB9\u5BBD\u5EA6\u81EA\u9002\u5E94\uFF0C\u5B57\u6BB5\u548C\u503C\u7EDF\u4E00\u5DE6\u5BF9\u9F50 */\n.dlg.compact{width:fit-content;max-width:calc(100vw - 28px)}\n.dlg.compact .bd{width:fit-content;max-width:calc(100vw - 60px);box-sizing:border-box}\n.account-detail-content{width:fit-content;max-width:min(520px,calc(100vw - 64px));}\n\n/* \u8D26\u53F7\u8BE6\u60C5\u5F39\u7A97\uFF08\u53C2\u7167 oci-helper-serverless \u7684\u5E03\u5C40\uFF09 */\n.dlg.detail{width:min(600px,calc(100vw - 28px))}\n.acct-detail{padding:2px 6px 0}\n.acct-detail .kv-hero{margin:22px 0 14px;padding-left:22px}\n.acct-detail .kv-hero-val{font-size:18px;font-weight:700;margin-top:6px}\n.acct-detail .kv-row{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:start;padding:15px 0;border-bottom:1px solid var(--line);text-align:left}\n.acct-detail .kv-row:last-child{border-bottom:0}\n.acct-detail .kv-k{color:var(--muted)}\n.acct-detail .kv-v{min-width:0;overflow-wrap:anywhere}\n\n/* \u4EFB\u52A1\u72B6\u6001\u80F6\u56CA\uFF1A\u5BBD\u5EA6\u6BD4\u539F\u6765\u77ED 15%\uFF0868px \u2192 58px\uFF09\uFF0C\u6587\u5B57\u5782\u76F4\u5C45\u4E2D */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:58px;min-width:58px;height:24px;padding:0 0 2px;line-height:1;font-size:12px;text-align:center;vertical-align:middle}\n\n\n/* ===== \u79FB\u52A8\u7AEF\u9002\u914D\uFF1A\u8868\u683C\u884C\u5361\u7247\u5316\uFF0C\u907F\u514D\u6A2A\u5411\u6EDA\u52A8 ===== */\n@media (max-width: 760px) {\n  html, body { min-width: 320px; width: 100%; overflow-x: hidden; }\n  .layout, .layout.sidebar-collapsed { display: block; min-height: 100dvh; }\n  .main { width: 100%; min-width: 0; }\n  .top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 7px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; }\n  .top .menu-btn { display: inline-flex; flex: 0 0 auto; }\n  .top .sidebar-toggle { display: none !important; }\n  .top select { flex: 1 1 140px; width: auto; min-width: 0; max-width: none; }\n  .top .sp { display: none; }\n  .top > .btn { flex: 0 0 auto; padding: 6px 9px; }\n  .page { width: 100%; max-width: 100%; min-width: 0; padding: 10px; overflow-x: clip; }\n  h1 { gap: 7px; font-size: 18px; }\n  h1 .btn { font-size: 12px; padding: 6px 9px; }\n  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }\n  .card { min-width: 0; padding: 11px; margin-bottom: 10px; }\n  .stat { font-size: 22px; }\n  .row { min-width: 0; }\n  .twrap { overflow: visible; border: 0; border-radius: 0; }\n  .twrap > table { display: block; width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0 9px; }\n  .twrap > table > thead { display: none; }\n  .twrap > table > tbody { display: grid; gap: 9px; width: 100%; }\n  .twrap > table > tbody > tr { display: block; min-width: 0; width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); box-shadow: var(--shadow); }\n  .twrap > table > tbody > tr > td { display: grid; grid-template-columns: minmax(78px, 30%) minmax(0, 1fr); gap: 8px; align-items: start; min-width: 0; width: 100%; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; word-break: break-word; }\n  .twrap > table > tbody > tr > td:last-child { border-bottom: 0; }\n  .twrap > table > tbody > tr > td::before { content: attr(data-label); color: var(--muted); font-size: 12px; line-height: 1.5; font-weight: 500; }\n  .twrap td .mono { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }\n  .twrap td .row { flex-wrap: wrap !important; white-space: normal !important; gap: 6px !important; min-width: 0 !important; }\n  .twrap td .btn { white-space: normal; max-width: 100%; }\n  .twrap td [style*="white-space:nowrap"] { white-space: normal !important; }\n  .ovl { place-items: end center; padding: 0; }\n  .dlg, .dlg.wide, .dlg.full, .dlg.detail, .dlg.compact { width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 16px 16px 0 0; margin: 0; }\n  .dlg header { padding: 12px 14px; }\n  .dlg .bd { min-width: 0; max-width: 100%; padding: 12px 14px; overflow-x: hidden; }\n  .dlg footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }\n  .dlg footer .btn { flex: 1 1 auto; justify-content: center; }\n  .fgrid { grid-template-columns: minmax(0, 1fr); }\n  .fgrid .full { grid-column: auto; }\n  .acct-detail { padding: 0; }\n  .acct-detail .kv-hero { margin: 14px 0 12px; padding-left: 0; }\n  .acct-detail .kv-row { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 11px 0; }\n  .launch-dialog { width: 100%; max-height: 94dvh; }\n  .launch-dialog .bd { padding: 9px; }\n  .launch-section { padding: 10px; }\n  .boot-template-grid { grid-template-columns: minmax(0, 1fr); }\n  .term, .logbox, .vnc { max-width: 100%; }\n  #toasts { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }\n  .toast { max-width: 100%; }\n}\n@media (max-width: 380px) {\n  .grid { grid-template-columns: minmax(0, 1fr); }\n  .twrap > table > tbody > tr > td { grid-template-columns: minmax(68px, 28%) minmax(0, 1fr); gap: 6px; }\n}\n/* ===== \u6D41\u91CF / \u8D39\u7528\u9875\u9762 ===== */\n.filters{padding:14px 16px}\n.filter-row{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-start}\n.filter-row label.f{margin:0 0 10px;min-width:128px;flex:1 1 128px;max-width:220px}\n.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:99px;padding:3px 11px;font-size:12px;cursor:pointer}\n.chip:hover{background:var(--panel2)}.chip.off{opacity:.4}.chip.static{cursor:default}\n.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}.chip .dot{margin-right:0}\n.stat-card .stat{font-size:24px}\n.chart{width:100%}\n.legend{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 8px}\n.chart-stage{position:relative}\n.chart-svg{display:block;width:100%;height:auto}\n.chart-svg .grid-line{stroke:var(--line);stroke-width:1}\n.chart-svg .axis-text{fill:var(--muted);font-size:11px}\n.chart-svg .guide{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}\n.chart-tip{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:7px 10px;font-size:12px;line-height:1.6;pointer-events:none;white-space:nowrap}\n.chart-tip .tip-t{font-weight:600;margin-bottom:2px}\n.share{display:flex;align-items:center;gap:8px;min-width:150px}\n.bar{flex:1;min-width:80px;height:8px;background:var(--panel2);border-radius:99px;overflow:hidden}\n.bar i{display:block;height:100%;background:var(--brand);border-radius:99px}\n.progress{height:12px;background:var(--panel2);border-radius:99px;overflow:hidden;margin-top:10px}\n.progress i{display:block;height:100%;border-radius:99px;background:var(--ok)}\n.progress.warn i{background:var(--warn)}.progress.err i{background:var(--err)}\n.hbars{display:grid;gap:9px;padding:6px 2px}\n.hbar{display:grid;grid-template-columns:minmax(90px,200px) 1fr 120px;gap:10px;align-items:center}\n.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .hv{text-align:right;font-variant-numeric:tabular-nums}\n.hbar .bar{height:12px}\n.filter-row label.f.wide{min-width:178px;flex:1 1 178px}\n\n/* \u767B\u5F55\u65B9\u5F0F\u9875\u7B7E\uFF08root \u5BC6\u7801 / SSH \u5BC6\u94A5\uFF09 */\n.seg{display:inline-flex;gap:3px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px}\n.seg button{border:0;background:transparent;padding:5px 14px;border-radius:8px;cursor:pointer;color:var(--muted);white-space:nowrap}\n.seg button.on{background:color-mix(in srgb,var(--info) 18%,var(--panel));color:var(--info);font-weight:600}\n.login-head{display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}\n.login-head>span{font-size:12px;color:var(--muted)}\n.login-row{display:flex;gap:8px}.login-row input{flex:1;min-width:0}.login-gen{flex:0 0 auto;justify-content:center}\n/* \u76F4\u63A5\u5F00\u673A\uFF1A\u67B6\u6784\u9009\u62E9\u4E0E\u63D0\u793A */\n.arch-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}\n.arch-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;color:var(--text)}\n.arch-card span{font-size:12px;color:var(--muted)}\n.arch-card.on{border:2px solid var(--info);background:color-mix(in srgb,var(--info) 10%,var(--panel));padding:11px}\n.arch-card:disabled{opacity:.45;cursor:not-allowed}\n.card.soft{background:var(--panel2);box-shadow:none}\n.notice{background:color-mix(in srgb,var(--info) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--info) 35%,var(--line));border-radius:10px;padding:10px 12px;font-size:13px;margin-top:12px}\n/* \u4EEA\u8868\u76D8 */\n.stat-card.alert{border-color:color-mix(in srgb,var(--err) 55%,var(--line))}\n.stat-card.alert .stat{color:var(--err)}\n.stat-sub{margin-top:2px}\n.alert-card{border-color:color-mix(in srgb,var(--warn) 60%,var(--line));background:color-mix(in srgb,var(--warn) 8%,var(--panel))}\n/* \u8BBE\u7F6E\u9875\u5B9A\u4F4D\u9AD8\u4EAE */\n.card.flash{outline:2px solid var(--brand);outline-offset:2px}\n@media(max-width:640px){.arch-grid{grid-template-columns:1fr}.login-row{flex-direction:column}.login-gen{width:100%}}\n', "type": "text/css; charset=utf-8" } };
+`, "type": "text/javascript; charset=utf-8" }, "css/app.css": { "body": ':root{--bg:#f5f6f8;--panel:#fff;--panel2:#f0f2f5;--text:#1b1f27;--muted:#667085;--line:#e3e6ec;--brand:#f97316;--brand-ink:#fff;--ok:#16a34a;--warn:#d97706;--err:#dc2626;--info:#2563eb;--shadow:0 1px 3px rgba(16,24,40,.08),0 6px 20px rgba(16,24,40,.06);--r:12px}\n@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--text:#e8eaf0;--muted:#98a2b3;--line:#2a303c;--shadow:0 1px 3px rgba(0,0,0,.5)}}\n*{box-sizing:border-box}html,body{margin:0;height:100%}\nbody{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}\na{color:var(--info)}button,input,select,textarea{font:inherit;color:inherit}\n.hide{display:none!important}\n.layout{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100%;transition:grid-template-columns .18s ease}.layout.sidebar-collapsed{grid-template-columns:68px minmax(0,1fr)}\n.side{width:auto;min-width:0;background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}\n.brand{display:flex;align-items:center;gap:10px;padding:6px 10px 14px;font-weight:700;font-size:17px}\n.brand i{width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-style:normal}\n.side a{display:flex;gap:9px;align-items:center;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none}\n.side a:hover{background:var(--panel2)}.side a.on{background:var(--brand);color:var(--brand-ink)}\n.side .grp{font-size:11px;color:var(--muted);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.06em}\n.main{flex:1;min-width:0;display:flex;flex-direction:column}\n.top{display:flex;gap:10px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;padding-top:calc(10px + env(safe-area-inset-top,0px))}\n.top .sp{flex:1}.top select{max-width:260px}\n.btn.menu-btn{display:none}\n.page{padding:18px;max-width:1280px;width:100%}\nh1{font-size:20px;margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}\nh1 .btn{font-size:14px;font-weight:400}\nh2{font-size:15px;margin:18px 0 8px}\n.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px;margin-bottom:14px}\n.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}\n.stat{font-size:26px;font-weight:700}.muted{color:var(--muted)}.small{font-size:12px}\n.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.sp{justify-content:space-between}\n.btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}\n.btn:hover{background:var(--panel2)}.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}\n.btn.dan{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,var(--line))}.btn.sm{padding:3px 8px;font-size:12px}\n.btn:disabled{opacity:.5;cursor:not-allowed}\ninput,select,textarea{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);outline:none}\ninput:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}\ntextarea{min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}\ninput[type=checkbox]{width:auto}\nlabel.f{display:block;margin-bottom:10px}label.f>span{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}\n.twrap{overflow:auto;border:1px solid var(--line);border-radius:10px}\ntable{border-collapse:collapse;width:100%;min-width:560px}\nth,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}\nth{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap}tr:last-child td{border-bottom:0}\n.badge{display:inline-block;white-space:nowrap;flex-shrink:0;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--panel2);color:var(--muted)}\n.badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}\n.badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}\n.badge.err{background:color-mix(in srgb,var(--err) 16%,transparent);color:var(--err)}\n.badge.info{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}\n.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}\n.ovl{position:fixed;inset:0;background:rgba(10,12,18,.55);display:grid;place-items:center;z-index:50;padding:12px}\n.dlg{background:var(--panel);border-radius:14px;width:min(640px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)}\n.dlg.wide{width:min(980px,100%)}.dlg.full{width:min(1200px,100%)}\n.dlg header{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center}\n.dlg .bd{padding:14px 16px;overflow:auto}.dlg footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}\n.fgrid{display:grid;gap:0 12px;grid-template-columns:repeat(2,minmax(0,1fr))}.fgrid .full{grid-column:1/-1}\n#toasts{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:99}\n.toast{background:var(--text);color:var(--bg);padding:9px 14px;border-radius:10px;box-shadow:var(--shadow);max-width:360px;word-break:break-word}\n.toast.err{background:var(--err);color:#fff}.toast.ok{background:var(--ok);color:#fff}\n.login{min-height:100vh;display:grid;place-items:center;padding:16px}.login .card{width:min(380px,100%)}\n.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow:auto}\n.tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}\n.tabs button.on{color:var(--brand);border-color:var(--brand);font-weight:600}\n.term{background:#0b0e14;border-radius:10px;padding:6px;height:60vh;min-height:300px}\n.logbox{background:#0b0e14;color:#d6deeb;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}\n.logbox .e{color:#ff7b72}.logbox .w{color:#e3b341}.logbox .s{color:#56d364}\n.vnc{background:#000;height:68vh;border-radius:10px;overflow:hidden}\n.empty{padding:28px;text-align:center;color:var(--muted)}\n.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:s .8s linear infinite}\n@keyframes s{to{transform:rotate(360deg)}}\n@media(max-width:860px){\n .side{position:fixed;left:0;top:0;bottom:0;z-index:40;transform:translateX(-100%);transition:transform .2s;box-shadow:var(--shadow)}\n .side.open{transform:none}.btn.menu-btn{display:inline-flex}.page{padding:12px}.fgrid{grid-template-columns:1fr}\n}\n\n/* \u4FA7\u680F\u6298\u53E0\uFF1A\u7531 Grid \u5217\u5BBD\u9A71\u52A8\uFF0C\u4E3B\u5185\u5BB9\u540C\u6B65\u6269\u5C55 */\n.sidebar-toggle{display:inline-flex!important;visibility:visible!important;min-width:92px;justify-content:center;flex:none}\n.layout.sidebar-collapsed .side{padding-left:8px;padding-right:8px;overflow-x:hidden}\n.layout.sidebar-collapsed .side .brand{justify-content:center;padding-left:4px;padding-right:4px}\n.layout.sidebar-collapsed .side .brand-label,\n.layout.sidebar-collapsed .side .nav-group-label,\n.layout.sidebar-collapsed .side .nav-label{display:none}\n.layout.sidebar-collapsed .side .grp{justify-content:center;padding:9px 0}\n.layout.sidebar-collapsed .side .nav-group-left{justify-content:center;width:100%}\n.layout.sidebar-collapsed .side .nav-group-icon{width:100%;flex-basis:100%;font-size:22px}\n.layout.sidebar-collapsed .side a{justify-content:center;padding:10px 6px}\n.layout.sidebar-collapsed .side a .nav-icon{font-size:20px;width:28px;text-align:center}\n.side .nav-groups{display:grid;grid-template-columns:max-content;width:max-content;max-width:100%;min-width:0;align-self:flex-start}.side .nav-section{width:100%;min-width:0;margin:2px 0}\n.side .grp{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:0;border-radius:7px;background:transparent;color:var(--text);font-family:inherit;font-size:14px;font-weight:500;line-height:1.4;text-align:left;cursor:pointer}\n.side .grp:hover,.side .nav-section.expanded>.grp{background:var(--panel2)}\n.side .nav-group-left{display:flex;align-items:center;gap:11px;min-width:0}\n.side .nav-group-icon{width:25px;flex:0 0 25px;text-align:center;font-size:22px;line-height:1;color:var(--muted)}\n.side .nav-group-label{white-space:nowrap}\n.side .nav-group-chevron{color:var(--muted);font-size:21px;font-weight:400;line-height:1;transition:transform .16s ease}\n.side .nav-section.expanded .nav-group-chevron{transform:rotate(90deg)}\n.side .nav-items{display:grid;gap:3px;padding:2px 0 6px}\n.side .nav-items[hidden]{display:grid;visibility:hidden;height:0;overflow:hidden;padding:0}\n.layout.sidebar-collapsed .side .nav-group-chevron{display:none}\n.side .nav-items{width:100%;min-width:0;max-width:100%}\n.side .nav-items a{width:100%;min-width:0;box-sizing:border-box;padding-top:6px;padding-bottom:6px}\n.side .nav-items a .nav-label{font-size:14px;white-space:nowrap}\n.side .nav-items a.on{width:100%;max-width:100%;box-sizing:border-box}\n.object-storage-icon{display:inline-grid;place-items:center;width:28px;height:28px;font-size:22px;line-height:1;vertical-align:middle}\n.launch-dialog{width:min(920px,calc(100vw - 28px));max-height:94vh}\n.launch-dialog .bd{padding:16px;background:var(--bg);overflow:auto}\n.launch-form{display:grid;gap:14px}\n.launch-section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}\n.launch-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}\n.launch-section-head strong{font-size:14px}\n.launch-section .fgrid{gap:0 14px}\n.launch-section .f{min-width:0}\n.launch-spec-presets{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 8px}\n.launch-presets{display:flex;gap:7px;flex-wrap:wrap}\n.launch-tools{margin:-4px 0 10px}\n.launch-dialog .dlg footer{background:var(--panel);position:sticky;bottom:0}\n@media(max-width:640px){.launch-section-head{display:block}.launch-section-head .small{display:block;margin-top:3px}.launch-dialog .bd{padding:10px}.launch-section{padding:12px}}\n@media(max-width:860px){\n  .layout,.layout.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}\n  .side{width:216px;min-width:216px}\n}\n\n/* \u5B9E\u4F8B\u6A21\u677F\u5361\u7247\u4E0E\u4FA7\u680F\u5185\u53EF\u89C1\u6298\u53E0\u63A7\u4EF6 */\n.boot-template-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:4px 0 14px}\n.boot-template-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;padding:13px 14px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;min-height:94px}\n.boot-template-card:hover{border-color:var(--brand)}\n.boot-template-card.selected{border:2px solid var(--brand);background:var(--panel2);padding:12px 13px}\n.boot-template-card strong{font-size:14px}\n.boot-template-card>span{font-size:12px;color:var(--muted)}\n.boot-template-card .template-paid{color:var(--warn);font-weight:600}\n.boot-template-card .template-free{color:var(--ok)}\n.boot-custom-shape{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n@media(max-width:640px){.boot-template-grid{grid-template-columns:1fr}}\n\n.boot-disk-presets{margin:6px 0 12px}.boot-disk-presets>.small{margin-bottom:6px}\n\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n\n.side .nav-group-icon svg{width:22px;height:22px;display:block;fill:currentColor}\n\n/* ===== \u7EDF\u4E00\u56FE\u6807 + \u6536\u8D77\u6001\u5BF9\u9F50\uFF08\u8986\u76D6\u4E0A\u65B9\u65E7\u89C4\u5219\uFF09 ===== */\n.nav-icon,.nav-group-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:0;line-height:0}\n.nav-icon{width:22px;height:22px}.nav-group-icon{width:24px;height:24px;flex-basis:24px}\n.nav-icon svg.ic,.nav-group-icon svg.ic{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}\n.layout.sidebar-collapsed .side .nav-groups{width:100%;max-width:100%;align-self:stretch;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px}\n.layout.sidebar-collapsed .side .nav-section{width:100%;margin:0;display:flex;flex-direction:column;align-items:center}\n.layout.sidebar-collapsed .side .grp{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;gap:0;justify-content:center;border-radius:10px}\n.layout.sidebar-collapsed .side .nav-group-left{width:auto;justify-content:center;gap:0}\n.layout.sidebar-collapsed .side .brand{flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:2px 0 12px}\n.layout.sidebar-collapsed .side-collapse-btn{position:static;right:auto;top:auto;width:36px;height:28px;margin:0 auto}\n.layout.sidebar-collapsed .side .nav-items{width:44px;justify-items:center}\n.layout.sidebar-collapsed .side .nav-items a{width:44px;min-width:44px;height:40px;padding:0;justify-content:center}\n.layout.sidebar-collapsed .side .nav-items a .nav-icon{width:22px}\n\n/* \u5B50\u83DC\u5355\u56FE\u6807\u6BD4\u4E3B\u83DC\u5355\u56FE\u6807\u5C0F\u4E00\u6863\uFF0820px \u2192 17px\uFF0C\u7EA6 0.85 \u500D\uFF09 */\n.nav-items a .nav-icon svg.ic{width:17px;height:17px}\n\n/* Task running status emphasis */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:68px;height:24px;padding:0 10px;line-height:24px;text-align:center;vertical-align:middle}\n\n/* Enlarge green valid-status pills */\n.badge.ok{font-size:13px;padding:3px 12px;line-height:1.35}\n\n/* \u8D26\u53F7\u8BE6\u60C5\uFF1A\u5185\u5BB9\u5BBD\u5EA6\u81EA\u9002\u5E94\uFF0C\u5B57\u6BB5\u548C\u503C\u7EDF\u4E00\u5DE6\u5BF9\u9F50 */\n.dlg.compact{width:fit-content;max-width:calc(100vw - 28px)}\n.dlg.compact .bd{width:fit-content;max-width:calc(100vw - 60px);box-sizing:border-box}\n.account-detail-content{width:fit-content;max-width:min(520px,calc(100vw - 64px));}\n\n/* \u8D26\u53F7\u8BE6\u60C5\u5F39\u7A97\uFF08\u53C2\u7167 oci-helper-serverless \u7684\u5E03\u5C40\uFF09 */\n.dlg.detail{width:min(600px,calc(100vw - 28px))}\n.acct-detail{padding:2px 6px 0}\n.acct-detail .kv-hero{margin:22px 0 14px;padding-left:22px}\n.acct-detail .kv-hero-val{font-size:18px;font-weight:700;margin-top:6px}\n.acct-detail .kv-row{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:start;padding:15px 0;border-bottom:1px solid var(--line);text-align:left}\n.acct-detail .kv-row:last-child{border-bottom:0}\n.acct-detail .kv-k{color:var(--muted)}\n.acct-detail .kv-v{min-width:0;overflow-wrap:anywhere}\n\n/* \u4EFB\u52A1\u72B6\u6001\u80F6\u56CA\uFF1A\u5BBD\u5EA6\u6BD4\u539F\u6765\u77ED 15%\uFF0868px \u2192 58px\uFF09\uFF0C\u6587\u5B57\u5782\u76F4\u5C45\u4E2D */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:58px;min-width:58px;height:24px;padding:0 0 2px;line-height:1;font-size:12px;text-align:center;vertical-align:middle}\n\n\n/* ===== \u79FB\u52A8\u7AEF\u9002\u914D\uFF1A\u8868\u683C\u884C\u5361\u7247\u5316\uFF0C\u907F\u514D\u6A2A\u5411\u6EDA\u52A8 ===== */\n@media (max-width: 760px) {\n  html, body { min-width: 320px; width: 100%; overflow-x: hidden; }\n  .layout, .layout.sidebar-collapsed { display: block; min-height: 100dvh; }\n  .main { width: 100%; min-width: 0; }\n  .top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 7px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; }\n  .top .menu-btn { display: inline-flex; flex: 0 0 auto; }\n  .top .sidebar-toggle { display: none !important; }\n  .top select { flex: 1 1 140px; width: auto; min-width: 0; max-width: none; }\n  .top .sp { display: none; }\n  .top > .btn { flex: 0 0 auto; padding: 6px 9px; }\n  .page { width: 100%; max-width: 100%; min-width: 0; padding: 10px; overflow-x: clip; }\n  h1 { gap: 7px; font-size: 18px; }\n  h1 .btn { font-size: 12px; padding: 6px 9px; }\n  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }\n  .card { min-width: 0; padding: 11px; margin-bottom: 10px; }\n  .stat { font-size: 22px; }\n  .row { min-width: 0; }\n  .twrap { overflow: visible; border: 0; border-radius: 0; }\n  .twrap > table { display: block; width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0 9px; }\n  .twrap > table > thead { display: none; }\n  .twrap > table > tbody { display: grid; gap: 9px; width: 100%; }\n  .twrap > table > tbody > tr { display: block; min-width: 0; width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); box-shadow: var(--shadow); }\n  .twrap > table > tbody > tr > td { display: grid; grid-template-columns: minmax(78px, 30%) minmax(0, 1fr); gap: 8px; align-items: start; min-width: 0; width: 100%; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; word-break: break-word; }\n  .twrap > table > tbody > tr > td:last-child { border-bottom: 0; }\n  .twrap > table > tbody > tr > td::before { content: attr(data-label); color: var(--muted); font-size: 12px; line-height: 1.5; font-weight: 500; }\n  .twrap td .mono { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }\n  .twrap td .row { flex-wrap: wrap !important; white-space: normal !important; gap: 6px !important; min-width: 0 !important; }\n  .twrap td .btn { white-space: normal; max-width: 100%; }\n  .twrap td [style*="white-space:nowrap"] { white-space: normal !important; }\n  .ovl { place-items: end center; padding: 0; }\n  .dlg, .dlg.wide, .dlg.full, .dlg.detail, .dlg.compact { width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 16px 16px 0 0; margin: 0; }\n  .dlg header { padding: 12px 14px; }\n  .dlg .bd { min-width: 0; max-width: 100%; padding: 12px 14px; overflow-x: hidden; }\n  .dlg footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }\n  .dlg footer .btn { flex: 1 1 auto; justify-content: center; }\n  .fgrid { grid-template-columns: minmax(0, 1fr); }\n  .fgrid .full { grid-column: auto; }\n  .acct-detail { padding: 0; }\n  .acct-detail .kv-hero { margin: 14px 0 12px; padding-left: 0; }\n  .acct-detail .kv-row { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 11px 0; }\n  .launch-dialog { width: 100%; max-height: 94dvh; }\n  .launch-dialog .bd { padding: 9px; }\n  .launch-section { padding: 10px; }\n  .boot-template-grid { grid-template-columns: minmax(0, 1fr); }\n  .term, .logbox, .vnc { max-width: 100%; }\n  #toasts { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }\n  .toast { max-width: 100%; }\n}\n@media (max-width: 380px) {\n  .grid { grid-template-columns: minmax(0, 1fr); }\n  .twrap > table > tbody > tr > td { grid-template-columns: minmax(68px, 28%) minmax(0, 1fr); gap: 6px; }\n}\n/* ===== \u6D41\u91CF / \u8D39\u7528\u9875\u9762 ===== */\n.filters{padding:14px 16px}\n.filter-row{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-start}\n.filter-row label.f{margin:0 0 10px;min-width:128px;flex:1 1 128px;max-width:220px}\n.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:99px;padding:3px 11px;font-size:12px;cursor:pointer}\n.chip:hover{background:var(--panel2)}.chip.off{opacity:.4}.chip.static{cursor:default}\n.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}.chip .dot{margin-right:0}\n.stat-card .stat{font-size:24px}\n.chart{width:100%}\n.legend{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 8px}\n.chart-stage{position:relative}\n.chart-svg{display:block;width:100%;height:auto}\n.chart-svg .grid-line{stroke:var(--line);stroke-width:1}\n.chart-svg .axis-text{fill:var(--muted);font-size:11px}\n.chart-svg .guide{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}\n.chart-tip{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:7px 10px;font-size:12px;line-height:1.6;pointer-events:none;white-space:nowrap}\n.chart-tip .tip-t{font-weight:600;margin-bottom:2px}\n.share{display:flex;align-items:center;gap:8px;min-width:150px}\n.bar{flex:1;min-width:80px;height:8px;background:var(--panel2);border-radius:99px;overflow:hidden}\n.bar i{display:block;height:100%;background:var(--brand);border-radius:99px}\n.progress{height:12px;background:var(--panel2);border-radius:99px;overflow:hidden;margin-top:10px}\n.progress i{display:block;height:100%;border-radius:99px;background:var(--ok)}\n.progress.warn i{background:var(--warn)}.progress.err i{background:var(--err)}\n.hbars{display:grid;gap:9px;padding:6px 2px}\n.hbar{display:grid;grid-template-columns:minmax(90px,200px) 1fr 120px;gap:10px;align-items:center}\n.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .hv{text-align:right;font-variant-numeric:tabular-nums}\n.hbar .bar{height:12px}\n.filter-row label.f.wide{min-width:178px;flex:1 1 178px}\n\n/* \u767B\u5F55\u65B9\u5F0F\u9875\u7B7E\uFF08root \u5BC6\u7801 / SSH \u5BC6\u94A5\uFF09 */\n.seg{display:inline-flex;gap:3px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px}\n.seg button{border:0;background:transparent;padding:5px 14px;border-radius:8px;cursor:pointer;color:var(--muted);white-space:nowrap}\n.seg button.on{background:color-mix(in srgb,var(--info) 18%,var(--panel));color:var(--info);font-weight:600}\n.login-head{display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}\n.login-head>span{font-size:12px;color:var(--muted)}\n.login-row{display:flex;gap:8px}.login-row input{flex:1;min-width:0}.login-gen{flex:0 0 auto;justify-content:center}\n/* \u76F4\u63A5\u5F00\u673A\uFF1A\u67B6\u6784\u9009\u62E9\u4E0E\u63D0\u793A */\n.arch-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}\n.arch-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;color:var(--text)}\n.arch-card span{font-size:12px;color:var(--muted)}\n.arch-card.on{border:2px solid var(--info);background:color-mix(in srgb,var(--info) 10%,var(--panel));padding:11px}\n.arch-card:disabled{opacity:.45;cursor:not-allowed}\n.card.soft{background:var(--panel2);box-shadow:none}\n.notice{background:color-mix(in srgb,var(--info) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--info) 35%,var(--line));border-radius:10px;padding:10px 12px;font-size:13px;margin-top:12px}\n/* \u4EEA\u8868\u76D8 */\n.stat-card.alert{border-color:color-mix(in srgb,var(--err) 55%,var(--line))}\n.stat-card.alert .stat{color:var(--err)}\n.stat-sub{margin-top:2px}\n.alert-card{border-color:color-mix(in srgb,var(--warn) 60%,var(--line));background:color-mix(in srgb,var(--warn) 8%,var(--panel))}\n/* \u8BBE\u7F6E\u9875\u5B9A\u4F4D\u9AD8\u4EAE */\n.card.flash{outline:2px solid var(--brand);outline-offset:2px}\n@media(max-width:640px){.arch-grid{grid-template-columns:1fr}.login-row{flex-direction:column}.login-gen{width:100%}}\n\n/* ===== \u4EFB\u52A1\u7BA1\u7406\u9875\uFF08\u5361\u7247\u7F51\u683C\uFF09 ===== */\n.page-sub{color:var(--muted);font-size:13px;margin:-8px 0 12px}\n.task-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px}\n.task-acc{display:inline-flex;gap:8px;align-items:center}\n.task-acc-sel{width:auto;min-width:210px;max-width:320px}\n.task-tabs{margin-bottom:8px}\n.task-status{margin-bottom:10px}\n.task-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}\n.task-grid>.empty,.task-grid>.card.empty{grid-column:1/-1}\n.task-card{display:flex;flex-direction:column;gap:7px;margin-bottom:0;min-width:0}\n.task-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}\n.task-name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.task-status-badge{min-width:64px;text-align:center}\n.task-meta{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.task-progress-row{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}\n.task-progress{height:8px;background:var(--panel2);border-radius:99px;overflow:hidden}\n.task-progress i{display:block;height:100%;background:var(--brand);border-radius:99px;transition:width .3s ease}\n.task-progress.ok i{background:var(--ok)}.task-progress.warn i{background:var(--warn)}.task-progress.err i{background:var(--err)}\n.task-chips{display:flex;flex-wrap:wrap;gap:6px}\n.task-chip{display:inline-flex;align-items:center;border:1px solid var(--line);background:var(--panel2);color:var(--muted);border-radius:99px;padding:2px 9px;font-size:12px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}\n.task-msg{font-size:12px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}\n.task-msg.err{color:var(--err)}\n.task-next{font-size:12px;color:var(--muted)}\n.task-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:auto;padding-top:5px}\n.task-actions .task-del{margin-left:auto;padding:4px 8px;line-height:0}\n.task-highlight{outline:2px solid var(--brand);outline-offset:2px}\n.task-pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}\n@media(max-width:860px){\n .task-grid{grid-template-columns:minmax(0,1fr)}\n .task-acc{flex:1 1 100%}\n .task-acc-sel{flex:1;min-width:0;max-width:none}\n .task-pager{justify-content:center}\n}\n', "type": "text/css; charset=utf-8" } };
 var enc4 = new TextEncoder();
 var ttl = 28800;
 var json = /* @__PURE__ */ __name((v, s = 200, h = {}) => {
@@ -24384,10 +24610,10 @@ function ck(req, n) {
   return null;
 }
 __name(ck, "ck");
-async function getSession(req, e) {
+async function getSession(req, e, fingerprint) {
   const t = ck(req, "__Host-ounerk_session");
   if (!t) return null;
-  return e.DB.prepare("SELECT token_hash,csrf_hash FROM sessions WHERE token_hash=? AND expires_at>?").bind(await hash(t), Math.floor(Date.now() / 1e3)).first();
+  return e.DB.prepare("SELECT token_hash,csrf_hash FROM sessions WHERE token_hash=? AND expires_at>?").bind(await hash(fingerprint + ":" + t), Math.floor(Date.now() / 1e3)).first();
 }
 __name(getSession, "getSession");
 async function csrf(req, s) {
@@ -24395,6 +24621,41 @@ async function csrf(req, s) {
   return !!h && !!c && equal(h, c) && equal(await hash(h), s.csrf_hash);
 }
 __name(csrf, "csrf");
+function initialPassword() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const b = new Uint8Array(20);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => chars[x % chars.length]).join("");
+}
+__name(initialPassword, "initialPassword");
+async function panelSetting(e, keyName) {
+  const r = await e.DB.prepare("SELECT value FROM panel_settings WHERE key=?").bind(keyName).first();
+  return r?.value ?? null;
+}
+__name(panelSetting, "panelSetting");
+async function resolvePanelPassword(e) {
+  if (e.PANEL_PASSWORD) return { fingerprint: await hash(e.PANEL_PASSWORD), source: "env" };
+  const stored = await panelSetting(e, "password_hash");
+  if (stored) {
+    const src = await panelSetting(e, "password_source");
+    return { fingerprint: stored, source: src === "panel" ? "panel" : "generated" };
+  }
+  const pwd = initialPassword(), fp = await hash(pwd), now = Math.floor(Date.now() / 1e3);
+  const ins = await e.DB.prepare("INSERT OR IGNORE INTO panel_settings(key,value,updated_at) VALUES(?,?,?)").bind("password_hash", fp, now).run();
+  if ((ins.meta?.changes ?? 0) > 0) {
+    await e.DB.prepare("INSERT OR IGNORE INTO panel_settings(key,value,updated_at) VALUES(?,?,?)").bind("password_source", "generated", now).run();
+    console.log("[Ounerk] \u8FD9\u662F Ounerk \u521D\u59CB\u9762\u677F\u5BC6\u7801\uFF1A" + pwd + "\u3002\u8BF7\u5C3D\u5FEB\u767B\u5F55\u9762\u677F\uFF0C\u5728\u7CFB\u7EDF\u8BBE\u7F6E\u4E2D\u4FEE\u6539\uFF0C\u5E76\u5207\u52FF\u6CC4\u9732\u7ED9\u4EFB\u4F55\u4EBA\u3002");
+    return { fingerprint: fp, source: "generated" };
+  }
+  const winner = await panelSetting(e, "password_hash");
+  if (winner) return { fingerprint: winner, source: "generated" };
+  throw new Error("\u9762\u677F\u5BC6\u7801\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+}
+__name(resolvePanelPassword, "resolvePanelPassword");
+function sessionSecretMaterial(e, fingerprint) {
+  return e.SESSION_SECRET ? e.SESSION_SECRET : fingerprint;
+}
+__name(sessionSecretMaterial, "sessionSecretMaterial");
 async function key(e) {
   const m = await crypto.subtle.importKey("raw", enc4.encode(e.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: enc4.encode("Ounerk-v1"), info: enc4.encode("OCI-private-config") }, m, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
@@ -24409,7 +24670,12 @@ __name(saveEncrypted, "saveEncrypted");
 async function loadConfig(e) {
   const r = await e.DB.prepare("SELECT ciphertext,iv FROM app_config WHERE id=1").first();
   if (!r) return null;
-  const p2 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(r.iv) }, await key(e), unb64(r.ciphertext));
+  let p2;
+  try {
+    p2 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(r.iv) }, await key(e), unb64(r.ciphertext));
+  } catch {
+    throw new Error("OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1AKEY_ENCRYPTION_SECRET \u53EF\u80FD\u5DF2\u53D8\u66F4\uFF0C\u5DF2\u5F55\u5165\u7684\u654F\u611F\u914D\u7F6E\u9700\u91CD\u65B0\u6DFB\u52A0\u3002");
+  }
   return JSON.parse(new TextDecoder().decode(p2));
 }
 __name(loadConfig, "loadConfig");
@@ -24489,11 +24755,23 @@ async function handler(req, e) {
   const inline = INLINE_UI[u.pathname.slice(1)];
   if (inline) return new Response(inline.body, { headers: { "content-type": inline.type, "cache-control": "no-store" } });
   if (!u.pathname.startsWith("/api/")) return e.ASSETS.fetch(req);
-  if (req.method === "GET" && u.pathname === "/api/health") return json({ ok: true, name: "Ounerk OCI \u7BA1\u7406\u9762\u677F", d1: !!e.DB, panelPasswordConfigured: !!e.PANEL_PASSWORD, sessionSecretReady: !!e.SESSION_SECRET && e.SESSION_SECRET.length >= 32, encryptionSecretReady: !!e.KEY_ENCRYPTION_SECRET && e.KEY_ENCRYPTION_SECRET.length >= 32, secretsDistinct: !!e.SESSION_SECRET && !!e.KEY_ENCRYPTION_SECRET && e.SESSION_SECRET !== e.KEY_ENCRYPTION_SECRET });
-  if (!e.DB || !e.PANEL_PASSWORD || !e.SESSION_SECRET || e.SESSION_SECRET.length < 32 || !e.KEY_ENCRYPTION_SECRET || e.KEY_ENCRYPTION_SECRET.length < 32 || e.SESSION_SECRET === e.KEY_ENCRYPTION_SECRET) return json({ error: "Worker Secrets \u914D\u7F6E\u65E0\u6548\u3002\u8BF7\u5728 Cloudflare \u7684 Secrets\uFF08\u4E0D\u662F\u666E\u901A Variables\uFF09\u4E2D\u5206\u522B\u8BBE\u7F6E PANEL_PASSWORD\u3001SESSION_SECRET\u3001KEY_ENCRYPTION_SECRET\uFF1BSESSION_SECRET \u548C KEY_ENCRYPTION_SECRET \u5FC5\u987B\u5404\u81EA\u4E3A\u4E0D\u540C\u7684 32 \u4F4D\u4EE5\u4E0A\u968F\u673A\u503C\u3002" }, 503);
+  if (req.method === "GET" && u.pathname === "/api/health") {
+    let pw2 = null;
+    if (e.DB) {
+      try {
+        await ensureSchema(e.DB);
+        pw2 = await resolvePanelPassword(e);
+      } catch {
+      }
+    }
+    return json({ ok: true, name: "Ounerk OCI \u7BA1\u7406\u9762\u677F", d1: !!e.DB, panelPasswordConfigured: !!pw2 || !!e.PANEL_PASSWORD, panelPasswordSource: pw2?.source ?? (e.PANEL_PASSWORD ? "env" : null), panelPasswordEnvConfigured: !!e.PANEL_PASSWORD, sessionSecretConfigured: !!e.SESSION_SECRET, sessionSecretSource: e.SESSION_SECRET ? "env" : "derived", sessionSecretReady: true, keyEncryptionSecretConfigured: !!e.KEY_ENCRYPTION_SECRET, encryptionSecretReady: !!e.KEY_ENCRYPTION_SECRET, secretsDistinct: !e.SESSION_SECRET || !e.KEY_ENCRYPTION_SECRET || e.SESSION_SECRET !== e.KEY_ENCRYPTION_SECRET });
+  }
+  if (!e.DB) return json({ error: "D1 \u6570\u636E\u5E93\u672A\u7ED1\u5B9A\u3002\u8BF7\u5728 Cloudflare \u4E2D\u4E3A Worker \u7ED1\u5B9A\u540D\u4E3A DB \u7684 D1 \u6570\u636E\u5E93\u540E\u91CD\u8BD5\u3002" }, 503);
+  if (!e.KEY_ENCRYPTION_SECRET) return json({ error: "KEY_ENCRYPTION_SECRET \u672A\u8BBE\u7F6E\u3002\u8BF7\u5728 Cloudflare \u63A7\u5236\u53F0 \u2192 Workers \u2192 ounerk \u2192 Settings \u2192 Variables and Secrets \u4E2D\u4EE5 Secret \u7C7B\u578B\u6DFB\u52A0 KEY_ENCRYPTION_SECRET\uFF08\u4EFB\u610F\u968F\u673A\u5B57\u7B26\u4E32\uFF0C\u5EFA\u8BAE\u8DB3\u591F\u957F\uFF09\u540E\u91CD\u65B0\u90E8\u7F72\uFF1B\u8BE5\u5BC6\u94A5\u7528\u4E8E\u52A0\u5BC6\u5DF2\u5F55\u5165\u7684\u654F\u611F\u914D\u7F6E\uFF0C\u8BBE\u7F6E\u540E\u8BF7\u52FF\u968F\u610F\u66F4\u6539\u3002" }, 503);
   await ensureSchema(e.DB);
+  const pw = await resolvePanelPassword(e);
   if (req.method === "POST" && u.pathname === "/api/auth/login") {
-    const ip = await hash(e.SESSION_SECRET + ":" + (req.headers.get("CF-Connecting-IP") || "unknown")), now = Math.floor(Date.now() / 1e3);
+    const ip = await hash(sessionSecretMaterial(e, pw.fingerprint) + ":" + (req.headers.get("CF-Connecting-IP") || "unknown")), now = Math.floor(Date.now() / 1e3);
     const row = await e.DB.prepare("SELECT window_started_at,attempts,blocked_until FROM login_limits WHERE ip_hash=?").bind(ip).first();
     if (row && row.blocked_until > now) return json({ error: "\u5C1D\u8BD5\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002" }, 429);
     if (!row || now - row.window_started_at > 900) await e.DB.prepare("INSERT INTO login_limits(ip_hash,window_started_at,attempts,blocked_until) VALUES(?,?,0,0) ON CONFLICT(ip_hash) DO UPDATE SET window_started_at=excluded.window_started_at,attempts=0,blocked_until=0").bind(ip, now).run();
@@ -24503,7 +24781,7 @@ async function handler(req, e) {
     } catch {
       return json({ error: "\u8BF7\u6C42\u683C\u5F0F\u9519\u8BEF\u3002" }, 400);
     }
-    if (!equal(await hash(b.password || ""), await hash(e.PANEL_PASSWORD))) {
+    if (!equal(await hash(b.password || ""), pw.fingerprint)) {
       await e.DB.prepare("INSERT INTO login_limits(ip_hash,window_started_at,attempts,blocked_until) VALUES(?,?,1,0) ON CONFLICT(ip_hash) DO UPDATE SET attempts=attempts+1,blocked_until=CASE WHEN attempts+1>=8 THEN ? ELSE blocked_until END").bind(ip, now, now + 900).run();
       return json({ error: "\u5BC6\u7801\u9519\u8BEF\u3002" }, 401);
     }
@@ -24513,13 +24791,13 @@ async function handler(req, e) {
     }
     await e.DB.prepare("DELETE FROM login_limits WHERE ip_hash=?").bind(ip).run();
     const t = token(), c = token(24);
-    await e.DB.prepare("INSERT INTO sessions(token_hash,csrf_hash,created_at,expires_at) VALUES(?,?,?,?)").bind(await hash(t), await hash(c), now, now + ttl).run();
+    await e.DB.prepare("INSERT INTO sessions(token_hash,csrf_hash,created_at,expires_at) VALUES(?,?,?,?)").bind(await hash(pw.fingerprint + ":" + t), await hash(c), now, now + ttl).run();
     const h = new Headers();
     h.append("Set-Cookie", "__Host-ounerk_session=" + t + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=" + ttl);
     h.append("Set-Cookie", "ounerk_csrf=" + c + "; Secure; SameSite=Strict; Path=/; Max-Age=" + ttl);
     return json({ ok: true }, 200, h);
   }
-  const s = await getSession(req, e);
+  const s = await getSession(req, e, pw.fingerprint);
   if (req.method === "GET" && u.pathname === "/api/auth/me") {
     if (!s) return json({ authenticated: false }, 401);
     return json({ authenticated: true });
@@ -24534,6 +24812,27 @@ async function handler(req, e) {
   }
   if (!s) return json({ error: "\u8BF7\u5148\u767B\u5F55\u3002" }, 401);
   if (req.method !== "GET" && !await csrf(req, s)) return json({ error: "CSRF \u6821\u9A8C\u5931\u8D25\u3002" }, 403);
+  if (req.method === "GET" && u.pathname === "/api/system/security") {
+    return json({ panelPassword: { configured: true, source: pw.source }, sessionSecret: { configured: !!e.SESSION_SECRET, source: e.SESSION_SECRET ? "env" : "derived" }, keyEncryptionSecret: { configured: !!e.KEY_ENCRYPTION_SECRET } });
+  }
+  if (req.method === "POST" && u.pathname === "/api/system/password") {
+    if (pw.source === "env") return json({ error: "\u5F53\u524D\u9762\u677F\u5BC6\u7801\u7531 Cloudflare \u73AF\u5883\u53D8\u91CF PANEL_PASSWORD \u7BA1\u7406\uFF0C\u65E0\u6CD5\u5728\u6B64\u4FEE\u6539\u3002\u8BF7\u5230 Cloudflare \u63A7\u5236\u53F0 \u2192 Workers \u2192 ounerk \u2192 Settings \u2192 Variables and Secrets \u4FEE\u6539 PANEL_PASSWORD\uFF1B\u4FEE\u6539\u540E\u6240\u6709\u4F1A\u8BDD\u5C06\u5931\u6548\uFF0C\u9700\u8981\u91CD\u65B0\u767B\u5F55\u3002" }, 400);
+    let b;
+    try {
+      b = await req.json();
+    } catch {
+      return json({ error: "\u8BF7\u6C42\u683C\u5F0F\u9519\u8BEF\u3002" }, 400);
+    }
+    const newPassword = String(b.newPassword || "");
+    if (newPassword.length < 6) return json({ error: "\u65B0\u5BC6\u7801\u81F3\u5C11\u9700\u8981 6 \u4F4D\u3002" }, 400);
+    if (!equal(await hash(String(b.currentPassword || "")), pw.fingerprint)) return json({ error: "\u5F53\u524D\u5BC6\u7801\u4E0D\u6B63\u786E\u3002" }, 401);
+    const now = Math.floor(Date.now() / 1e3), fp = await hash(newPassword);
+    await e.DB.batch([
+      e.DB.prepare("INSERT INTO panel_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind("password_hash", fp, now),
+      e.DB.prepare("INSERT INTO panel_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind("password_source", "panel", now)
+    ]);
+    return json({ ok: true, message: "\u9762\u677F\u5BC6\u7801\u5DF2\u4FEE\u6539\uFF0C\u6240\u6709\u4F1A\u8BDD\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002" });
+  }
   const stats = await handleAnalytics(req, e, u);
   if (stats) return stats;
   const extra = await handleExtras(req, e, u);
@@ -24696,6 +24995,10 @@ var index_default = { fetch(req, env) {
 }, scheduled(_controller, env, ctx) {
   ctx.waitUntil((async () => {
     await ensureSchema(env.DB);
+    if (!env.KEY_ENCRYPTION_SECRET) {
+      console.error("[Ounerk] KEY_ENCRYPTION_SECRET \u672A\u8BBE\u7F6E\uFF0C\u8DF3\u8FC7\u5B9A\u65F6\u4EFB\u52A1\u3002\u8BF7\u5728 Cloudflare \u4E2D\u8BBE\u7F6E\u8BE5 Secret\u3002");
+      return;
+    }
     await scheduledOciTasks(env);
     await cleanupVncSessions(env).catch(() => {
     });
