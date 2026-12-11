@@ -20882,11 +20882,27 @@ async function tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec) {
   throw new Error(message);
 }
 __name(tryLaunchOnce, "tryLaunchOnce");
-var BLIND_PROBE_FDS = [...FAULT_DOMAINS];
+function blindProbeSchedule(attemptCount, intervalSec) {
+  const interval = Math.max(30, Number(intervalSec) || 60);
+  const gapRounds = Math.max(3, Math.ceil(150 / interval));
+  return {
+    isProbe: attemptCount % gapRounds === gapRounds - 1,
+    fd: FAULT_DOMAINS[Math.floor(attemptCount / gapRounds) % 3],
+    gapRounds,
+    spacingSec: gapRounds * interval
+  };
+}
+__name(blindProbeSchedule, "blindProbeSchedule");
 async function attemptFdsSequentially(fds, attempt) {
   const failures = [];
   for (const fd of fds) {
-    const r = await attempt(fd);
+    let r;
+    try {
+      r = await attempt(fd);
+    } catch (e) {
+      e.priorFdFailures = failures;
+      throw e;
+    }
     if (r.ok) return { ok: true, value: r.value, fd, priorFailures: failures };
     failures.push({ fd, message: r.message });
   }
@@ -21060,13 +21076,14 @@ async function resolveFreshImage(env, c, p2) {
   }
 }
 __name(resolveFreshImage, "resolveFreshImage");
-async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCount, onCapacity, onInfo) {
+async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCount, intervalSec, onCapacity, onInfo) {
   const wait = await launchGateWaitSec(env, c);
   if (wait > 0) throw gatedError(wait);
   const ladder = buildSpecLadder(p2);
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
   const rotationFd = FAULT_DOMAINS[(attemptCount % 3 + 3) % 3];
-  const blindProbe = attemptCount % 10 === 9;
+  const probe = blindProbeSchedule(attemptCount, intervalSec);
+  const blindProbe = probe.isProbe;
   const capacityErrors = [];
   for (const [i, adName] of orderedAds.entries()) {
     let pick = null;
@@ -21086,13 +21103,20 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
         if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\uFF1A" + report.detail + "\uFF0C\u5411" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "\u8F6E\u6362\u6545\u969C\u57DF") + "\u5F00\u673A");
       }
     }
-    if (blind && blindProbe && onInfo) await onInfo("\u515C\u5E95\u76F2\u63A2\uFF1A\u672C\u8F6E\u4E0D\u67E5\u5BB9\u91CF\u62A5\u544A\uFF0C\u4F9D\u6B21\u5C1D\u8BD5\u6545\u969C\u57DF1\u21922\u21923");
-    const fdsToTry = p2.faultDomain ? [String(p2.faultDomain)] : blind && blindProbe ? BLIND_PROBE_FDS : [pick?.faultDomain || rotationFd];
+    if (blind && blindProbe && onInfo) await onInfo("\u515C\u5E95\u76F2\u63A2\uFF1A\u672C\u8F6E\u4E0D\u67E5\u5BB9\u91CF\u62A5\u544A\uFF0C\u76F4\u63A5\u5C1D\u8BD5" + fdShortName(probe.fd) + "\uFF08\u76F2\u63A2\u6309\u6545\u969C\u57DF1\u21922\u21923\u8F6E\u6362\uFF0C\u95F4\u9694\u7EA6 " + probe.spacingSec + " \u79D2\u9632\u9650\u6D41\uFF09");
+    const fdsToTry = p2.faultDomain ? [String(p2.faultDomain)] : blind && blindProbe ? [probe.fd] : [pick?.faultDomain || rotationFd];
     const spec = pick && (pick.ocpus !== ladder[0]?.ocpus || pick.memoryInGBs !== ladder[0]?.memoryInGBs) ? { ocpus: pick.ocpus, memoryInGBs: pick.memoryInGBs } : void 0;
-    const attempt = await attemptFdsSequentially(fdsToTry, async (fd) => {
-      const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec);
-      return r.ok ? { ok: true, value: r.item } : { ok: false, message: r.message };
-    });
+    let attempt;
+    try {
+      attempt = await attemptFdsSequentially(fdsToTry, async (fd) => {
+        const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec);
+        return r.ok ? { ok: true, value: r.item } : { ok: false, message: r.message };
+      });
+    } catch (e) {
+      const prior = e?.priorFdFailures;
+      if (prior?.length && onCapacity) await onCapacity(adName, compressFdCapacityFailures(adName, prior), i, orderedAds.length);
+      throw e;
+    }
     if (attempt.ok) return { item: attempt.value, adName, faultDomain: attempt.fd, specUsed: spec, priorCapacityFds: attempt.priorFailures.map((f) => f.fd) };
     const msg = compressFdCapacityFailures(adName, attempt.failures) + (pick ? "\uFF08\u5BB9\u91CF\u62A5\u544A\u663E\u793A\u6709\u5BB9\u91CF\u4F46\u5F00\u673A\u4ECD\u5BB9\u91CF\u4E0D\u8DB3\uFF09" : "");
     capacityErrors.push(msg);
@@ -22301,7 +22325,7 @@ async function scheduledOciTasks(env) {
         const ads = await resolveLaunchAds(env, c, p2.availabilityDomain, p2.subnetId);
         const freshImage = await resolveFreshImage(env, c, p2);
         const launchPayload = freshImage ? { ...p2, imageId: freshImage } : p2;
-        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (_adName, message) => {
+        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), Number(task.interval_sec || 60), async (_adName, message) => {
           capacityDetails.push(message);
         }, async (message) => {
           await writeTaskLog(env, task.id, task.account_id, "info", message);
