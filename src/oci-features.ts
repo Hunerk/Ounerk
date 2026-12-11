@@ -283,11 +283,16 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
  * 容量不足时换下一个，非容量错误立即抛出。全部容量不足时抛出包含“所有可用域均容量不足”
  * 的错误，供上层按间隔重试或转抢机任务。
  */
-export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>) {
+export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>, opts?: { fdIndex?: number }) {
   const capacityErrors: string[] = [];
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
-  // 任务 payload 显式指定 faultDomain 时只试该故障域；否则每轮随机顺序轮询全部三个故障域。
-  const fixedFds: (string | undefined)[] | null = p.faultDomain ? [String(p.faultDomain)] : null;
+  // 故障域选择：payload 显式指定时只试该故障域；抢机任务每轮只试一个故障域、按尝试次数 1→2→3→1 轮换
+  // （每轮 1 次开机请求，避免短时间内多次请求触发 OCI 429）；即时开机（无 fdIndex）则随机顺序逐个试。
+  const fixedFds: (string | undefined)[] | null = p.faultDomain
+    ? [String(p.faultDomain)]
+    : opts?.fdIndex != null
+      ? [FAULT_DOMAINS[((opts.fdIndex % 3) + 3) % 3] as string]
+      : null;
   for (const [i, adName] of orderedAds.entries()) {
     const fds: (string | undefined)[] = fixedFds || shuffled(FAULT_DOMAINS);
     const adCapacityErrors: string[] = [];
@@ -1446,7 +1451,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         const ads = await resolveLaunchAds(c, p.availabilityDomain, p.subnetId);
         const launched = await launchAcrossAds(env, c, p, "Ounerk-" + task.id.slice(0, 6), ads, async (adName, message, index, total) => {
           await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "；继续尝试下一个可用域" : total > 1 ? "；本轮可用域已试完" : ""));
-        });
+        }, { fdIndex: Number(task.attempt_count || 0) }); // 每轮只试一个故障域：第 1 轮 FD1、第 2 轮 FD2、第 3 轮 FD3、第 4 轮回到 FD1
         result = launched.item;
         await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adShortName(launched.adName) + (launched.faultDomain ? "·" + fdShortName(launched.faultDomain) : "") + " 开机请求成功");
       } else if (task.task_type === "change-ip") {
