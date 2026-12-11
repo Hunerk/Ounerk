@@ -402,7 +402,8 @@ export function buildSpecLadder(p: any): { ocpus: number; memoryInGBs: number }[
 }
 async function checkCapacityReport(c: AccountConfig, p: any, adName: string, ladder: { ocpus: number; memoryInGBs: number }[]) {
   const body = {
-    compartmentId: p.compartmentId || c.compartmentOCID,
+    // 容量报告以租户根 compartment 查询（子 compartment 可能被拒），与 oci-start 的用法一致。
+    compartmentId: c.tenancyOCID,
     availabilityDomain: adName,
     shapeAvailabilities: ladder.map((s) => ({ instanceShape: p.shape, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } })),
   };
@@ -412,8 +413,29 @@ async function checkCapacityReport(c: AccountConfig, p: any, adName: string, lad
     (err as any).throttled = true;
     throw err;
   }
-  if (!x.response.ok) return null; // 报告失败 fail-open，由上层盲发
-  try { return parseCapacityReport(JSON.parse(x.text), ladder); } catch { return null; }
+  if (!x.response.ok) return { picks: null, failure: ociErrorDetail(x) }; // 报告失败 fail-open，由上层盲发并记录原因
+  try { return { picks: parseCapacityReport(JSON.parse(x.text), ladder), failure: "" }; } catch { return { picks: null, failure: "容量报告响应解析失败" }; }
+}
+/** 按 OS 名称/版本解析当前最新可用镜像（参照 oci-helper 每轮动态解析，避免任务存的镜像下线后一直失败）；失败返回 null 用原镜像。 */
+export async function resolveFreshImage(env: FeatureEnv, c: AccountConfig, p: any): Promise<string | null> {
+  const os = String(p.osName || "").trim();
+  if (!os || !p.shape) return null;
+  const ver = String(p.osVersion || "").trim();
+  const key = "image:" + c.tenancyOCID + "|" + (c.region || "") + "|" + p.shape + "|" + os + "|" + ver;
+  const cached = await launchCacheGet(env, key);
+  if (cached) return cached;
+  const q = new URLSearchParams({ compartmentId: c.compartmentOCID, shape: String(p.shape), operatingSystem: os, sortBy: "TIMECREATED", sortOrder: "DESC", limit: "20" });
+  if (ver) q.set("operatingSystemVersion", ver);
+  try {
+    const x = await signedRequest(c, "GET", "/20160918/images?" + q.toString());
+    if (!x.response.ok) return null;
+    const items = JSON.parse(x.text);
+    const list = Array.isArray(items) ? items : items?.items || [];
+    const hit = list.find((i: any) => i?.lifecycleState === "AVAILABLE" && i?.id) || list.find((i: any) => i?.id);
+    if (!hit?.id) return null;
+    await launchCacheSet(env, key, String(hit.id), 6 * 3600);
+    return String(hit.id);
+  } catch { return null; }
 }
 /**
  * 抢机任务的容量门控开机：每轮先查容量报告，向报告显示有容量的故障域开机（规格阶梯选最大可用规格）；
@@ -431,14 +453,16 @@ export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, 
     let pick: CapacityPick | null = null;
     let blind = blindProbe || !!p.faultDomain;
     if (!blind) {
-      const picks = await checkCapacityReport(c, p, adName, ladder);
-      if (picks === null) blind = true;
-      else if (!picks.length) {
+      const report = await checkCapacityReport(c, p, adName, ladder);
+      if (report.picks === null) {
+        blind = true;
+        if (onInfo) await onInfo("容量报告查询失败（" + report.failure + "），本轮回退故障域轮换盲发");
+      } else if (!report.picks.length) {
         const msg = "容量报告：可用域 " + adShortName(adName) + " 故障域 1/2/3 均无容量（本轮未发开机请求）";
         capacityErrors.push(msg);
         if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
         continue;
-      } else pick = picks[0] as CapacityPick;
+      } else pick = report.picks[0] as CapacityPick;
     }
     if (blind && blindProbe && onInfo) await onInfo("兜底盲探：本轮不查容量报告，按故障域轮换直接尝试");
     const fd = p.faultDomain ? String(p.faultDomain) : pick?.faultDomain || rotationFd;
@@ -751,7 +775,8 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         try {
           // availabilityDomain 为 __ALL__ 时按顺序轮询全部可用域；指定单个 AD 时只试该 AD。
           const ads = await resolveLaunchAds(env, c, b.availabilityDomain, b.subnetId);
-          const launched = await launchAcrossAds(env, c, b, "Ounerk-instance", ads);
+          const freshImage = await resolveFreshImage(env, c, b);
+          const launched = await launchAcrossAds(env, c, freshImage ? { ...b, imageId: freshImage } : b, "Ounerk-instance", ads);
           await audit(env, "INSTANCE_CREATE", launched.item.id, { shape: b.shape, displayName: b.displayName, availabilityDomain: launched.adName });
           return fjson({ item: launched.item, availabilityDomain: launched.adName }, 202);
         } catch (e) { return fjson({ error: errText(e) }, 502); }
@@ -1544,7 +1569,7 @@ async function runMonitoringRules(env: FeatureEnv) {
   }
 }
 export async function scheduledOciTasks(env: FeatureEnv) {
-  const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count,throttle_streak FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5")
+  const due = await env.DB.prepare("SELECT id,account_id,task_type,payload_json,attempt_count,interval_sec,target_count,success_count,throttle_streak,next_run_at FROM tasks WHERE status='running' AND next_run_at<=? AND (locked_until IS NULL OR locked_until<?) ORDER BY next_run_at LIMIT 5")
     .bind(nowSec(), nowSec()).all<any>();
   for (const task of due.results || []) {
     try {
@@ -1575,8 +1600,11 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       if (task.task_type === "launch") {
         // 尊重任务的可用域选择：指定单个 AD 时只试该 AD；__ALL__（或旧任务未指定）时按 AD 顺序轮询全部可用域。
         const ads = await resolveLaunchAds(env, c, p.availabilityDomain, p.subnetId);
+        // 镜像动态解析：任务存了 OS 信息时用当前最新可用镜像，避免镜像下线后一直失败。
+        const freshImage = await resolveFreshImage(env, c, p);
+        const launchPayload = freshImage ? { ...p, imageId: freshImage } : p;
         // 容量报告门控：先查报告再决定是否发开机请求；报告选池失败时回退故障域 1→2→3 轮换盲发。
-        const launched = await launchWithCapacityGate(env, c, p, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (adName, message, index, total) => {
+        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (adName, message, index, total) => {
           await writeTaskLog(env, task.id, task.account_id, "warn", message + (index < total - 1 ? "；继续尝试下一个可用域" : total > 1 ? "；本轮可用域已试完" : ""));
         }, async (message) => { await writeTaskLog(env, task.id, task.account_id, "info", message); });
         result = launched.item;
@@ -1610,8 +1638,10 @@ export async function scheduledOciTasks(env: FeatureEnv) {
           .bind(count, "任务完成", nowSec(), task.id).run();
         await notifyTelegram(env, "Ounerk 任务完成：" + task.task_type + "（" + task.id + "）").catch(() => false);
       } else {
+        // 固定速率排程：下次执行 = 本轮计划时间 + 间隔（不随执行耗时漂移），过近时至少留 15 秒。
+        const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + Number(task.interval_sec || 60));
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?")
-          .bind(count, nowSec()+Number(task.interval_sec || 60), "本轮成功", nowSec(), task.id).run();
+          .bind(count, nextAt, "本轮成功", nowSec(), task.id).run();
       }
     } catch (e) {
       // 开机闸门顺延不算一次尝试：只推迟下次执行，不增加尝试次数、不动限流计数。
@@ -1633,8 +1663,10 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 抢机容量错误已在轮询时逐可用域记过详情，这里只记一行汇总，避免同一尝试出现两条重复日志；任务 last_error 仍保留完整详情
       const logMessage = capacity && (e as any)?.capacityDetailLogged ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试" : message + (throttled && streak > 1 ? "（连续限流第 " + streak + " 次，" + backoff + " 秒后重试）" : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
+      // 固定速率排程：下次执行 = 本轮计划时间 + 退避（Cron 每半分钟调度，到点后的第一个半分钟执行），过近时至少留 15 秒。
+      const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?")
-        .bind(permanent ? "failed" : "running", attempts, nowSec()+backoff, message, capacity ? "容量不足，稍后自动重试" : throttled ? "OCI 限流（429），" + backoff + " 秒后重试" : "执行失败，" + backoff + " 秒后重试", streak, nowSec(), task.id).run();
+        .bind(permanent ? "failed" : "running", attempts, nextAt, message, capacity ? "容量不足，稍后自动重试" : throttled ? "OCI 限流（429），" + backoff + " 秒后重试" : "执行失败，" + backoff + " 秒后重试", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk 任务失败：" + message).catch(() => false);
     }
   }

@@ -492,7 +492,7 @@ export async function launchDialog(prefill = {}) {
   S.ocpus = inp(prefill.ocpus || 4, "number"); S.mem = inp(prefill.memoryInGBs || 24, "number");
   S.boot = inp(prefill.bootVolumeSizeInGBs || 50, "number");
   S.dayGap = inp(prefill.dayGap || "", "text", "例如 1-8，留空全天");
-  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "全部镜像（含自定义）"]], editing ? "" : "Canonical Ubuntu");
+  S.os = sel([["Canonical Ubuntu", "Ubuntu"], ["Oracle Linux", "Oracle Linux"], ["Oracle Autonomous Linux", "Autonomous Linux"], ["CentOS", "CentOS"], ["", "全部镜像（含自定义）"]], editing ? (prefill.osName || "") : "Canonical Ubuntu");
   S.image = h("select", null);
   S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
   const login = loginConfig({ ...prefill, nameForKey: S.name.value }, { keepPassword: editing && !!prefill.hasRootPassword });
@@ -604,7 +604,8 @@ export async function launchDialog(prefill = {}) {
         const cred = login.collect();
         const payload = { availabilityDomain: S.ad.value, shape: S.shape.value, imageId: S.image.value, subnetId: S.subnet.value, displayName: S.name.value.trim(),
           bootVolumeSizeInGBs: Number(S.boot.value), ...cred, dayGap: S.dayGap.value.trim(),
-          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked, specLadder: S.ladder.checked };
+          assignPublicIp: S.pub.checked, assignIpv6: S.ipv6.checked, specLadder: S.ladder.checked,
+          osName: S.os.value || "", osVersion: (S.image.selectedOptions?.[0]?.textContent || "").match(/(\d{2}\.\d{2})/)?.[1] || "" };
         if (!payload.displayName) throw new Error("请输入实例名称");
         if (!payload.availabilityDomain || !payload.shape) throw new Error("请选择可用域和 Shape");
         if (!payload.imageId || !payload.subnetId) throw new Error("请选择镜像与子网");
@@ -782,14 +783,27 @@ export async function tasks(box) {
       h("span", { style: "flex:1" }), refreshBtn,
       h("button", { class: "btn", onclick: () => openLogs({ title: "实时日志", showTask: true }) }, h("span", { class: "btn-ic", html: LOG_SVG }), "实时日志"), newBtn),
     tabsBar, statusLine, grid, pager,
-    h("p", { class: "muted small", style: "margin-top:14px" }, "任务由 Worker 的 Cron 每分钟调度（间隔 ≤30 秒的任务每分钟尝试 2 次）。容量不足（Out of host capacity）时会按设定间隔持续重试，直到成功或手动停止。"));
+    h("p", { class: "muted small", style: "margin-top:14px" }, "任务由 Worker 的 Cron 调度，每半分钟检查一次到期任务：到「下次执行」时间后的半分钟内执行，执行后本页自动刷新。容量不足（Out of host capacity）时按设定间隔持续重试，直到成功或手动停止。"));
 
   const updateRefreshBtn = () => { refreshBtn.disabled = loading; mount(refreshBtn, loading ? h("span", { class: "spin" }) : h("span", { class: "btn-ic", html: REFRESH_SVG }), loading ? "刷新中…" : "刷新"); };
   // 数据签名：覆盖卡片上会变的内容（状态/进度/尝试次数/消息/下次时间/摘要），签名不变则不重渲染。
   const sigOf = (items) => JSON.stringify(items.map((r) => [r.id, r.status, r.success_count, r.attempt_count, r.target_count, r.interval_sec, r.next_run_at, r.last_message, r.last_error, r.updated_at, JSON.stringify(r.summary || {})]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
-  // 自动检查间隔 = 当前视图运行中任务的最小抢机间隔（如 128s）；无运行中任务则不自动检查。
+  // 自动检查按「下次执行」时间排程：Worker 每半分钟调度，预计执行时刻 = 不早于下次执行时间的下一个半分钟；
+  // 到预计时刻后立刻检查，数据还没变（执行中）时每 5 秒追赶几次，变了就按新的下次执行时间排下一次。
   const pollInterval = () => { const ivs = filtered().filter((r) => r.status === "running").map((r) => Number(r.interval_sec) || 0).filter((v) => v > 0); return ivs.length ? Math.max(30, Math.min(...ivs)) : 0; };
-  const schedulePoll = () => { clearTimeout(pollTimer); const iv = pollInterval(); if (alive && iv > 0) pollTimer = setTimeout(() => { if (document.hidden) schedulePoll(); else load({ poll: true }); }, iv * 1000); };
+  let fastRetries = 0;
+  const schedulePoll = () => {
+    clearTimeout(pollTimer);
+    if (!alive) return;
+    const dues = filtered().filter((r) => r.status === "running").map((r) => Number(r.next_run_at) || 0).filter((v) => v > 0);
+    if (!dues.length) return;
+    const execAt = Math.ceil(Math.min(...dues) / 30) * 30;
+    const now = Math.floor(Date.now() / 1000);
+    let delay;
+    if (now < execAt) { delay = execAt - now + 4; fastRetries = 0; }
+    else { delay = fastRetries < 6 ? 5 : Math.max(15, pollInterval() || 30); fastRetries++; }
+    pollTimer = setTimeout(() => { if (document.hidden) schedulePoll(); else load({ poll: true }); }, delay * 1000);
+  };
   const onVisible = () => { if (alive && !document.hidden && pollInterval() > 0) load({ poll: true }); };
   document.addEventListener("visibilitychange", onVisible);
   const load = async ({ manual = false, poll = false } = {}) => {
@@ -921,7 +935,7 @@ export async function tasks(box) {
     const runningOnPage = list.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE).filter((r) => r.status === "running").length;
     const iv = pollInterval();
     statusLine.textContent = !initialized ? (loadError ? "加载失败：" + loadError : "加载中…")
-      : "本页 " + runningOnPage + " 个运行中 · 共 " + list.length + " 个任务 · " + (iv > 0 ? "每 " + iv + "s 自动检查 · " : "无运行中任务 · ") + "上次检查 " + fmtClock(lastCheck || lastRefresh);
+      : "本页 " + runningOnPage + " 个运行中 · 共 " + list.length + " 个任务 · " + (iv > 0 ? "下次执行后自动刷新 · " : "无运行中任务 · ") + "上次检查 " + fmtClock(lastCheck || lastRefresh);
   };
   const render = () => {
     // 账号列表未变化时不重建下拉选项，避免刷新时打断正在打开的下拉框。
