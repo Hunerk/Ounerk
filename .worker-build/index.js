@@ -20885,11 +20885,6 @@ async function tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec) {
   throw new Error(message);
 }
 __name(tryLaunchOnce, "tryLaunchOnce");
-var BLIND_MIN_SPACING_SEC = 90;
-function blindSpacingOk(lastLaunchAtSec, now, minSpacingSec = BLIND_MIN_SPACING_SEC) {
-  return !lastLaunchAtSec || now - lastLaunchAtSec >= minSpacingSec;
-}
-__name(blindSpacingOk, "blindSpacingOk");
 async function attemptFdsSequentially(fds, attempt) {
   const failures = [];
   for (const fd of fds) {
@@ -20963,64 +20958,6 @@ async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) 
   throw err;
 }
 __name(launchAcrossAds, "launchAcrossAds");
-var CAPACITY_NEGATIVE = /* @__PURE__ */ new Set(["OUT_OF_HOST_CAPACITY", "OUT_OF_CAPACITY", "HARDWARE_NOT_SUPPORTED", "SERVICE_LIMIT_EXCEEDED"]);
-function parseCapacityReport(json2, ladder) {
-  const entries = Array.isArray(json2?.shapeAvailabilities) ? json2.shapeAvailabilities : [];
-  const picks = [];
-  for (const e of entries) {
-    const status = String(e?.availabilityStatus || "").toUpperCase();
-    const count = Number(e?.availableCount || 0);
-    const available = status === "AVAILABLE" || count > 0 && !CAPACITY_NEGATIVE.has(status);
-    if (!available) continue;
-    const cfg = e?.instanceShapeConfig || {};
-    const ocpus = Number(cfg.ocpus || ladder[0]?.ocpus || 1);
-    const memoryInGBs = Number(cfg.memoryInGBs || ladder[0]?.memoryInGBs || 6);
-    picks.push({ faultDomain: e?.faultDomain ? String(e.faultDomain) : void 0, ocpus, memoryInGBs, availableCount: count });
-  }
-  const rank = /* @__PURE__ */ __name((pk) => {
-    const idx = ladder.findIndex((s) => s.ocpus === pk.ocpus && s.memoryInGBs === pk.memoryInGBs);
-    return idx < 0 ? ladder.length : idx;
-  }, "rank");
-  return picks.sort((a, b) => rank(a) - rank(b) || b.availableCount - a.availableCount);
-}
-__name(parseCapacityReport, "parseCapacityReport");
-function summarizeCapacityReport(json2) {
-  const entries = Array.isArray(json2?.shapeAvailabilities) ? json2.shapeAvailabilities : [];
-  if (!entries.length) return "\u62A5\u544A\u65E0\u6761\u76EE";
-  const groups = /* @__PURE__ */ new Map();
-  for (const e of entries) {
-    const status = String(e?.availabilityStatus || "").toUpperCase();
-    const count = Number(e?.availableCount || 0);
-    const cat2 = status === "AVAILABLE" || count > 0 && !CAPACITY_NEGATIVE.has(status) ? "avail" : status === "HARDWARE_NOT_SUPPORTED" ? "hw" : CAPACITY_NEGATIVE.has(status) ? "none" : "other";
-    const cfg = e?.instanceShapeConfig || {};
-    const specKey = (cfg.ocpus || "") + "/" + (cfg.memoryInGBs || "");
-    const fdNum = e?.faultDomain ? Number(String(e.faultDomain).match(/(\d+)$/)?.[1]) || null : null;
-    if (!groups.has(specKey)) groups.set(specKey, { specLabel: cfg.ocpus ? cfg.ocpus + "C/" + cfg.memoryInGBs + "G" : "", items: [] });
-    groups.get(specKey).items.push({ fd: fdNum, cat: cat2, count, raw: status });
-  }
-  const labelOf = /* @__PURE__ */ __name((it) => it.cat === "avail" ? "\u6709\u5BB9\u91CF\uFF08\u53EF\u7528\u6570 " + it.count + "\uFF09" : it.cat === "hw" ? "\u786C\u4EF6\u4E0D\u652F\u6301" : it.cat === "none" ? "\u65E0\u5BB9\u91CF" : "\u72B6\u6001 " + (it.raw || "\u672A\u77E5"), "labelOf");
-  const renderGroup = /* @__PURE__ */ __name((items) => {
-    const sorted = [...items].sort((a, b) => (a.fd ?? 99) - (b.fd ?? 99));
-    const parts = [];
-    let i = 0;
-    while (i < sorted.length) {
-      const first = sorted[i];
-      if (first.fd === null) {
-        parts.push("\u5168\u90E8\u6545\u969C\u57DF" + labelOf(first));
-        i++;
-        continue;
-      }
-      let j = i;
-      while (j + 1 < sorted.length && sorted[j + 1].fd === sorted[j].fd + 1 && sorted[j + 1].cat === first.cat && (first.cat !== "avail" || sorted[j + 1].count === first.count) && (first.cat !== "other" || sorted[j + 1].raw === first.raw)) j++;
-      parts.push(j > i ? "\u6545\u969C\u57DF" + first.fd + "-" + sorted[j].fd + "\u5747" + labelOf(first) : "\u6545\u969C\u57DF" + first.fd + labelOf(first));
-      i = j + 1;
-    }
-    return parts.join(" \xB7 ");
-  }, "renderGroup");
-  const multiSpec = groups.size > 1;
-  return [...groups.values()].map((g) => (multiSpec && g.specLabel ? g.specLabel + "\uFF1A" : "") + renderGroup(g.items)).join(" \xB7 ");
-}
-__name(summarizeCapacityReport, "summarizeCapacityReport");
 function buildSpecLadder(p2) {
   const shape = String(p2.shape || "");
   if (/E2\.1\.Micro$/i.test(shape)) return [{ ocpus: 1, memoryInGBs: 1 }];
@@ -21032,34 +20969,6 @@ function buildSpecLadder(p2) {
   return ladder.sort((a, b) => b.ocpus - a.ocpus || b.memoryInGBs - a.memoryInGBs);
 }
 __name(buildSpecLadder, "buildSpecLadder");
-async function checkCapacityReport(c, p2, adName, ladder) {
-  const body = {
-    // 容量报告以租户根 compartment 查询（子 compartment 可能被拒），与 oci-start 的用法一致。
-    compartmentId: c.tenancyOCID,
-    availabilityDomain: adName,
-    // 逐故障域查询：不带 faultDomain 时 OCI 只返回聚合条目，无法判断哪个故障域有容量。
-    shapeAvailabilities: ladder.flatMap((s) => FAULT_DOMAINS.map((fd) => s.omitConfig ? { instanceShape: p2.shape, faultDomain: fd } : { instanceShape: p2.shape, faultDomain: fd, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } }))
-  };
-  let x;
-  try {
-    x = await signedRequest(c, "POST", "/20160918/computeCapacityReports", JSON.stringify(body));
-  } catch (e) {
-    return { picks: null, failure: errText(e), detail: "" };
-  }
-  if (x.response.status === 429 || isThrottledError(x.text)) {
-    const err = new Error("\u5BB9\u91CF\u62A5\u544A\u8BF7\u6C42\u88AB OCI \u9650\u6D41\uFF08429\uFF09\uFF1A" + ociErrorDetail(x));
-    err.throttled = true;
-    throw err;
-  }
-  if (!x.response.ok) return { picks: null, failure: ociErrorDetail(x), detail: "" };
-  try {
-    const json2 = JSON.parse(x.text);
-    return { picks: parseCapacityReport(json2, ladder), failure: "", detail: summarizeCapacityReport(json2) };
-  } catch {
-    return { picks: null, failure: "\u5BB9\u91CF\u62A5\u544A\u54CD\u5E94\u89E3\u6790\u5931\u8D25", detail: "" };
-  }
-}
-__name(checkCapacityReport, "checkCapacityReport");
 async function resolveFreshImage(env, c, p2) {
   const os = String(p2.osName || "").trim();
   if (!os || !p2.shape) return null;
@@ -21083,38 +20992,28 @@ async function resolveFreshImage(env, c, p2) {
   }
 }
 __name(resolveFreshImage, "resolveFreshImage");
-async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCount, intervalSec, onCapacity, onInfo) {
+function blindRotation(attemptCount, ladder, fixedFd) {
+  const n = Math.max(1, ladder.length);
+  const a = (attemptCount % (3 * n) + 3 * n) % (3 * n);
+  const specIndex = fixedFd ? (attemptCount % n + n) % n : a % n;
+  const faultDomain = fixedFd || FAULT_DOMAINS[Math.floor(a / n) % 3];
+  const picked = ladder[specIndex];
+  const spec = picked && !picked.omitConfig ? { ocpus: picked.ocpus, memoryInGBs: picked.memoryInGBs } : void 0;
+  return { faultDomain, spec, specUsed: specIndex > 0 ? spec : void 0 };
+}
+__name(blindRotation, "blindRotation");
+async function launchBlindRotation(env, c, p2, fallbackName, ads, attemptCount, onCapacity) {
   const wait = await launchGateWaitSec(env, c);
   if (wait > 0) throw gatedError(wait);
   const ladder = buildSpecLadder(p2);
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
-  const rotationFd = FAULT_DOMAINS[(attemptCount % 3 + 3) % 3];
+  const rot = blindRotation(attemptCount, ladder, p2.faultDomain ? String(p2.faultDomain) : void 0);
   const capacityErrors = [];
   for (const [i, adName] of orderedAds.entries()) {
-    let pick = null;
-    if (!p2.faultDomain) {
-      const report = await checkCapacityReport(c, p2, adName, ladder);
-      if (report.picks === null) {
-        if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\u67E5\u8BE2\u5931\u8D25\uFF08" + report.failure + "\uFF09\uFF0C\u672C\u8F6E\u56DE\u9000" + fdShortName(rotationFd) + "\u76F2\u53D1");
-      } else if (!report.picks.length) {
-        if (!blindSpacingOk(await lastLaunchAt(env, c), nowSec())) {
-          const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A" + adShortName(adName) + " " + report.detail + "\uFF0C\u8DDD\u4E0A\u6B21\u5F00\u673A\u4E0D\u8DB3 " + BLIND_MIN_SPACING_SEC + " \u79D2\u672C\u8F6E\u672A\u76F2\u63A2";
-          capacityErrors.push(msg2);
-          if (onCapacity) await onCapacity(adName, msg2, i, orderedAds.length);
-          continue;
-        }
-        if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\uFF1A" + adShortName(adName) + " " + report.detail + "\uFF0C\u515C\u5E95\u76F2\u63A2" + fdShortName(rotationFd));
-      } else {
-        pick = report.picks[0];
-        if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\uFF1A" + report.detail + "\uFF0C\u5411" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "\u8F6E\u6362\u6545\u969C\u57DF") + "\u5F00\u673A");
-      }
-    }
-    const fdsToTry = p2.faultDomain ? [String(p2.faultDomain)] : [pick?.faultDomain || rotationFd];
-    const spec = pick && (pick.ocpus !== ladder[0]?.ocpus || pick.memoryInGBs !== ladder[0]?.memoryInGBs) ? { ocpus: pick.ocpus, memoryInGBs: pick.memoryInGBs } : void 0;
     let attempt;
     try {
-      attempt = await attemptFdsSequentially(fdsToTry, async (fd) => {
-        const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec);
+      attempt = await attemptFdsSequentially([rot.faultDomain], async (fd) => {
+        const r = await tryLaunchOnce(env, c, p2, fallbackName, adName, fd, rot.spec);
         return r.ok ? { ok: true, value: r.item } : { ok: false, message: r.message };
       });
     } catch (e) {
@@ -21122,8 +21021,8 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
       if (prior?.length && onCapacity) await onCapacity(adName, compressFdCapacityFailures(adName, prior), i, orderedAds.length);
       throw e;
     }
-    if (attempt.ok) return { item: attempt.value, adName, faultDomain: attempt.fd, specUsed: spec, priorCapacityFds: attempt.priorFailures.map((f) => f.fd) };
-    const msg = compressFdCapacityFailures(adName, attempt.failures) + (pick ? "\uFF08\u5BB9\u91CF\u62A5\u544A\u663E\u793A\u6709\u5BB9\u91CF\u4F46\u5F00\u673A\u4ECD\u5BB9\u91CF\u4E0D\u8DB3\uFF09" : "");
+    if (attempt.ok) return { item: attempt.value, adName, faultDomain: attempt.fd, specUsed: rot.specUsed, priorCapacityFds: attempt.priorFailures.map((f) => f.fd) };
+    const msg = compressFdCapacityFailures(adName, attempt.failures);
     capacityErrors.push(msg);
     if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
   }
@@ -21132,7 +21031,7 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
   if (onCapacity) err.capacityDetailLogged = true;
   throw err;
 }
-__name(launchWithCapacityGate, "launchWithCapacityGate");
+__name(launchBlindRotation, "launchBlindRotation");
 async function writeTaskLog(env, taskId, accountId, level, message, detail) {
   await env.DB.prepare("INSERT INTO task_logs(task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?)").bind(taskId, accountId, level, message, detail || null, nowSec()).run();
 }
@@ -21400,7 +21299,7 @@ async function changeIPv4(env, c, iid, reservedId, cidrs, opts) {
     }
     throw new Error("\u7ED1\u5B9A\u9884\u7559 IP \u5931\u8D25\uFF1A\u65E7\u516C\u7F51 IP \u5C1A\u672A\u89E3\u9664\u5B8C\u6210\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
   }
-  const maxTries = Math.max(1, opts?.maxTries ?? (cidrs?.length ? 3 : 1));
+  const maxTries = Math.max(1, opts?.maxTries ?? (cidrs?.length ? 2 : 1));
   let lastIp = "";
   for (let attempt = 1; attempt <= maxTries; attempt++) {
     await detachPublicIp(c, priv.id);
@@ -21919,7 +21818,7 @@ async function handleOciFeatures(req, env) {
         }
         if (sub === "change-ip" && req.method === "POST") {
           const b = await req.json();
-          const r = await changeIPv4(env, c, instanceId, b.reservedIpId, b.cidrList, { maxTries: 3 });
+          const r = await changeIPv4(env, c, instanceId, b.reservedIpId, b.cidrList, { maxTries: 2 });
           await audit(env, "INSTANCE_CHANGE_IPV4", instanceId, r);
           if (b.dnsRecord) {
             const token2 = await secretGet(env, "cloudflare.api_token");
@@ -22512,10 +22411,8 @@ async function scheduledOciTasks(env) {
         const ads = await resolveLaunchAds(env, c, p2.availabilityDomain, p2.subnetId);
         const freshImage = await resolveFreshImage(env, c, p2);
         const launchPayload = freshImage ? { ...p2, imageId: freshImage } : p2;
-        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), Number(task.interval_sec || 60), async (_adName, message) => {
+        const launched = await launchBlindRotation(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (_adName, message) => {
           capacityDetails.push(message);
-        }, async (message) => {
-          await writeTaskLog(env, task.id, task.account_id, "info", message);
         });
         result = launched.item;
         launchMeta = launched;
@@ -23918,7 +23815,7 @@ async function boot() {
 boot();
 window.__reloadAccounts = async () => { await loadAccounts(); window.__refreshAccountSelect?.(); };
 export { toast, fail };
-`, "type": "text/javascript; charset=utf-8" }, "js/core.js": { "body": '// Ounerk \u524D\u7AEF\u6838\u5FC3\uFF1AAPI\u3001DOM \u6784\u9020\u3001\u5F39\u7A97\u3001\u8868\u5355\u3001\u8868\u683C\u3002\u65E0\u6784\u5EFA\u6B65\u9AA4\uFF0C\u539F\u751F ES Module\u3002\nexport const store = {\n  get accountId() { return localStorage.getItem("ounerk.account") || ""; },\n  set accountId(v) { localStorage.setItem("ounerk.account", v || ""); },\n  accounts: []\n};\n\nconst csrf = () => { const m = document.cookie.match(/(?:^|; )ounerk_csrf=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; };\n\nexport async function api(path, method = "GET", data) {\n  const headers = {};\n  if (data !== undefined) headers["content-type"] = "application/json";\n  if (method !== "GET") headers["X-CSRF-Token"] = csrf();\n  const r = await fetch(path, { method, headers, credentials: "same-origin", body: data === undefined ? undefined : JSON.stringify(data) });\n  let d = {};\n  try { d = await r.json(); } catch { /* \u975E JSON */ }\n  if (r.status === 401 && !path.startsWith("/api/auth/")) { location.reload(); }\n  if (!r.ok) throw new Error(d.error || "\u8BF7\u6C42\u5931\u8D25 " + r.status);\n  return d;\n}\n\nexport function h(tag, props, ...kids) {\n  const el = document.createElement(tag);\n  for (const [k, v] of Object.entries(props || {})) {\n    if (v === undefined || v === null || v === false) continue;\n    if (k === "class") el.className = v;\n    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);\n    else if (k === "value") el.value = v;\n    else if (k === "html") el.innerHTML = v;\n    else if (v === true) el.setAttribute(k, "");\n    else el.setAttribute(k, v);\n  }\n  const add = (c) => {\n    if (c === null || c === undefined || c === false) return;\n    if (Array.isArray(c)) c.forEach(add);\n    else el.append(c.nodeType ? c : document.createTextNode(String(c)));\n  };\n  kids.forEach(add);\n  return el;\n}\nexport const $ = (s, r = document) => r.querySelector(s);\nexport const mount = (el, ...kids) => { el.replaceChildren(); kids.flat().forEach((k) => k && el.append(k)); };\n\nexport function toast(msg, type = "") {\n  let box = $("#toasts");\n  if (!box) { box = h("div", { id: "toasts" }); document.body.append(box); }\n  const t = h("div", { class: "toast " + type }, msg);\n  box.append(t);\n  setTimeout(() => t.remove(), type === "err" ? 7000 : 3200);\n}\nexport const fail = (e) => toast(e instanceof Error ? e.message : String(e), "err");\n\n/** \u5305\u88C5\u6309\u94AE\u70B9\u51FB\uFF1A\u6267\u884C\u671F\u95F4\u7981\u7528\uFF0C\u9519\u8BEF\u81EA\u52A8\u63D0\u793A\u3002 */\nexport function act(fn, { ok } = {}) {\n  return async (ev) => {\n    const b = ev?.currentTarget; if (b) b.disabled = true;\n    try { const r = await fn(ev); if (ok) toast(typeof ok === "function" ? ok(r) : ok, "ok"); return r; }\n    catch (e) { fail(e); }\n    finally { if (b) b.disabled = false; }\n  };\n}\n\nexport function modal({ title, body, actions = [], size = "", onClose }) {\n  const ovl = h("div", { class: "ovl" });\n  const close = () => { ovl.remove(); onClose && onClose(); };\n  const dlg = h("div", { class: "dlg " + size },\n    h("header", null, h("span", null, title), h("button", { class: "btn sm", onclick: close }, "\u2715")),\n    h("div", { class: "bd" }, body),\n    actions.length ? h("footer", null, actions.map((a) => h("button", { class: "btn " + (a.cls || ""), onclick: async (ev) => { ev.currentTarget.disabled = true; try { await a.run(close); } catch (e) { fail(e); } finally { ev.currentTarget.disabled = false; } } }, a.label))) : null);\n  ovl.append(dlg);\n  ovl.addEventListener("mousedown", (e) => { if (e.target === ovl && !size.includes("keep")) { /* \u70B9\u51FB\u906E\u7F69\u4E0D\u5173\u95ED\uFF0C\u907F\u514D\u8BEF\u89E6\u4E22\u5931\u8868\u5355 */ } });\n  document.body.append(ovl);\n  return { close, el: dlg };\n}\n\nexport function confirmBox(msg, { danger = true, label = "\u786E\u8BA4" } = {}) {\n  return new Promise((resolve) => {\n    let done = false;\n    const m = modal({ title: "\u8BF7\u786E\u8BA4", body: h("p", { style: "white-space:pre-wrap" }, msg), onClose: () => { if (!done) resolve(false); },\n      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(false); c(); } }, { label, cls: danger ? "dan" : "pri", run: (c) => { done = true; resolve(true); c(); } }] });\n    return m;\n  });\n}\n\n/** fields: {name,label,type(text|password|number|select|textarea|checkbox|cidr),value,options:[[v,l]],placeholder,hint,full,required,region(cidr \u7528)} */\nexport function formDialog(title, fields, { submit = "\u786E\u5B9A", size = "", extra } = {}) {\n  return new Promise((resolve) => {\n    let done = false;\n    const inputs = {};\n    const rows = fields.map((f) => {\n      let el;\n      if (f.type === "select") el = h("select", null, (f.options || []).map(([v, l]) => h("option", { value: v, selected: String(v) === String(f.value ?? "") }, l)));\n      else if (f.type === "textarea") el = h("textarea", { placeholder: f.placeholder || "", value: f.value ?? "" });\n      else if (f.type === "checkbox") { el = h("input", { type: "checkbox" }); el.checked = !!f.value; }\n      else if (f.type === "cidr") {\n        // \u76EE\u6807 CIDR \u9009\u62E9\u5668\uFF1A\u5DF2\u9009\u7F51\u6BB5\u4EE5\u6807\u7B7E\u663E\u793A\uFF0C\u4E0B\u62C9\u4ECE\u8BE5\u533A\u57DF OCI \u5B98\u65B9\u7F51\u6BB5\u4E2D\u9009\u62E9\uFF0C\u4E5F\u53EF\u624B\u52A8\u6DFB\u52A0\u81EA\u5B9A\u4E49\u7F51\u6BB5\u3002\n        const selected = [...(f.value || [])];\n        let options = [], loading = true;\n        const chips = h("div", { class: "cidr-chips" });\n        const sel = h("select", null);\n        const custom = h("input", { type: "text", placeholder: "\u81EA\u5B9A\u4E49 CIDR\uFF0C\u5982 140.238.0.0/16", autocomplete: "off" });\n        const addBtn = h("button", { type: "button", class: "btn sm" }, "\u6DFB\u52A0");\n        const render = () => {\n          mount(chips, selected.length\n            ? selected.map((c) => h("span", { class: "cidr-chip" }, c, h("button", { type: "button", title: "\u79FB\u9664", onclick: () => { const i = selected.indexOf(c); if (i >= 0) selected.splice(i, 1); render(); } }, "\xD7")))\n            : h("span", { class: "small muted" }, "\u672A\u9009\u62E9\uFF08\u4EFB\u610F\u7F51\u6BB5\uFF09"));\n          sel.disabled = loading;\n          mount(sel, h("option", { value: "" }, loading ? "\u52A0\u8F7D OCI \u7F51\u6BB5\u2026" : options.length ? "\u4ECE\u8BE5\u533A\u57DF\u652F\u6301\u7684\u7F51\u6BB5\u4E2D\u9009\u62E9" : "\u6682\u65E0\u53EF\u9009\u7F51\u6BB5\uFF08\u53EF\u624B\u52A8\u6DFB\u52A0\uFF09"),\n            options.filter((c) => !selected.includes(c)).map((c) => h("option", { value: c }, c)));\n          sel.value = "";\n        };\n        sel.addEventListener("change", () => { if (sel.value && !selected.includes(sel.value)) selected.push(sel.value); render(); });\n        const addCustom = () => {\n          const v = custom.value.trim();\n          if (!v) return;\n          if (!/^\\d{1,3}(\\.\\d{1,3}){3}\\/\\d{1,2}$/.test(v)) { toast("CIDR \u683C\u5F0F\u4E0D\u6B63\u786E\uFF0C\u5982 140.238.0.0/16", "err"); return; }\n          if (!selected.includes(v)) selected.push(v);\n          custom.value = ""; render();\n        };\n        addBtn.addEventListener("click", addCustom);\n        custom.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addCustom(); } });\n        api("/api/oci-cidrs?region=" + encodeURIComponent(f.region || ""))\n          .then((d) => { options = [...new Set((d.items || []).map((x) => x.cidr).filter(Boolean))]; })\n          .catch(() => { options = []; })\n          .finally(() => { loading = false; render(); });\n        el = h("div", { class: "cidr-picker" }, chips, sel, h("div", { class: "row" }, custom, addBtn));\n        inputs[f.name] = { get value() { return [...selected]; } };\n        render();\n        return h("label", { class: "f full" }, h("span", null, f.label), el, f.hint ? h("span", { class: "small" }, f.hint) : null);\n      }\n      else el = h("input", { type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "", autocomplete: "off", step: f.step });\n      inputs[f.name] = el;\n      return h("label", { class: "f " + (f.full || f.type === "textarea" ? "full" : "") },\n        f.type === "checkbox" ? h("div", { class: "row" }, el, h("b", null, f.label)) : h("span", null, f.label + (f.required ? " *" : "")),\n        f.type === "checkbox" ? null : el, f.hint ? h("span", { class: "small" }, f.hint) : null);\n    });\n    const collect = () => {\n      const out = {};\n      for (const f of fields) {\n        const el = inputs[f.name];\n        out[f.name] = f.type === "checkbox" ? el.checked : f.type === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value;\n        if (f.required && (out[f.name] === "" || out[f.name] === undefined)) throw new Error("\u8BF7\u586B\u5199\uFF1A" + f.label);\n      }\n      return out;\n    };\n    modal({ title, size, body: h("div", null, h("div", { class: "fgrid" }, rows), extra ? extra(inputs) : null),\n      onClose: () => { if (!done) resolve(null); },\n      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(null); c(); } },\n        { label: submit, cls: "pri", run: (c) => { const v = collect(); done = true; resolve(v); c(); } }] });\n  });\n}\n\nexport function table(cols, rows, { empty = "\u6682\u65E0\u6570\u636E" } = {}) {\n  if (!rows || !rows.length) return h("div", { class: "empty card" }, empty);\n  return h("div", { class: "twrap" }, h("table", null,\n    h("thead", null, h("tr", null, cols.map((c) => h("th", null, c.title)))),\n    h("tbody", null, rows.map((r) => h("tr", null, cols.map((c) => h("td", { class: c.cls || "", "data-label": c.title }, c.render ? c.render(r) : r[c.key] ?? "-")))))));\n}\n\nexport function tabs(items, initial, onChange) {\n  const bar = h("div", { class: "tabs" });\n  const render = (cur) => mount(bar, items.map(([k, l]) => h("button", { class: k === cur ? "on" : "", onclick: () => { render(k); onChange(k); } }, l)));\n  render(initial);\n  return bar;\n}\n\nexport const badge = (text, kind = "") => h("span", { class: "badge " + kind }, text);\nconst stateKind = (s) => ({ RUNNING: "ok", AVAILABLE: "ok", ACTIVE: "ok", ATTACHED: "ok", valid: "ok", completed: "ok", success: "ok", STOPPED: "warn", STOPPING: "warn", STARTING: "info", PROVISIONING: "info", CREATING_IMAGE: "info", TERMINATING: "warn", TERMINATED: "err", failed: "err", error: "err", invalid: "err", running: "info", paused: "warn", warn: "warn" }[s] || "");\nexport const stateBadge = (s) => badge(s === "valid" ? "\u6709\u6548" : s || "-", stateKind(s));\n\nexport const fmtBytes = (n) => { n = Number(n) || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 2 : 0) + " " + u[i]; };\nexport const fmtTime = (t) => { if (!t) return "-"; const d = typeof t === "number" ? new Date(t * 1000) : new Date(t); return isNaN(d) ? "-" : d.toLocaleString(); };\nexport const short = (s, n = 14) => (s && s.length > n + 6 ? s.slice(0, n) + "\u2026" + s.slice(-6) : s || "-");\nexport const copyable = (text, label) => h("span", { class: "mono", style: "cursor:pointer", title: "\u70B9\u51FB\u590D\u5236", onclick: () => { navigator.clipboard?.writeText(text).then(() => toast("\u5DF2\u590D\u5236", "ok")); } }, label ?? text);\n\nexport function download(name, content, type = "application/octet-stream") {\n  const a = h("a", { href: URL.createObjectURL(new Blob([content], { type })), download: name });\n  document.body.append(a); a.click(); a.remove();\n}\n\nexport function requireAccount(box) {\n  if (store.accountId) return true;\n  mount(box, h("div", { class: "card empty" }, "\u8BF7\u5148\u5728\u300COCI \u8D26\u53F7\u300D\u9875\u6DFB\u52A0\u8D26\u53F7\uFF0C\u5E76\u5728\u53F3\u4E0A\u89D2\u9009\u62E9\u5F53\u524D\u8D26\u53F7\u3002", h("div", null, h("a", { href: "#/accounts" }, "\u524D\u5F80\u6DFB\u52A0"))));\n  return false;\n}\nexport const acc = () => "/api/accounts/" + store.accountId;\n', "type": "text/javascript; charset=utf-8" }, "js/pages-core.js": { "body": `import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, fmtBytes, short, copyable, download, requireAccount, acc } from "./core.js";
+`, "type": "text/javascript; charset=utf-8" }, "js/core.js": { "body": '// Ounerk \u524D\u7AEF\u6838\u5FC3\uFF1AAPI\u3001DOM \u6784\u9020\u3001\u5F39\u7A97\u3001\u8868\u5355\u3001\u8868\u683C\u3002\u65E0\u6784\u5EFA\u6B65\u9AA4\uFF0C\u539F\u751F ES Module\u3002\nexport const store = {\n  get accountId() { return localStorage.getItem("ounerk.account") || ""; },\n  set accountId(v) { localStorage.setItem("ounerk.account", v || ""); },\n  accounts: []\n};\n\nconst csrf = () => { const m = document.cookie.match(/(?:^|; )ounerk_csrf=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; };\n\nexport async function api(path, method = "GET", data) {\n  const headers = {};\n  if (data !== undefined) headers["content-type"] = "application/json";\n  if (method !== "GET") headers["X-CSRF-Token"] = csrf();\n  const r = await fetch(path, { method, headers, credentials: "same-origin", cache: "no-store", body: data === undefined ? undefined : JSON.stringify(data) });\n  let d = {};\n  try { d = await r.json(); } catch { /* \u975E JSON */ }\n  if (r.status === 401 && !path.startsWith("/api/auth/")) { location.reload(); }\n  if (!r.ok) throw new Error(d.error || "\u8BF7\u6C42\u5931\u8D25 " + r.status);\n  return d;\n}\n\nexport function h(tag, props, ...kids) {\n  const el = document.createElement(tag);\n  for (const [k, v] of Object.entries(props || {})) {\n    if (v === undefined || v === null || v === false) continue;\n    if (k === "class") el.className = v;\n    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);\n    else if (k === "value") el.value = v;\n    else if (k === "html") el.innerHTML = v;\n    else if (v === true) el.setAttribute(k, "");\n    else el.setAttribute(k, v);\n  }\n  const add = (c) => {\n    if (c === null || c === undefined || c === false) return;\n    if (Array.isArray(c)) c.forEach(add);\n    else el.append(c.nodeType ? c : document.createTextNode(String(c)));\n  };\n  kids.forEach(add);\n  return el;\n}\nexport const $ = (s, r = document) => r.querySelector(s);\nexport const mount = (el, ...kids) => { el.replaceChildren(); kids.flat().forEach((k) => k && el.append(k)); };\n\nexport function toast(msg, type = "") {\n  let box = $("#toasts");\n  if (!box) { box = h("div", { id: "toasts" }); document.body.append(box); }\n  const t = h("div", { class: "toast " + type }, msg);\n  box.append(t);\n  setTimeout(() => t.remove(), type === "err" ? 7000 : 3200);\n}\nexport const fail = (e) => toast(e instanceof Error ? e.message : String(e), "err");\n\n/** \u5305\u88C5\u6309\u94AE\u70B9\u51FB\uFF1A\u6267\u884C\u671F\u95F4\u7981\u7528\uFF0C\u9519\u8BEF\u81EA\u52A8\u63D0\u793A\u3002 */\nexport function act(fn, { ok } = {}) {\n  return async (ev) => {\n    const b = ev?.currentTarget; if (b) b.disabled = true;\n    try { const r = await fn(ev); if (ok) toast(typeof ok === "function" ? ok(r) : ok, "ok"); return r; }\n    catch (e) { fail(e); }\n    finally { if (b) b.disabled = false; }\n  };\n}\n\nexport function modal({ title, body, actions = [], size = "", onClose }) {\n  const ovl = h("div", { class: "ovl" });\n  const close = () => { ovl.remove(); onClose && onClose(); };\n  const dlg = h("div", { class: "dlg " + size },\n    h("header", null, h("span", null, title), h("button", { class: "btn sm", onclick: close }, "\u2715")),\n    h("div", { class: "bd" }, body),\n    actions.length ? h("footer", null, actions.map((a) => h("button", { class: "btn " + (a.cls || ""), onclick: async (ev) => { ev.currentTarget.disabled = true; try { await a.run(close); } catch (e) { fail(e); } finally { ev.currentTarget.disabled = false; } } }, a.label))) : null);\n  ovl.append(dlg);\n  ovl.addEventListener("mousedown", (e) => { if (e.target === ovl && !size.includes("keep")) { /* \u70B9\u51FB\u906E\u7F69\u4E0D\u5173\u95ED\uFF0C\u907F\u514D\u8BEF\u89E6\u4E22\u5931\u8868\u5355 */ } });\n  document.body.append(ovl);\n  return { close, el: dlg };\n}\n\nexport function confirmBox(msg, { danger = true, label = "\u786E\u8BA4" } = {}) {\n  return new Promise((resolve) => {\n    let done = false;\n    const m = modal({ title: "\u8BF7\u786E\u8BA4", body: h("p", { style: "white-space:pre-wrap" }, msg), onClose: () => { if (!done) resolve(false); },\n      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(false); c(); } }, { label, cls: danger ? "dan" : "pri", run: (c) => { done = true; resolve(true); c(); } }] });\n    return m;\n  });\n}\n\n/** fields: {name,label,type(text|password|number|select|textarea|checkbox|cidr),value,options:[[v,l]],placeholder,hint,full,required,region(cidr \u7528)} */\nexport function formDialog(title, fields, { submit = "\u786E\u5B9A", size = "", extra } = {}) {\n  return new Promise((resolve) => {\n    let done = false;\n    const inputs = {};\n    const rows = fields.map((f) => {\n      let el;\n      if (f.type === "select") el = h("select", null, (f.options || []).map(([v, l]) => h("option", { value: v, selected: String(v) === String(f.value ?? "") }, l)));\n      else if (f.type === "textarea") el = h("textarea", { placeholder: f.placeholder || "", value: f.value ?? "" });\n      else if (f.type === "checkbox") { el = h("input", { type: "checkbox" }); el.checked = !!f.value; }\n      else if (f.type === "cidr") {\n        // \u76EE\u6807 CIDR \u9009\u62E9\u5668\uFF1A\u5DF2\u9009\u7F51\u6BB5\u4EE5\u6807\u7B7E\u663E\u793A\uFF0C\u4E0B\u62C9\u4ECE\u8BE5\u533A\u57DF OCI \u5B98\u65B9\u7F51\u6BB5\u4E2D\u9009\u62E9\uFF0C\u4E5F\u53EF\u624B\u52A8\u6DFB\u52A0\u81EA\u5B9A\u4E49\u7F51\u6BB5\u3002\n        const selected = [...(f.value || [])];\n        let options = [], loading = true;\n        const chips = h("div", { class: "cidr-chips" });\n        const sel = h("select", null);\n        const custom = h("input", { type: "text", placeholder: "\u81EA\u5B9A\u4E49 CIDR\uFF0C\u5982 140.238.0.0/16", autocomplete: "off" });\n        const addBtn = h("button", { type: "button", class: "btn sm" }, "\u6DFB\u52A0");\n        const render = () => {\n          mount(chips, selected.length\n            ? selected.map((c) => h("span", { class: "cidr-chip" }, c, h("button", { type: "button", title: "\u79FB\u9664", onclick: () => { const i = selected.indexOf(c); if (i >= 0) selected.splice(i, 1); render(); } }, "\xD7")))\n            : h("span", { class: "small muted" }, "\u672A\u9009\u62E9\uFF08\u4EFB\u610F\u7F51\u6BB5\uFF09"));\n          sel.disabled = loading;\n          mount(sel, h("option", { value: "" }, loading ? "\u52A0\u8F7D OCI \u7F51\u6BB5\u2026" : options.length ? "\u4ECE\u8BE5\u533A\u57DF\u652F\u6301\u7684\u7F51\u6BB5\u4E2D\u9009\u62E9" : "\u6682\u65E0\u53EF\u9009\u7F51\u6BB5\uFF08\u53EF\u624B\u52A8\u6DFB\u52A0\uFF09"),\n            options.filter((c) => !selected.includes(c)).map((c) => h("option", { value: c }, c)));\n          sel.value = "";\n        };\n        sel.addEventListener("change", () => { if (sel.value && !selected.includes(sel.value)) selected.push(sel.value); render(); });\n        const addCustom = () => {\n          const v = custom.value.trim();\n          if (!v) return;\n          if (!/^\\d{1,3}(\\.\\d{1,3}){3}\\/\\d{1,2}$/.test(v)) { toast("CIDR \u683C\u5F0F\u4E0D\u6B63\u786E\uFF0C\u5982 140.238.0.0/16", "err"); return; }\n          if (!selected.includes(v)) selected.push(v);\n          custom.value = ""; render();\n        };\n        addBtn.addEventListener("click", addCustom);\n        custom.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addCustom(); } });\n        api("/api/oci-cidrs?region=" + encodeURIComponent(f.region || ""))\n          .then((d) => { options = [...new Set((d.items || []).map((x) => x.cidr).filter(Boolean))]; })\n          .catch(() => { options = []; })\n          .finally(() => { loading = false; render(); });\n        el = h("div", { class: "cidr-picker" }, chips, sel, h("div", { class: "row" }, custom, addBtn));\n        inputs[f.name] = { get value() { return [...selected]; } };\n        render();\n        return h("label", { class: "f full" }, h("span", null, f.label), el, f.hint ? h("span", { class: "small" }, f.hint) : null);\n      }\n      else el = h("input", { type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "", autocomplete: "off", step: f.step });\n      inputs[f.name] = el;\n      return h("label", { class: "f " + (f.full || f.type === "textarea" ? "full" : "") },\n        f.type === "checkbox" ? h("div", { class: "row" }, el, h("b", null, f.label)) : h("span", null, f.label + (f.required ? " *" : "")),\n        f.type === "checkbox" ? null : el, f.hint ? h("span", { class: "small" }, f.hint) : null);\n    });\n    const collect = () => {\n      const out = {};\n      for (const f of fields) {\n        const el = inputs[f.name];\n        out[f.name] = f.type === "checkbox" ? el.checked : f.type === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value;\n        if (f.required && (out[f.name] === "" || out[f.name] === undefined)) throw new Error("\u8BF7\u586B\u5199\uFF1A" + f.label);\n      }\n      return out;\n    };\n    modal({ title, size, body: h("div", null, h("div", { class: "fgrid" }, rows), extra ? extra(inputs) : null),\n      onClose: () => { if (!done) resolve(null); },\n      actions: [{ label: "\u53D6\u6D88", run: (c) => { done = true; resolve(null); c(); } },\n        { label: submit, cls: "pri", run: (c) => { const v = collect(); done = true; resolve(v); c(); } }] });\n  });\n}\n\nexport function table(cols, rows, { empty = "\u6682\u65E0\u6570\u636E" } = {}) {\n  if (!rows || !rows.length) return h("div", { class: "empty card" }, empty);\n  return h("div", { class: "twrap" }, h("table", null,\n    h("thead", null, h("tr", null, cols.map((c) => h("th", null, c.title)))),\n    h("tbody", null, rows.map((r) => h("tr", null, cols.map((c) => h("td", { class: c.cls || "", "data-label": c.title }, c.render ? c.render(r) : r[c.key] ?? "-")))))));\n}\n\nexport function tabs(items, initial, onChange) {\n  const bar = h("div", { class: "tabs" });\n  const render = (cur) => mount(bar, items.map(([k, l]) => h("button", { class: k === cur ? "on" : "", onclick: () => { render(k); onChange(k); } }, l)));\n  render(initial);\n  return bar;\n}\n\nexport const badge = (text, kind = "") => h("span", { class: "badge " + kind }, text);\nconst stateKind = (s) => ({ RUNNING: "ok", AVAILABLE: "ok", ACTIVE: "ok", ATTACHED: "ok", valid: "ok", completed: "ok", success: "ok", STOPPED: "warn", STOPPING: "warn", STARTING: "info", PROVISIONING: "info", CREATING_IMAGE: "info", TERMINATING: "warn", TERMINATED: "err", failed: "err", error: "err", invalid: "err", running: "info", paused: "warn", warn: "warn" }[s] || "");\nexport const stateBadge = (s) => badge(s === "valid" ? "\u6709\u6548" : s || "-", stateKind(s));\n\nexport const fmtBytes = (n) => { n = Number(n) || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 2 : 0) + " " + u[i]; };\nexport const fmtTime = (t) => { if (!t) return "-"; const d = typeof t === "number" ? new Date(t * 1000) : new Date(t); return isNaN(d) ? "-" : d.toLocaleString(); };\nexport const short = (s, n = 14) => (s && s.length > n + 6 ? s.slice(0, n) + "\u2026" + s.slice(-6) : s || "-");\nexport const copyable = (text, label) => h("span", { class: "mono", style: "cursor:pointer", title: "\u70B9\u51FB\u590D\u5236", onclick: () => { navigator.clipboard?.writeText(text).then(() => toast("\u5DF2\u590D\u5236", "ok")); } }, label ?? text);\n\nexport function download(name, content, type = "application/octet-stream") {\n  const a = h("a", { href: URL.createObjectURL(new Blob([content], { type })), download: name });\n  document.body.append(a); a.click(); a.remove();\n}\n\nexport function requireAccount(box) {\n  if (store.accountId) return true;\n  mount(box, h("div", { class: "card empty" }, "\u8BF7\u5148\u5728\u300COCI \u8D26\u53F7\u300D\u9875\u6DFB\u52A0\u8D26\u53F7\uFF0C\u5E76\u5728\u53F3\u4E0A\u89D2\u9009\u62E9\u5F53\u524D\u8D26\u53F7\u3002", h("div", null, h("a", { href: "#/accounts" }, "\u524D\u5F80\u6DFB\u52A0"))));\n  return false;\n}\nexport const acc = () => "/api/accounts/" + store.accountId;\n', "type": "text/javascript; charset=utf-8" }, "js/pages-core.js": { "body": `import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, fmtBytes, short, copyable, download, requireAccount, acc } from "./core.js";
 
 const reloadAccounts = () => window.__reloadAccounts?.();
 const ociStatusBadge = (status) => status === "valid" ? badge("\u6709\u6548", "ok") : stateBadge(status);
@@ -24494,7 +24391,7 @@ export async function launchDialog(prefill = {}) {
   S.shape.onchange = refreshShape; S.os.onchange = refreshImages; S.mode.onchange = refreshMode;
   mount(flexRows, lab("OCPU \u6570\u91CF", S.ocpus), lab("\u5185\u5B58 GB", S.mem), h("div", { class: "launch-spec-presets" }, quickSpecs));
   mount(taskRows, lab("\u91CD\u8BD5\u95F4\u9694\uFF08\u79D2\uFF0C\u226530\uFF09", S.interval), lab("\u9700\u8981\u5F00\u51FA\u7684\u6570\u91CF", S.count), lab("\u6BCF\u65E5\u5F00\u673A\u65F6\u6BB5\uFF08UTC \u670D\u52A1\u5668\u65F6\u95F4\uFF09", S.dayGap, "full"),
-    h("label", { class: "f full" }, h("div", { class: "row" }, S.ladder, "\u89C4\u683C\u9636\u68AF\uFF1A\u5148\u62A2\u6709\u5BB9\u91CF\u7684\u5C0F\u89C4\u683C\uFF084C/24G\u21922C/12G\u21921C/6G\uFF09\uFF0C\u62A2\u5230\u540E\u7528\u300C\u914D\u7F6E\u5347\u964D\u300D\u5347\u5230\u76EE\u6807\u89C4\u683C")));
+    h("label", { class: "f full" }, h("div", { class: "row" }, S.ladder, "\u89C4\u683C\u9636\u68AF\uFF1A\u76F2\u63A2\u65F6\u8F6E\u6362\u5C0F\u89C4\u683C\uFF084C/24G\u21922C/12G\u21921C/6G\uFF09\uFF0C\u62A2\u5230\u540E\u7528\u300C\u914D\u7F6E\u5347\u964D\u300D\u5347\u5230\u76EE\u6807\u89C4\u683C")));
   const netBtn = h("button", { class: "btn sm", onclick: act(async () => {
     const r = await api(acc() + "/ensure-network", "POST");
     const sn = r.subnet; mount(S.subnet, h("option", { value: sn.id }, sn.displayName + " (" + sn.cidrBlock + ")")); toast(r.created ? "\u5DF2\u81EA\u52A8\u521B\u5EFA VCN \u4E0E\u5B50\u7F51" : "\u5DF2\u6709\u53EF\u7528\u516C\u7F51\u5B50\u7F51", "ok");
@@ -24614,7 +24511,7 @@ export async function instances(box) {
     const cur = store.accounts.find((a) => a.id === store.accountId);
     const v = await formDialog("\u66F4\u6362 IPv4\uFF08\u9700\u8981\u5B50\u7F51\u8DEF\u7531\u4E0E\u5B89\u5168\u5217\u8868\u5DF2\u653E\u884C\uFF09", [
       { name: "mode", label: "\u6267\u884C\u65B9\u5F0F", type: "select", options: [["now", "\u7ACB\u5373\u6362\u4E00\u6B21"], ["task", "\u5FAA\u73AF\u4EFB\u52A1\uFF1A\u76F4\u5230\u6362\u5230\u6307\u5B9A CIDR"]] },
-      { name: "cidr", label: "\u76EE\u6807 CIDR\uFF08\u4E0D\u9009 = \u4EFB\u610F\uFF09", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "\u4ECE\u8BE5\u533A\u57DF\u652F\u6301\u7684\u7F51\u6BB5\u4E2D\u9009\u62E9\uFF1B\u7ACB\u5373\u6A21\u5F0F\u6700\u591A\u5C1D\u8BD5 3 \u6B21\uFF0C\u5FAA\u73AF\u4EFB\u52A1\u4F1A\u6301\u7EED\u91CD\u8BD5\u76F4\u5230\u547D\u4E2D\uFF1B\u4E5F\u53EF\u624B\u52A8\u6DFB\u52A0" },
+      { name: "cidr", label: "\u76EE\u6807 CIDR\uFF08\u4E0D\u9009 = \u4EFB\u610F\uFF09", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "\u4ECE\u8BE5\u533A\u57DF\u652F\u6301\u7684\u7F51\u6BB5\u4E2D\u9009\u62E9\uFF1B\u7ACB\u5373\u6A21\u5F0F\u6700\u591A\u5C1D\u8BD5 2 \u6B21\uFF0C\u5FAA\u73AF\u4EFB\u52A1\u4F1A\u6301\u7EED\u91CD\u8BD5\u76F4\u5230\u547D\u4E2D\uFF1B\u4E5F\u53EF\u624B\u52A8\u6DFB\u52A0" },
       { name: "reservedIpId", label: "\u6539\u4E3A\u7ED1\u5B9A\u5DF2\u6709\u9884\u7559 IP\uFF08OCID\uFF0C\u53EF\u7A7A\uFF09", full: true },
       { name: "dnsRecord", label: "\u6362 IP \u540E\u66F4\u65B0 Cloudflare DNS \u8BB0\u5F55\uFF08\u57DF\u540D\uFF0C\u53EF\u7A7A\uFF09" }, { name: "zoneId", label: "Zone ID\uFF08\u53EF\u7A7A\uFF0C\u81EA\u52A8\u5339\u914D\uFF09" },
       { name: "proxied", label: "DNS \u5F00\u542F Cloudflare \u4EE3\u7406", type: "checkbox" }, { name: "interval", label: "\u4EFB\u52A1\u95F4\u9694\uFF08\u79D2\uFF09", type: "number", value: 60 }]);
@@ -24647,24 +24544,36 @@ export async function instances(box) {
 const TYPE = { launch: "\u5F00\u673A", "change-ip": "\u6362 IPv4", "change-ipv6": "IPv6", resize: "\u8C03\u6574\u89C4\u683C" };
 
 /* ============================================================== \u65B0\u5EFA\u6362 IP \u4EFB\u52A1\uFF08\u4EFB\u52A1\u9875\u5165\u53E3\uFF09 */
-export async function changeIpTaskDialog() {
-  const ov = await api(acc() + "/overview");
+export async function changeIpTaskDialog(edit = null) {
+  const accountId = edit?.account_id || store.accountId;
+  const ov = await api("/api/accounts/" + accountId + "/overview");
   const items = (ov.items || []).filter((i) => i.lifecycleState !== "TERMINATED");
+  const p0 = edit?.payload || {};
+  if (p0.instanceId && !items.some((i) => i.id === p0.instanceId)) {
+    items.unshift({ id: p0.instanceId, displayName: edit?.summary?.instanceName || String(edit?.name || "").replace(/^\u6362 IP\\s+/, "") || "\u539F\u5B9E\u4F8B", publicIp: null });
+  }
   if (!items.length) { toast("\u5F53\u524D\u8D26\u53F7\u6CA1\u6709\u53EF\u7528\u5B9E\u4F8B", "err"); return false; }
-  const cur = store.accounts.find((a) => a.id === store.accountId);
-  const v = await formDialog("\u65B0\u5EFA\u6362 IP \u4EFB\u52A1\uFF08\u9700\u8981\u5B50\u7F51\u8DEF\u7531\u4E0E\u5B89\u5168\u5217\u8868\u5DF2\u653E\u884C\uFF09", [
-    { name: "instanceId", label: "\u5B9E\u4F8B", type: "select", options: items.map((i) => [i.id, i.displayName + (i.publicIp ? " \xB7 " + i.publicIp : " \xB7 \u65E0\u516C\u7F51 IP")]), full: true },
-    { name: "cidr", label: "\u76EE\u6807 CIDR\uFF08\u4E0D\u9009 = \u6362\u5230\u4EFB\u610F\u65B0 IP \u5373\u7B97\u6210\u529F\uFF09", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "\u4ECE\u8BE5\u533A\u57DF\u652F\u6301\u7684\u7F51\u6BB5\u4E2D\u9009\u62E9\uFF0C\u9009\u4E86\u4F1A\u6301\u7EED\u91CD\u8BD5\u76F4\u5230\u547D\u4E2D\u7F51\u6BB5\uFF1B\u4E5F\u53EF\u624B\u52A8\u6DFB\u52A0" },
-    { name: "reservedIpId", label: "\u6539\u4E3A\u7ED1\u5B9A\u5DF2\u6709\u9884\u7559 IP\uFF08OCID\uFF0C\u53EF\u7A7A\uFF09", full: true },
-    { name: "dnsRecord", label: "\u6210\u529F\u540E\u66F4\u65B0 Cloudflare DNS \u8BB0\u5F55\uFF08\u57DF\u540D\uFF0C\u53EF\u7A7A\uFF09" }, { name: "zoneId", label: "Zone ID\uFF08\u53EF\u7A7A\uFF0C\u81EA\u52A8\u5339\u914D\uFF09" },
-    { name: "proxied", label: "DNS \u5F00\u542F Cloudflare \u4EE3\u7406", type: "checkbox" },
-    { name: "interval", label: "\u91CD\u8BD5\u95F4\u9694\uFF08\u79D2\uFF0C\u226530\uFF09", type: "number", value: 60 }, { name: "targetCount", label: "\u9700\u8981\u6210\u529F\u7684\u6B21\u6570", type: "number", value: 1 }
-  ], { size: "wide", submit: "\u521B\u5EFA\u4EFB\u52A1" });
+  const cur = store.accounts.find((a) => a.id === accountId);
+  const v = await formDialog(edit ? "\u7F16\u8F91\u6362 IP \u4EFB\u52A1\uFF08\u9700\u8981\u5B50\u7F51\u8DEF\u7531\u4E0E\u5B89\u5168\u5217\u8868\u5DF2\u653E\u884C\uFF09" : "\u65B0\u5EFA\u6362 IP \u4EFB\u52A1\uFF08\u9700\u8981\u5B50\u7F51\u8DEF\u7531\u4E0E\u5B89\u5168\u5217\u8868\u5DF2\u653E\u884C\uFF09", [
+    ...(edit ? [{ name: "name", label: "\u4EFB\u52A1\u540D\u79F0", value: edit.name || "", full: true }] : []),
+    { name: "instanceId", label: "\u5B9E\u4F8B", type: "select", value: p0.instanceId || items[0].id, options: items.map((i) => [i.id, i.displayName + (i.publicIp ? " \xB7 " + i.publicIp : " \xB7 \u65E0\u516C\u7F51 IP")]), full: true },
+    { name: "cidr", label: "\u76EE\u6807 CIDR\uFF08\u4E0D\u9009 = \u6362\u5230\u4EFB\u610F\u65B0 IP \u5373\u7B97\u6210\u529F\uFF09", type: "cidr", value: p0.cidrList || [], region: cur?.region || cur?.home_region || "", hint: "\u4ECE\u8BE5\u533A\u57DF\u652F\u6301\u7684\u7F51\u6BB5\u4E2D\u9009\u62E9\uFF0C\u9009\u4E86\u4F1A\u6301\u7EED\u91CD\u8BD5\u76F4\u5230\u547D\u4E2D\u7F51\u6BB5\uFF1B\u4E5F\u53EF\u624B\u52A8\u6DFB\u52A0" },
+    { name: "reservedIpId", label: "\u6539\u4E3A\u7ED1\u5B9A\u5DF2\u6709\u9884\u7559 IP\uFF08OCID\uFF0C\u53EF\u7A7A\uFF09", value: p0.reservedIpId || "", full: true },
+    { name: "dnsRecord", label: "\u6210\u529F\u540E\u66F4\u65B0 Cloudflare DNS \u8BB0\u5F55\uFF08\u57DF\u540D\uFF0C\u53EF\u7A7A\uFF09", value: p0.dnsRecord || "" }, { name: "zoneId", label: "Zone ID\uFF08\u53EF\u7A7A\uFF0C\u81EA\u52A8\u5339\u914D\uFF09", value: p0.zoneId || "" },
+    { name: "proxied", label: "DNS \u5F00\u542F Cloudflare \u4EE3\u7406", type: "checkbox", value: !!p0.proxied },
+    { name: "interval", label: "\u91CD\u8BD5\u95F4\u9694\uFF08\u79D2\uFF0C\u226530\uFF09", type: "number", value: edit?.interval_sec || 60 }, { name: "targetCount", label: "\u9700\u8981\u6210\u529F\u7684\u6B21\u6570", type: "number", value: edit?.target_count || 1 }
+  ], { size: "wide", submit: edit ? "\u4FDD\u5B58" : "\u521B\u5EFA\u4EFB\u52A1" });
   if (!v) return false;
   const inst = items.find((i) => i.id === v.instanceId);
-  const payload = { instanceId: v.instanceId, cidrList: v.cidr || [], reservedIpId: v.reservedIpId || undefined, dnsRecord: v.dnsRecord || undefined, zoneId: v.zoneId || undefined, proxied: !!v.proxied };
-  await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "change-ip", name: "\u6362 IP " + (inst?.displayName || ""), payload, targetCount: Number(v.targetCount) || 1, intervalSec: Math.max(30, Number(v.interval) || 60) });
-  toast("\u6362 IP \u4EFB\u52A1\u5DF2\u521B\u5EFA\uFF0C\u53EF\u5728\u4E0B\u65B9\u67E5\u770B\u65E5\u5FD7", "ok");
+  // \u7F16\u8F91\u65F6\u6E05\u7A7A\u5B57\u6BB5\u8981\u4F20\u7A7A\u5B57\u7B26\u4E32\u8986\u76D6\u65E7\u503C\uFF08undefined \u4F1A\u88AB JSON \u4E22\u5F03\u3001\u65E7\u503C\u6B8B\u7559\uFF09\u3002
+  const payload = { instanceId: v.instanceId, cidrList: v.cidr || [], reservedIpId: v.reservedIpId || (edit ? "" : undefined), dnsRecord: v.dnsRecord || (edit ? "" : undefined), zoneId: v.zoneId || (edit ? "" : undefined), proxied: !!v.proxied };
+  if (edit) {
+    await api("/api/tasks/" + edit.id, "PATCH", { name: v.name || edit.name, payload, targetCount: Number(v.targetCount) || 1, intervalSec: Math.max(30, Number(v.interval) || 60) });
+    toast("\u6362 IP \u4EFB\u52A1\u5DF2\u4FDD\u5B58\uFF0C\u4E0B\u4E00\u8F6E\u6309\u65B0\u914D\u7F6E\u6267\u884C", "ok");
+  } else {
+    await api("/api/tasks", "POST", { accountId, taskType: "change-ip", name: "\u6362 IP " + (inst?.displayName || ""), payload, targetCount: Number(v.targetCount) || 1, intervalSec: Math.max(30, Number(v.interval) || 60) });
+    toast("\u6362 IP \u4EFB\u52A1\u5DF2\u521B\u5EFA\uFF0C\u53EF\u5728\u4E0B\u65B9\u67E5\u770B\u65E5\u5FD7", "ok");
+  }
   return true;
 }
 
@@ -24829,10 +24738,11 @@ export async function tasks(box) {
         r.status === "running"
           ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); toast("\u5DF2\u6682\u505C", "ok"); load(); }) }, "\u6682\u505C")
           : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); toast("\u5DF2\u6062\u590D", "ok"); load(); }) }, "\u6062\u590D"),
-        isLaunch ? h("button", { class: "btn sm", onclick: act(async () => {
+        (isLaunch || r.task_type === "change-ip") ? h("button", { class: "btn sm", onclick: act(async () => {
           const d = await api("/api/tasks/" + r.id);
           store.accountId = r.account_id; reloadAccounts();
-          if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load();
+          if (isLaunch) { if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load(); }
+          else if (await changeIpTaskDialog({ ...d.item, summary: r.summary })) load();
         }) }, "\u7F16\u8F91") : null,
         h("button", { class: "btn sm dan task-del", title: "\u5220\u9664\u4EFB\u52A1", "aria-label": "\u5220\u9664\u4EFB\u52A1", html: TRASH_SVG, onclick: act(async () => { if (await confirmBox("\u5220\u9664\u4EFB\u52A1\u300C" + r.name + "\u300D\uFF1F")) { await api("/api/tasks/" + r.id, "DELETE"); toast("\u5DF2\u5220\u9664", "ok"); load(); } }) })));
   };
