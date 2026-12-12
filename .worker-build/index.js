@@ -21057,9 +21057,9 @@ async function resolveFreshImage(env, c, p2) {
 __name(resolveFreshImage, "resolveFreshImage");
 function blindRotation(attemptCount, ladder, fixedFd) {
   const n = Math.max(1, ladder.length);
-  const a = (attemptCount % (3 * n) + 3 * n) % (3 * n);
-  const specIndex = fixedFd ? (attemptCount % n + n) % n : a % n;
-  const faultDomain = fixedFd || FAULT_DOMAINS[Math.floor(a / n) % 3];
+  const k = Math.max(0, Math.floor(attemptCount));
+  const specIndex = fixedFd ? k % n : Math.floor(k / 3) % n;
+  const faultDomain = fixedFd || FAULT_DOMAINS[k % 3];
   const picked = ladder[specIndex];
   const spec = picked && !picked.omitConfig ? { ocpus: picked.ocpus, memoryInGBs: picked.memoryInGBs } : void 0;
   return { faultDomain, spec, specUsed: specIndex > 0 ? spec : void 0 };
