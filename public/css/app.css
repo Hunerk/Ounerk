@@ -58,7 +58,7 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .term{background:#0b0e14;border-radius:10px;padding:6px;height:60vh;min-height:300px}
 .logbox{background:#0b0e14;color:#d6deeb;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}
 .logbox .e{color:#ff7b72}.logbox .w{color:#e3b341}.logbox .s{color:#56d364}
-.vnc{background:#000;height:68vh;border-radius:10px;overflow:hidden}
+.vnc{background:#000;height:74vh;border-radius:10px;overflow:hidden}
 .sendbar{margin-left:auto;display:flex;gap:8px;align-items:flex-start;flex:1 1 440px;max-width:680px}
 .sendbar .send-ta{flex:1;min-width:220px;min-height:44px;height:44px;resize:vertical}
 .sendbar-side{display:flex;flex-direction:column;gap:4px}

@@ -5,20 +5,33 @@ const wsUrl = (path) => (location.protocol === "https:" ? "wss://" : "ws://") + 
 const hashParam = (k) => new URLSearchParams((location.hash.split("?")[1] || "")).get(k);
 
 /* ============================================================== 粘贴发送框（VNC / 终端共用，参照 oci-start 发送文本） */
-/** 文本 → RFB keysym 序列：换行=回车、Tab/Esc/退格/Del 用功能键 keysym，其余按 Unicode keysym。含控制字符返回 null。 */
-function textToKeysyms(text) {
+/**
+ * 文本 → RFB 按键事件序列（美式键盘布局）。
+ * 关键：只发 keysym 不带物理键位时，OCI/QEMU 端把 keysym 映射回键位但不带 Shift，
+ * 下划线 _ 会变成 -、大写变小写、| > $ " 等 Shift 符号全部打错（实测 sshd_config 变 sshd-config）。
+ * 因此 ASCII 字符一律带物理键位 code，Shift 字符发送时先按住 ShiftLeft 再敲键。
+ * 非 ASCII 走 Unicode keysym（无对应物理键位）。含控制字符返回 null。
+ */
+const SHIFTED_KEYS = { "!": "Digit1", "@": "Digit2", "#": "Digit3", "$": "Digit4", "%": "Digit5", "^": "Digit6", "&": "Digit7", "*": "Digit8", "(": "Digit9", ")": "Digit0", "_": "Minus", "+": "Equal", "{": "BracketLeft", "}": "BracketRight", "|": "Backslash", ":": "Semicolon", '"': "Quote", "<": "Comma", ">": "Period", "?": "Slash", "~": "Backquote" };
+const PLAIN_KEYS = { "-": "Minus", "=": "Equal", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", ";": "Semicolon", "'": "Quote", ",": "Comma", ".": "Period", "/": "Slash", "`": "Backquote", " ": "Space" };
+function textToKeyEvents(text) {
   const out = []; let afterCr = false;
   for (const ch of text) {
     const p = ch.codePointAt(0);
     if (p === 10 && afterCr) { afterCr = false; continue; }
     afterCr = p === 13;
-    if (p === 10 || p === 13) out.push(0xff0d);
-    else if (p === 9) out.push(0xff09);
-    else if (p === 8) out.push(0xff08);
-    else if (p === 27) out.push(0xff1b);
-    else if (p === 127) out.push(0xffff);
+    if (p === 10 || p === 13) out.push({ keysym: 0xff0d, code: "Enter" });
+    else if (p === 9) out.push({ keysym: 0xff09, code: "Tab" });
+    else if (p === 8) out.push({ keysym: 0xff08, code: "Backspace" });
+    else if (p === 27) out.push({ keysym: 0xff1b, code: "Escape" });
+    else if (p === 127) out.push({ keysym: 0xffff, code: "Delete" });
     else if (p < 32 || (p >= 0xd800 && p <= 0xdfff)) return null;
-    else out.push(p <= 0xff ? p : 0x01000000 + p);
+    else if (ch >= "a" && ch <= "z") out.push({ keysym: p, code: "Key" + ch.toUpperCase() });
+    else if (ch >= "A" && ch <= "Z") out.push({ keysym: p, code: "Key" + ch, shift: true });
+    else if (ch >= "0" && ch <= "9") out.push({ keysym: p, code: "Digit" + ch });
+    else if (SHIFTED_KEYS[ch]) out.push({ keysym: p, code: SHIFTED_KEYS[ch], shift: true });
+    else if (PLAIN_KEYS[ch]) out.push({ keysym: p, code: PLAIN_KEYS[ch] });
+    else out.push({ keysym: p <= 0xff ? p : 0x01000000 + p });
   }
   return out;
 }
@@ -82,7 +95,7 @@ function openTerminal(title, buildPath) {
     h("div", { class: "row" }, quick("Esc", "\x1b"), quick("Tab", "\t"), quick("Ctrl+C", "\x03"), quick("Ctrl+D", "\x04"), quick("Ctrl+L", "\x0c")),
     pasteSendBar(sendText, cancelRef));
   modal({ title, size: "full", body: h("div", null, bar, el), onClose: closeAll });
-  term = new window.Terminal({ cursorBlink: true, fontSize: 14, scrollback: 5000, fontFamily: "ui-monospace,Menlo,Consolas,monospace", theme: { background: "#0b0e14" } });
+  term = new window.Terminal({ cursorBlink: true, fontSize: 16, scrollback: 5000, fontFamily: "ui-monospace,Menlo,Consolas,monospace", theme: { background: "#0b0e14" } });
   const fit = new window.FitAddon.FitAddon(); term.loadAddon(fit); term.open(el);
   try { fit.fit(); } catch { /* */ }
   const enc = new TextEncoder();
@@ -169,36 +182,58 @@ async function openVnc(sessionId, title, onClose) {
   const cancelRef = { current: null };
   const sendText = (text, { enter, onProgress }) => new Promise((resolve, reject) => {
     if (!rfb || !connected) return reject(new Error("VNC 尚未连接"));
-    const keysyms = textToKeysyms(text + (enter && !text.endsWith("\n") && !text.endsWith("\r") ? "\n" : ""));
-    if (!keysyms) return reject(new Error("文本含无法发送的控制字符"));
+    const events = textToKeyEvents(text + (enter && !text.endsWith("\n") && !text.endsWith("\r") ? "\n" : ""));
+    if (!events) return reject(new Error("文本含无法发送的控制字符"));
     let off = 0, stopped = false;
     cancelRef.current = () => { stopped = true; };
+    const tap = (keysym, code) => { try { rfb.sendKey(keysym, code, true); } finally { rfb.sendKey(keysym, code, false); } };
     const step = () => {
       if (stopped || !connected) return resolve(false);
       try {
-        const end = Math.min(off + 120, keysyms.length);
-        while (off < end) { const k = keysyms[off++]; try { rfb.sendKey(k, undefined, true); } finally { rfb.sendKey(k, undefined, false); } }
+        const end = Math.min(off + 120, events.length);
+        while (off < end) {
+          const ev = events[off++];
+          if (ev.shift) { rfb.sendKey(0xffe1, "ShiftLeft", true); try { tap(ev.keysym, ev.code); } finally { rfb.sendKey(0xffe1, "ShiftLeft", false); } }
+          else tap(ev.keysym, ev.code);
+        }
       } catch (e) { return reject(e); }
-      onProgress(off, keysyms.length);
-      if (off >= keysyms.length) { rfb.focus?.(); resolve(true); } else setTimeout(step, 16);
+      onProgress(off, events.length);
+      if (off >= events.length) { rfb.focus?.(); resolve(true); } else setTimeout(step, 16);
     };
     step();
   });
   const keyBtn = (label, fn) => h("button", { class: "btn sm", onclick: () => { if (rfb && connected) { fn(); rfb.focus?.(); } } }, label);
-  const ctrlKey = (keysym) => () => { rfb.sendKey(0xffe3, undefined, true); try { rfb.sendKey(keysym, undefined, true); rfb.sendKey(keysym, undefined, false); } finally { rfb.sendKey(0xffe3, undefined, false); } };
+  const ctrlKey = (keysym, code) => () => { rfb.sendKey(0xffe3, "ControlLeft", true); try { rfb.sendKey(keysym, code, true); rfb.sendKey(keysym, code, false); } finally { rfb.sendKey(0xffe3, "ControlLeft", false); } };
+  // 画面缩放：100% = 适应窗口，放大后可拖动画面平移（字体随之变大）；清晰度在连接时拉满。
+  let zoom = 1;
+  const zoomLabel = h("span", { class: "muted small" }, "100%");
+  const applyZoom = () => {
+    zoomLabel.textContent = Math.round(zoom * 100) + "%";
+    if (!rfb) return;
+    if (zoom <= 1) { rfb.dragViewport = false; rfb.clipViewport = false; rfb.scaleViewport = true; return; }
+    const d = rfb._display;
+    const fit = d && d.width && d.height ? Math.min(screen.clientWidth / d.width, screen.clientHeight / d.height) : 1;
+    rfb.scaleViewport = false; rfb.clipViewport = true; rfb.dragViewport = true;
+    if (d) d.scale = fit * zoom;
+  };
+  const zoomBtn = (label, delta) => h("button", { class: "btn sm", title: "画面缩放（放大后拖动画面平移）", onclick: () => { zoom = Math.min(2, Math.max(1, Math.round((zoom + delta) * 100) / 100)); applyZoom(); rfb?.focus?.(); } }, label);
+  const onResize = () => { if (zoom > 1) setTimeout(applyZoom, 120); };
+  window.addEventListener("resize", onResize);
   const bar = h("div", { class: "row", style: "margin-bottom:8px;align-items:flex-start" },
     h("div", { class: "row" }, status,
-      keyBtn("Esc", () => { rfb.sendKey(0xff1b, undefined, true); rfb.sendKey(0xff1b, undefined, false); }),
-      keyBtn("Tab", () => { rfb.sendKey(0xff09, undefined, true); rfb.sendKey(0xff09, undefined, false); }),
-      keyBtn("Ctrl+C", ctrlKey(0x63)),
+      keyBtn("Esc", () => { rfb.sendKey(0xff1b, "Escape", true); rfb.sendKey(0xff1b, "Escape", false); }),
+      keyBtn("Tab", () => { rfb.sendKey(0xff09, "Tab", true); rfb.sendKey(0xff09, "Tab", false); }),
+      keyBtn("Ctrl+C", ctrlKey(0x63, "KeyC")),
       h("button", { class: "btn sm", onclick: () => rfb?.sendCtrlAltDel() }, "Ctrl+Alt+Del"),
+      zoomBtn("A-", -0.25), zoomLabel, zoomBtn("A+", 0.25),
       h("button", { class: "btn sm", onclick: () => screen.requestFullscreen?.() }, "全屏")),
     pasteSendBar(sendText, cancelRef));
-  modal({ title, size: "full", body: h("div", null, bar, screen), onClose: () => { cancelRef.current?.(); try { rfb?.disconnect(); } catch { /* */ } onClose && onClose(); } });
+  modal({ title, size: "full", body: h("div", null, bar, screen), onClose: () => { cancelRef.current?.(); window.removeEventListener("resize", onResize); try { rfb?.disconnect(); } catch { /* */ } onClose && onClose(); } });
   try {
     const { default: RFB } = await import("/vendor/novnc/core/rfb.js");
     rfb = new RFB(screen, wsUrl("/api/vnc/ws?session=" + encodeURIComponent(sessionId)), { wsProtocols: ["binary"] });
     rfb.scaleViewport = true; rfb.resizeSession = false;
+    rfb.qualityLevel = 9; rfb.compressionLevel = 1; // 画质拉满，文字边缘更清晰（默认 6 有 JPEG 模糊）
     rfb.addEventListener("connect", () => { connected = true; status.textContent = "已连接"; });
     rfb.addEventListener("disconnect", (e) => { connected = false; status.textContent = e.detail.clean ? "已断开" : "连接中断（可能会话已过期或实例未就绪）"; });
     rfb.addEventListener("clipboard", (e) => { const t = e.detail?.text; if (t) navigator.clipboard?.writeText(t).then(() => toast("远程剪贴板已复制到本机", "ok")).catch(() => { /* */ }); });
