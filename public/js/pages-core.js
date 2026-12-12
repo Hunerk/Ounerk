@@ -694,7 +694,7 @@ export async function instances(box) {
     const cur = store.accounts.find((a) => a.id === store.accountId);
     const v = await formDialog("更换 IPv4（需要子网路由与安全列表已放行）", [
       { name: "mode", label: "执行方式", type: "select", options: [["now", "立即换一次"], ["task", "循环任务：直到换到指定 CIDR"]] },
-      { name: "cidr", label: "目标 CIDR（不选 = 任意）", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "从该区域支持的网段中选择，选了会持续重试直到命中网段；也可手动添加" },
+      { name: "cidr", label: "目标 CIDR（不选 = 任意）", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "从该区域支持的网段中选择；立即模式最多尝试 3 次，循环任务会持续重试直到命中；也可手动添加" },
       { name: "reservedIpId", label: "改为绑定已有预留 IP（OCID，可空）", full: true },
       { name: "dnsRecord", label: "换 IP 后更新 Cloudflare DNS 记录（域名，可空）" }, { name: "zoneId", label: "Zone ID（可空，自动匹配）" },
       { name: "proxied", label: "DNS 开启 Cloudflare 代理", type: "checkbox" }, { name: "interval", label: "任务间隔（秒）", type: "number", value: 60 }]);
