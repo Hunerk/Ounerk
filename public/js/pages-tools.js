@@ -110,23 +110,47 @@ async function openVnc(sessionId, title, onClose) {
 
 export async function consolePage(box) {
   if (!requireAccount(box)) return;
-  const load = async () => {
-    const [ov, cons] = await Promise.all([api(acc() + "/overview"), api("/api/vnc/console-connections?accountId=" + store.accountId).catch(() => ({ items: [] }))]);
-    const pre = hashParam("i");
-    const start = async (inst, kind) => {
-      toast("正在创建控制台连接（约 10–60 秒）…");
-      const r = await api("/api/vnc/start", "POST", { accountId: store.accountId, instanceId: inst.id, kind });
-      if (kind === "serial") openTerminal("串行控制台 — " + inst.displayName, (c, rw) => "/api/vnc/ws?session=" + r.sessionId + "&cols=" + c + "&rows=" + rw);
-      else openVnc(r.sessionId, "VNC — " + inst.displayName);
-      load();
-    };
-    mount(box, h("h1", null, "VNC / 串行控制台", h("button", { class: "btn", onclick: load }, "刷新")),
-      h("p", { class: "muted small" }, "通过 OCI Instance Console Connection 访问实例屏幕/串口，可用于改密、救砖、重装后配置网络。每次会自动生成一次性 RSA 密钥并建立连接，会话 30 分钟后自动清理。"),
-      table([{ title: "实例", render: (r) => h("b", { style: r.id === pre ? "color:var(--brand)" : "" }, r.displayName) }, { title: "状态", render: (r) => stateBadge(r.lifecycleState) },
-        { title: "", render: (r) => h("div", { class: "row" }, h("button", { class: "btn sm pri", disabled: r.lifecycleState !== "RUNNING", onclick: act(() => start(r, "vnc")) }, "VNC"), h("button", { class: "btn sm", disabled: r.lifecycleState !== "RUNNING", onclick: act(() => start(r, "serial")) }, "串行控制台")) }], ov.items),
-      h("h2", null, "已有控制台连接"),
-      table([{ title: "连接", render: (c) => short(c.id) }, { title: "实例", render: (c) => ov.items.find((i) => i.id === c.instanceId)?.displayName || short(c.instanceId) }, { title: "状态", render: (c) => stateBadge(c.lifecycleState) },
-        { title: "", render: (c) => h("button", { class: "btn sm dan", onclick: act(async () => { await api("/api/vnc/console-connections/" + encodeURIComponent(c.id) + "?accountId=" + store.accountId, "DELETE"); toast("已删除", "ok"); load(); }) }, "删除") }], cons.items, { empty: "没有活动连接" }));
+  let loading = false, lastRefresh = null, rendered = false;
+  const refreshBtn = h("button", { class: "btn", onclick: () => load(true) }, "刷新");
+  const refreshInfo = h("span", { class: "small muted" });
+  const syncRefresh = () => {
+    refreshBtn.disabled = loading;
+    refreshBtn.textContent = loading ? "刷新中…" : "刷新";
+    refreshInfo.textContent = lastRefresh ? "上次刷新 " + lastRefresh.toLocaleTimeString() : "";
+  };
+  const load = async (manual = false) => {
+    if (loading) return;
+    loading = true; syncRefresh();
+    try {
+      const [ov, cons] = await Promise.all([
+        api(acc() + "/overview"),
+        api("/api/vnc/console-connections?accountId=" + store.accountId)
+          .then((d) => ({ items: d.items || [], error: "" }))
+          .catch((e) => ({ items: [], error: e?.message || String(e) })),
+      ]);
+      const pre = hashParam("i");
+      const start = async (inst, kind) => {
+        toast("正在创建控制台连接（约 10–60 秒）…");
+        const r = await api("/api/vnc/start", "POST", { accountId: store.accountId, instanceId: inst.id, kind });
+        if (kind === "serial") openTerminal("串行控制台 — " + inst.displayName, (c, rw) => "/api/vnc/ws?session=" + r.sessionId + "&cols=" + c + "&rows=" + rw);
+        else openVnc(r.sessionId, "VNC — " + inst.displayName);
+        load();
+      };
+      lastRefresh = new Date(); rendered = true;
+      mount(box, h("h1", null, "VNC / 串行控制台", refreshBtn, refreshInfo),
+        h("p", { class: "muted small" }, "通过 OCI Instance Console Connection 访问实例屏幕/串口，可用于改密、救砖、重装后配置网络。每次会自动生成一次性 RSA 密钥并建立连接，会话 30 分钟后自动清理。"),
+        table([{ title: "实例", render: (r) => h("b", { style: r.id === pre ? "color:var(--brand)" : "" }, r.displayName) }, { title: "状态", render: (r) => stateBadge(r.lifecycleState) },
+          { title: "", render: (r) => h("div", { class: "row" }, h("button", { class: "btn sm pri", disabled: r.lifecycleState !== "RUNNING", onclick: act(() => start(r, "vnc")) }, "VNC"), h("button", { class: "btn sm", disabled: r.lifecycleState !== "RUNNING", onclick: act(() => start(r, "serial")) }, "串行控制台")) }], ov.items),
+        h("h2", null, "已有控制台连接"),
+        cons.error ? h("p", { class: "small", style: "color:var(--err)" }, "已有控制台连接加载失败：" + cons.error) : null,
+        table([{ title: "连接", render: (c) => short(c.id) }, { title: "实例", render: (c) => ov.items.find((i) => i.id === c.instanceId)?.displayName || short(c.instanceId) }, { title: "状态", render: (c) => stateBadge(c.lifecycleState) },
+          { title: "", render: (c) => h("button", { class: "btn sm dan", onclick: act(async () => { await api("/api/vnc/console-connections/" + encodeURIComponent(c.id) + "?accountId=" + store.accountId, "DELETE"); toast("已删除", "ok"); load(); }) }, "删除") }], cons.items, { empty: "没有活动连接" }));
+      if (manual) toast("已刷新", "ok");
+    } catch (e) {
+      toast("刷新失败：" + (e?.message || e), "err");
+      if (!rendered) mount(box, h("h1", null, "VNC / 串行控制台", refreshBtn, refreshInfo),
+        h("div", { class: "card" }, h("b", null, "无法读取实例"), h("p", null, e?.message || String(e))));
+    } finally { loading = false; syncRefresh(); }
   };
   await load();
 }

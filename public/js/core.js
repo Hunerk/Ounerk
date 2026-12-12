@@ -11,7 +11,7 @@ export async function api(path, method = "GET", data) {
   const headers = {};
   if (data !== undefined) headers["content-type"] = "application/json";
   if (method !== "GET") headers["X-CSRF-Token"] = csrf();
-  const r = await fetch(path, { method, headers, credentials: "same-origin", body: data === undefined ? undefined : JSON.stringify(data) });
+  const r = await fetch(path, { method, headers, credentials: "same-origin", cache: "no-store", body: data === undefined ? undefined : JSON.stringify(data) });
   let d = {};
   try { d = await r.json(); } catch { /* 非 JSON */ }
   if (r.status === 401 && !path.startsWith("/api/auth/")) { location.reload(); }

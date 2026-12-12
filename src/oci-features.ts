@@ -325,17 +325,6 @@ async function tryLaunchOnce(env: FeatureEnv, c: AccountConfig, p: any, fallback
   if (fd && /fault ?domain/i.test(message)) return { ok: false as const, message };
   throw new Error(message);
 }
-/**
- * 兜底盲探最小间隔（秒）：容量报告说无容量时仍盲探轮换故障域确认真实容量
- * （报告只是查询时刻快照且不预留容量，实测报告无容量后约一分钟盲探即成功，报告门控会漏掉这类容量），
- * 但两次盲探开机至少间隔约 90 秒。OCI 租户开机限流额度约 1 个令牌、补充约 130 秒/个：
- * 间隔 90 秒时多数盲探能拿到令牌、少数撞 429 按下一周期重试，有效探测速率接近上限；
- * 任务间隔 ≥90 秒时每轮都盲探，间隔更小时自动隔轮盲探。
- */
-export const BLIND_MIN_SPACING_SEC = 90;
-export function blindSpacingOk(lastLaunchAtSec: number, now: number, minSpacingSec = BLIND_MIN_SPACING_SEC): boolean {
-  return !lastLaunchAtSec || now - lastLaunchAtSec >= minSpacingSec;
-}
 /** 依次尝试一组故障域：成功即停；容量类失败收集后换下一个；429 与其他错误由 attempt 抛出并中止本轮。 */
 export async function attemptFdsSequentially<T>(fds: string[], attempt: (fd: string) => Promise<{ ok: true; value: T } | { ok: false; message: string }>) {
   const failures: { fd: string; message: string }[] = [];
@@ -417,72 +406,9 @@ export async function launchAcrossAds(env: FeatureEnv, c: AccountConfig, p: any,
   if (onCapacity) (err as any).capacityDetailLogged = true;
   throw err;
 }
-/* ------------------------------------------------------------ 容量报告门控（参照 oci-start） */
-export interface CapacityPick { faultDomain?: string; ocpus: number; memoryInGBs: number; availableCount: number }
-/** OCI 容量报告的无容量类状态（注意真实枚举是 OUT_OF_HOST_CAPACITY，不是 OUT_OF_CAPACITY）。 */
-const CAPACITY_NEGATIVE = new Set(["OUT_OF_HOST_CAPACITY", "OUT_OF_CAPACITY", "HARDWARE_NOT_SUPPORTED", "SERVICE_LIMIT_EXCEEDED"]);
-/**
- * 解析容量报告响应：按规格阶梯顺序（大→小）返回有容量的故障域选项。
- * 严格判定：状态为 AVAILABLE，或可用数 >0 且状态不在无容量集合内，才算有容量。
- */
-export function parseCapacityReport(json: any, ladder: { ocpus: number; memoryInGBs: number }[]): CapacityPick[] {
-  const entries = Array.isArray(json?.shapeAvailabilities) ? json.shapeAvailabilities : [];
-  const picks: CapacityPick[] = [];
-  for (const e of entries) {
-    const status = String(e?.availabilityStatus || "").toUpperCase();
-    const count = Number(e?.availableCount || 0);
-    const available = status === "AVAILABLE" || (count > 0 && !CAPACITY_NEGATIVE.has(status));
-    if (!available) continue;
-    const cfg = e?.instanceShapeConfig || {};
-    const ocpus = Number(cfg.ocpus || ladder[0]?.ocpus || 1);
-    const memoryInGBs = Number(cfg.memoryInGBs || ladder[0]?.memoryInGBs || 6);
-    picks.push({ faultDomain: e?.faultDomain ? String(e.faultDomain) : undefined, ocpus, memoryInGBs, availableCount: count });
-  }
-  const rank = (pk: CapacityPick) => {
-    const idx = ladder.findIndex((s) => s.ocpus === pk.ocpus && s.memoryInGBs === pk.memoryInGBs);
-    return idx < 0 ? ladder.length : idx;
-  };
-  return picks.sort((a, b) => rank(a) - rank(b) || b.availableCount - a.availableCount);
-}
-/**
- * 把容量报告压成一行中文摘要供日志核对报告原文；同状态的连续故障域合并（如「故障域1-3均无容量」）。
- */
-export function summarizeCapacityReport(json: any): string {
-  const entries = Array.isArray(json?.shapeAvailabilities) ? json.shapeAvailabilities : [];
-  if (!entries.length) return "报告无条目";
-  type Item = { fd: number | null; cat: string; count: number; raw: string };
-  const groups = new Map<string, { specLabel: string; items: Item[] }>();
-  for (const e of entries) {
-    const status = String(e?.availabilityStatus || "").toUpperCase();
-    const count = Number(e?.availableCount || 0);
-    const cat = status === "AVAILABLE" || (count > 0 && !CAPACITY_NEGATIVE.has(status)) ? "avail"
-      : status === "HARDWARE_NOT_SUPPORTED" ? "hw" : CAPACITY_NEGATIVE.has(status) ? "none" : "other";
-    const cfg = e?.instanceShapeConfig || {};
-    const specKey = (cfg.ocpus || "") + "/" + (cfg.memoryInGBs || "");
-    const fdNum = e?.faultDomain ? Number(String(e.faultDomain).match(/(\d+)$/)?.[1]) || null : null;
-    if (!groups.has(specKey)) groups.set(specKey, { specLabel: cfg.ocpus ? cfg.ocpus + "C/" + cfg.memoryInGBs + "G" : "", items: [] });
-    groups.get(specKey)!.items.push({ fd: fdNum, cat, count, raw: status });
-  }
-  const labelOf = (it: Item) => it.cat === "avail" ? "有容量（可用数 " + it.count + "）" : it.cat === "hw" ? "硬件不支持" : it.cat === "none" ? "无容量" : "状态 " + (it.raw || "未知");
-  const renderGroup = (items: Item[]) => {
-    const sorted = [...items].sort((a, b) => (a.fd ?? 99) - (b.fd ?? 99));
-    const parts: string[] = [];
-    let i = 0;
-    while (i < sorted.length) {
-      const first = sorted[i]!;
-      if (first.fd === null) { parts.push("全部故障域" + labelOf(first)); i++; continue; }
-      let j = i;
-      while (j + 1 < sorted.length && sorted[j + 1]!.fd === sorted[j]!.fd! + 1 && sorted[j + 1]!.cat === first.cat && (first.cat !== "avail" || sorted[j + 1]!.count === first.count) && (first.cat !== "other" || sorted[j + 1]!.raw === first.raw)) j++;
-      parts.push(j > i ? "故障域" + first.fd + "-" + sorted[j]!.fd + "均" + labelOf(first) : "故障域" + first.fd + labelOf(first));
-      i = j + 1;
-    }
-    return parts.join(" · ");
-  };
-  const multiSpec = groups.size > 1;
-  return [...groups.values()].map((g) => (multiSpec && g.specLabel ? g.specLabel + "：" : "") + renderGroup(g.items)).join(" · ");
-}
+/* ------------------------------------------------------------ 盲探轮换（不查容量报告） */
 export interface LadderSpec { ocpus: number; memoryInGBs: number; omitConfig?: boolean }
-/** 规格阶梯：目标规格起步，向下含 2C/12G、1C/6G（仅 Flex 且开关开启时；默认开启）。非 Flex 固定规格：Micro 为 1C/1G，其余不传 shapeConfig。 */
+/** 规格阶梯：目标规格起步，向下含 2C/12G、1C/6G（仅 Flex 且开关开启时；默认开启），盲探时逐轮轮换。非 Flex 固定规格：Micro 为 1C/1G，其余不传 shapeConfig。 */
 export function buildSpecLadder(p: any): LadderSpec[] {
   const shape = String(p.shape || "");
   if (/E2\.1\.Micro$/i.test(shape)) return [{ ocpus: 1, memoryInGBs: 1 }];
@@ -493,33 +419,6 @@ export function buildSpecLadder(p: any): LadderSpec[] {
     .filter((s) => s.ocpus <= target.ocpus && s.memoryInGBs <= target.memoryInGBs);
   const ladder = [target, ...steps.filter((s) => !(s.ocpus === target.ocpus && s.memoryInGBs === target.memoryInGBs))];
   return ladder.sort((a, b) => b.ocpus - a.ocpus || b.memoryInGBs - a.memoryInGBs);
-}
-async function checkCapacityReport(c: AccountConfig, p: any, adName: string, ladder: LadderSpec[]) {
-  const body = {
-    // 容量报告以租户根 compartment 查询（子 compartment 可能被拒），与 oci-start 的用法一致。
-    compartmentId: c.tenancyOCID,
-    availabilityDomain: adName,
-    // 逐故障域查询：不带 faultDomain 时 OCI 只返回聚合条目，无法判断哪个故障域有容量。
-    shapeAvailabilities: ladder.flatMap((s) => FAULT_DOMAINS.map((fd) => s.omitConfig
-      ? { instanceShape: p.shape, faultDomain: fd }
-      : { instanceShape: p.shape, faultDomain: fd, instanceShapeConfig: { ocpus: s.ocpus, memoryInGBs: s.memoryInGBs } })),
-  };
-  let x;
-  try {
-    x = await signedRequest(c, "POST", "/20160918/computeCapacityReports", JSON.stringify(body));
-  } catch (e) {
-    return { picks: null, failure: errText(e), detail: "" }; // 网络等异常同样 fail-open，由上层盲发并记录原因
-  }
-  if (x.response.status === 429 || isThrottledError(x.text)) {
-    const err = new Error("容量报告请求被 OCI 限流（429）：" + ociErrorDetail(x));
-    (err as any).throttled = true;
-    throw err;
-  }
-  if (!x.response.ok) return { picks: null, failure: ociErrorDetail(x), detail: "" }; // 报告失败 fail-open，由上层盲发并记录原因
-  try {
-    const json = JSON.parse(x.text);
-    return { picks: parseCapacityReport(json, ladder), failure: "", detail: summarizeCapacityReport(json) };
-  } catch { return { picks: null, failure: "容量报告响应解析失败", detail: "" }; }
 }
 /** 按 OS 名称/版本解析当前最新可用镜像（参照 oci-helper 每轮动态解析，避免任务存的镜像下线后一直失败）；失败返回 null 用原镜像。 */
 export async function resolveFreshImage(env: FeatureEnv, c: AccountConfig, p: any): Promise<string | null> {
@@ -543,53 +442,45 @@ export async function resolveFreshImage(env: FeatureEnv, c: AccountConfig, p: an
   } catch { return null; }
 }
 /**
- * 抢机任务开机：每轮先查容量报告选池——报告显示有容量时向该故障域开机（规格阶梯选最大可用规格）；
- * 报告全部无容量时不直接放弃，兜底盲探轮换故障域（1→2→3）确认真实容量（报告只是快照、不预留容量，
- * 实测报告无容量后约一分钟盲探即成功），盲探间隔至少约 90 秒防 429；报告失败 fail-open 回退轮换盲发。
+ * 盲探轮换选择：不查容量报告（报告只是查询时刻快照、不预留容量，实测报告无容量后
+ * 约一分钟盲探即成功，查报告反而漏容量），每轮直接发一次开机请求。
+ * 故障域按 1→2→3 轮换；规格阶梯开启时规格逐轮轮换（大→小），故障域在走完一轮规格后进一位，
+ * 保证每个「故障域×规格」组合都会试到。payload 指定故障域时只试该域，规格仍轮换。
  */
-export async function launchWithCapacityGate(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], attemptCount: number, intervalSec: number, onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>, onInfo?: (message: string) => Promise<void>) {
+export function blindRotation(attemptCount: number, ladder: LadderSpec[], fixedFd?: string) {
+  const n = Math.max(1, ladder.length);
+  const a = ((attemptCount % (3 * n)) + 3 * n) % (3 * n);
+  const specIndex = fixedFd ? ((attemptCount % n) + n) % n : a % n;
+  const faultDomain = fixedFd || (FAULT_DOMAINS[Math.floor(a / n) % 3] as string);
+  const picked = ladder[specIndex];
+  const spec = picked && !picked.omitConfig ? { ocpus: picked.ocpus, memoryInGBs: picked.memoryInGBs } : undefined;
+  return { faultDomain, spec, specUsed: specIndex > 0 ? spec : undefined };
+}
+/**
+ * 抢机任务开机：每轮按盲探轮换向一个故障域发一次开机请求（多可用域时逐个可用域各试一次，
+ * 容量不足换下一个可用域，429 立即中止本轮等下一周期）。重试间隔完全按任务设定走。
+ */
+export async function launchBlindRotation(env: FeatureEnv, c: AccountConfig, p: any, fallbackName: string, ads: string[], attemptCount: number, onCapacity?: (adName: string, message: string, index: number, total: number) => Promise<void>) {
   const wait = await launchGateWaitSec(env, c);
   if (wait > 0) throw gatedError(wait);
   const ladder = buildSpecLadder(p);
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
-  const rotationFd = FAULT_DOMAINS[((attemptCount % 3) + 3) % 3] as string;
+  const rot = blindRotation(attemptCount, ladder, p.faultDomain ? String(p.faultDomain) : undefined);
   const capacityErrors: string[] = [];
   for (const [i, adName] of orderedAds.entries()) {
-    let pick: CapacityPick | null = null;
-    if (!p.faultDomain) {
-      const report = await checkCapacityReport(c, p, adName, ladder);
-      if (report.picks === null) {
-        if (onInfo) await onInfo("容量报告查询失败（" + report.failure + "），本轮回退" + fdShortName(rotationFd) + "盲发");
-      } else if (!report.picks.length) {
-        if (!blindSpacingOk(await lastLaunchAt(env, c), nowSec())) {
-          const msg = "容量报告：" + adShortName(adName) + " " + report.detail + "，距上次开机不足 " + BLIND_MIN_SPACING_SEC + " 秒本轮未盲探";
-          capacityErrors.push(msg);
-          if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
-          continue;
-        }
-        if (onInfo) await onInfo("容量报告：" + adShortName(adName) + " " + report.detail + "，兜底盲探" + fdShortName(rotationFd));
-      } else {
-        pick = report.picks[0] as CapacityPick;
-        if (onInfo) await onInfo("容量报告：" + report.detail + "，向" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "轮换故障域") + "开机");
-      }
-    }
-    // 故障域选择：payload 指定时只试该域；报告选池用报告故障域；其余（盲探/报告失败）用本轮轮换故障域。
-    const fdsToTry = p.faultDomain ? [String(p.faultDomain)] : [pick?.faultDomain || rotationFd];
-    const spec = pick && (pick.ocpus !== ladder[0]?.ocpus || pick.memoryInGBs !== ladder[0]?.memoryInGBs) ? { ocpus: pick.ocpus, memoryInGBs: pick.memoryInGBs } : undefined;
     let attempt;
     try {
-      attempt = await attemptFdsSequentially(fdsToTry, async (fd) => {
-        const r = await tryLaunchOnce(env, c, p, fallbackName, adName, fd, spec);
+      attempt = await attemptFdsSequentially([rot.faultDomain], async (fd) => {
+        const r = await tryLaunchOnce(env, c, p, fallbackName, adName, fd, rot.spec);
         return r.ok ? { ok: true as const, value: r.item } : { ok: false as const, message: r.message };
       });
     } catch (e) {
-      // 中途抛错（429/其他）时先把此前已失败故障域的详情交给上层记录，避免日志看起来像从中间故障域开始。
       const prior = (e as any)?.priorFdFailures as { fd: string; message: string }[] | undefined;
       if (prior?.length && onCapacity) await onCapacity(adName, compressFdCapacityFailures(adName, prior), i, orderedAds.length);
       throw e;
     }
-    if (attempt.ok) return { item: attempt.value, adName, faultDomain: attempt.fd, specUsed: spec, priorCapacityFds: attempt.priorFailures.map((f) => f.fd) };
-    const msg = compressFdCapacityFailures(adName, attempt.failures) + (pick ? "（容量报告显示有容量但开机仍容量不足）" : "");
+    if (attempt.ok) return { item: attempt.value, adName, faultDomain: attempt.fd, specUsed: rot.specUsed, priorCapacityFds: attempt.priorFailures.map((f) => f.fd) };
+    const msg = compressFdCapacityFailures(adName, attempt.failures);
     capacityErrors.push(msg);
     if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
   }
@@ -812,7 +703,7 @@ export async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string,
     }
     throw new Error("绑定预留 IP 失败：旧公网 IP 尚未解除完成，请稍后重试");
   }
-  const maxTries = Math.max(1, opts?.maxTries ?? (cidrs?.length ? 3 : 1));
+  const maxTries = Math.max(1, opts?.maxTries ?? (cidrs?.length ? 2 : 1));
   let lastIp = "";
   for (let attempt = 1; attempt <= maxTries; attempt++) {
     await detachPublicIp(c, priv.id);
@@ -1303,7 +1194,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         }
         if (sub === "change-ip" && req.method === "POST") {
           const b = await req.json() as any;
-          const r = await changeIPv4(env, c, instanceId, b.reservedIpId, b.cidrList, { maxTries: 3 });
+          const r = await changeIPv4(env, c, instanceId, b.reservedIpId, b.cidrList, { maxTries: 2 });
           await audit(env, "INSTANCE_CHANGE_IPV4", instanceId, r);
           if (b.dnsRecord) {
             const token = await secretGet(env, "cloudflare.api_token");
@@ -1883,10 +1774,10 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         // 镜像动态解析：任务存了 OS 信息时用当前最新可用镜像，避免镜像下线后一直失败。
         const freshImage = await resolveFreshImage(env, c, p);
         const launchPayload = freshImage ? { ...p, imageId: freshImage } : p;
-        // 容量报告门控：先查报告再决定是否发开机请求；报告失败回退故障域轮换盲发；兜底盲探按故障域1→2→3跨轮次轮换、间隔约150秒防限流。
-        const launched = await launchWithCapacityGate(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), Number(task.interval_sec || 60), async (_adName, message) => {
+        // 盲探轮换：不查容量报告，每轮按故障域1→2→3（规格阶梯开启时规格一并轮换）直接发开机请求。
+        const launched = await launchBlindRotation(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (_adName, message) => {
           capacityDetails.push(message);
-        }, async (message) => { await writeTaskLog(env, task.id, task.account_id, "info", message); });
+        });
         result = launched.item;
         launchMeta = launched;
         await writeTaskLog(env, task.id, task.account_id, "info", adShortName(launched.adName) + (launched.faultDomain ? "·" + fdShortName(launched.faultDomain) : "") + " 开机请求成功" + (launched.priorCapacityFds?.length ? "（" + launched.priorCapacityFds.map((f: string) => fdShortName(f)).join("、") + "容量不足后改试成功）" : "") + (launched.specUsed ? "（规格阶梯抢到 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G，可用配置升降升到目标规格）" : ""));
