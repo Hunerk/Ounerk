@@ -20866,23 +20866,46 @@ function retryDelaySec(kind, interval, throttleStreak = 1, jitterRatio = 0.1, fl
   return 600 + randInt(121);
 }
 __name(retryDelaySec, "retryDelaySec");
-var LAUNCH_MIN_INTERVAL_SEC = 110;
+var LAUNCH_SEED_SEC = 110;
 var LAUNCH_MAX_PACING_SEC = 130;
-function nextLaunchPacing(current, throttled) {
-  const cur = Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, current || 0));
-  if (throttled) return Math.min(LAUNCH_MAX_PACING_SEC, cur + 4);
-  return Math.max(LAUNCH_MIN_INTERVAL_SEC, cur - 2);
+var LAUNCH_MIN_INTERVAL_SEC = 30;
+var LAUNCH_PROBE_STREAK = 12;
+var LAUNCH_FLOOR_TTL_SEC = 12 * 3600;
+function nextLaunchPacingState(st, throttled, gapSec, userInterval, now) {
+  const floorAlive = st.floor > 0 && now - st.floorAt < LAUNCH_FLOOR_TTL_SEC;
+  const floor = floorAlive ? st.floor : 0;
+  if (throttled) {
+    const learned = gapSec > 0 ? gapSec + 8 : 0;
+    return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(st.p + 4, learned)), streak: 0, floor: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(floor, learned)), floorAt: now };
+  }
+  const streak = st.streak + 1;
+  if (streak < LAUNCH_PROBE_STREAK) return { p: st.p, streak, floor, floorAt: st.floorAt };
+  const lowest = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, floor);
+  return { p: Math.max(lowest, st.p - 1), streak: 0, floor, floorAt: st.floorAt };
 }
-__name(nextLaunchPacing, "nextLaunchPacing");
-var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":launch_pacing_sec", "pacingKey");
+__name(nextLaunchPacingState, "nextLaunchPacingState");
+function effectiveLaunchInterval(userInterval, pacing) {
+  return Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, pacing));
+}
+__name(effectiveLaunchInterval, "effectiveLaunchInterval");
+var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":launch_pacing_state", "pacingKey");
+async function launchPacingState(env, c) {
+  try {
+    const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, floorAt: Number(v.floorAt) || 0 };
+  } catch {
+  }
+  return { p: LAUNCH_SEED_SEC, streak: 0, floor: 0, floorAt: 0 };
+}
+__name(launchPacingState, "launchPacingState");
 async function launchPacingSec(env, c) {
-  return Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, Number(await launchCacheGet(env, pacingKey(c)) || 0)));
+  return (await launchPacingState(env, c)).p;
 }
 __name(launchPacingSec, "launchPacingSec");
-async function updateLaunchPacing(env, c, throttled) {
-  const cur = await launchPacingSec(env, c);
-  const next = nextLaunchPacing(cur, throttled);
-  if (next !== cur) await launchCacheSet(env, pacingKey(c), String(next), 24 * 3600);
+async function updateLaunchPacing(env, c, throttled, gapSec, userInterval) {
+  const cur = await launchPacingState(env, c);
+  const next = nextLaunchPacingState(cur, throttled, gapSec, userInterval, nowSec());
+  await launchCacheSet(env, pacingKey(c), JSON.stringify(next), 24 * 3600);
 }
 __name(updateLaunchPacing, "updateLaunchPacing");
 async function lastLaunchAt(env, c) {
@@ -20908,9 +20931,11 @@ __name(gatedError, "gatedError");
 async function tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec) {
   const baseName = String(p2.displayName || fallbackName);
   const body = await buildLaunchBody(env, c, { ...p2, availabilityDomain: adName, faultDomain: fd, displayName: baseName.slice(0, 95) + "-" + randSuffix(), ...spec ? { ocpus: spec.ocpus, memoryInGBs: spec.memoryInGBs } : {} }, fallbackName);
+  const prevSent = await lastLaunchAt(env, c);
   const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
+  const gapSec = prevSent ? Math.max(0, nowSec() - prevSent) : 0;
   await markLaunchSent(env, c);
-  await updateLaunchPacing(env, c, x.response.status === 429);
+  await updateLaunchPacing(env, c, x.response.status === 429, gapSec, Math.max(0, Number(p2.__userIntervalSec) || 0));
   if (x.response.ok) return { ok: true, item: JSON.parse(x.text) };
   const message = adShortName(adName) + (fd ? "\xB7" + fdShortName(fd) : "") + "\uFF1A" + ociErrorDetail(x);
   if (x.response.status === 429 || isThrottledError(message)) {
@@ -22480,7 +22505,7 @@ async function scheduledOciTasks(env) {
       if (task.task_type === "launch") {
         const ads = await resolveLaunchAds(env, c, p2.availabilityDomain, p2.subnetId);
         const freshImage = await resolveFreshImage(env, c, p2);
-        const launchPayload = freshImage ? { ...p2, imageId: freshImage } : p2;
+        const launchPayload = { ...p2, ...freshImage ? { imageId: freshImage } : {}, __userIntervalSec: Number(task.interval_sec || 0) };
         const launched = await launchBlindRotation(env, c, launchPayload, "Ounerk-" + task.id.slice(0, 6), ads, Number(task.attempt_count || 0), async (_adName, message) => {
           capacityDetails.push(message);
         });
@@ -22542,8 +22567,9 @@ async function scheduledOciTasks(env) {
         if (task.task_type !== "launch") await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5B8C\u6210\uFF1A" + task.task_type + "\uFF08" + task.id + "\uFF09").catch(() => false);
       } else {
         const pacing = task.task_type === "launch" ? await launchPacingSec(env, c) : 0;
-        let nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + Math.max(Number(task.interval_sec || 60), pacing));
-        if (task.task_type === "launch") nextAt = Math.min(nowSec() + LAUNCH_MAX_PACING_SEC, Math.max(nextAt, nowSec() + LAUNCH_MIN_INTERVAL_SEC));
+        const effSuccess = task.task_type === "launch" ? effectiveLaunchInterval(Number(task.interval_sec || 60), pacing) : Math.max(Number(task.interval_sec || 60), pacing);
+        let nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + effSuccess);
+        if (task.task_type === "launch") nextAt = Math.min(nowSec() + LAUNCH_MAX_PACING_SEC, Math.max(nextAt, nowSec() + effSuccess));
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?").bind(count, nextAt, "\u672C\u8F6E\u6210\u529F", nowSec(), task.id).run();
       }
     } catch (e) {
@@ -22564,7 +22590,7 @@ async function scheduledOciTasks(env) {
         if (acct) {
           const pacing = await launchPacingSec(env, acct);
           pacingActive = pacing > interval;
-          interval = Math.max(interval, pacing);
+          interval = effectiveLaunchInterval(interval, pacing);
         }
       }
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
