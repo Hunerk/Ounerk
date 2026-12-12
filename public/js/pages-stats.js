@@ -1,7 +1,7 @@
 import { api, h, mount, store, toast, act, table, short, requireAccount, acc, download } from "./core.js";
 
 /* ============================================================== 通用：格式化 / 图表 */
-const COLORS = ["#2563eb", "#16a34a", "#f97316", "#9333ea", "#0891b2", "#dc2626", "#ca8a04", "#db2777", "#64748b"];
+const COLORS = ["#2563eb", "#16a34a", "#0ea5e9", "#9333ea", "#0891b2", "#dc2626", "#4f46e5", "#db2777", "#64748b"];
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 const fmtB = (n, digits = 2) => { n = Number(n) || 0; let i = 0; while (n >= 1000 && i < UNITS.length - 1) { n /= 1000; i++; } return (i ? n.toFixed(digits) : String(Math.round(n))) + " " + UNITS[i]; };
 const pad = (n) => String(n).padStart(2, "0");
