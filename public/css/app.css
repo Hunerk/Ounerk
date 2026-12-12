@@ -341,5 +341,6 @@ label.f .req{color:var(--err);font-style:normal}
 .cidr-chip button:hover{color:var(--err)}
 .cidr-picker .row input{flex:1;min-width:0}
 
-/* SSH 终端弹窗：隐藏弹窗外层滚动条，黑色终端框内部滚动条保留 */
+/* SSH 终端弹窗：隐藏弹窗最外层滚动条；终端内部滚动条保持隐藏（滚轮可滚） */
 .dlg .bd:has(.term){scrollbar-width:none}.dlg .bd:has(.term)::-webkit-scrollbar{display:none}
+.term .xterm-viewport{scrollbar-width:none}.term .xterm-viewport::-webkit-scrollbar{display:none}
