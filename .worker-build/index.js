@@ -20848,9 +20848,12 @@ function retryDelaySec(kind, interval, throttleStreak = 1) {
   return 600 + randInt(121);
 }
 __name(retryDelaySec, "retryDelaySec");
+async function lastLaunchAt(env, c) {
+  return Number(await launchCacheGet(env, "tenant:" + c.tenancyOCID + ":last_launch_at") || 0);
+}
+__name(lastLaunchAt, "lastLaunchAt");
 async function launchGateWaitSec(env, c) {
-  const v = await launchCacheGet(env, "tenant:" + c.tenancyOCID + ":last_launch_at");
-  const last = Number(v || 0);
+  const last = await lastLaunchAt(env, c);
   return last ? Math.max(0, 45 - (nowSec() - last)) : 0;
 }
 __name(launchGateWaitSec, "launchGateWaitSec");
@@ -20871,7 +20874,7 @@ async function tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec) {
   const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
   await markLaunchSent(env, c);
   if (x.response.ok) return { ok: true, item: JSON.parse(x.text) };
-  const message = "\u53EF\u7528\u57DF " + adShortName(adName) + (fd ? "\xB7" + fdShortName(fd) : "") + "\uFF1A" + ociErrorDetail(x);
+  const message = adShortName(adName) + (fd ? "\xB7" + fdShortName(fd) : "") + "\uFF1A" + ociErrorDetail(x);
   if (x.response.status === 429 || isThrottledError(message)) {
     const err = new Error(message);
     err.throttled = true;
@@ -20882,17 +20885,11 @@ async function tryLaunchOnce(env, c, p2, fallbackName, adName, fd, spec) {
   throw new Error(message);
 }
 __name(tryLaunchOnce, "tryLaunchOnce");
-function blindProbeSchedule(attemptCount, intervalSec) {
-  const interval = Math.max(30, Number(intervalSec) || 60);
-  const gapRounds = Math.max(3, Math.ceil(150 / interval));
-  return {
-    isProbe: attemptCount % gapRounds === gapRounds - 1,
-    fd: FAULT_DOMAINS[Math.floor(attemptCount / gapRounds) % 3],
-    gapRounds,
-    spacingSec: gapRounds * interval
-  };
+var BLIND_MIN_SPACING_SEC = 90;
+function blindSpacingOk(lastLaunchAtSec, now, minSpacingSec = BLIND_MIN_SPACING_SEC) {
+  return !lastLaunchAtSec || now - lastLaunchAtSec >= minSpacingSec;
 }
-__name(blindProbeSchedule, "blindProbeSchedule");
+__name(blindSpacingOk, "blindSpacingOk");
 async function attemptFdsSequentially(fds, attempt) {
   const failures = [];
   for (const fd of fds) {
@@ -20922,7 +20919,7 @@ function compressFdCapacityFailures(adName, failures) {
     parts.push("\u6545\u969C\u57DF" + (j > i ? numOf(failures[i].fd) + "-" + numOf(failures[j].fd) : numOf(failures[i].fd)) + "\uFF1A" + detailOf(failures[i].message));
     i = j + 1;
   }
-  return "\u53EF\u7528\u57DF " + adShortName(adName) + "\xB7" + parts.join("\uFF1B");
+  return adShortName(adName) + "\xB7" + parts.join("\uFF1B");
 }
 __name(compressFdCapacityFailures, "compressFdCapacityFailures");
 function composeCapacityRetryLog(details, backoffSec) {
@@ -20960,7 +20957,8 @@ async function launchAcrossAds(env, c, p2, fallbackName, ads, onCapacity, opts) 
     capacityErrors.push(r.message);
     if (onCapacity) await onCapacity(adName, r.message, i, orderedAds.length);
   }
-  const err = new Error((ads.length > 1 ? "\u6240\u6709\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF1B" : "\u5BB9\u91CF\u4E0D\u8DB3\uFF1B") + capacityErrors.join("\uFF1B"));
+  const err = new Error(capacityErrors.join("\uFF1B"));
+  err.capacity = true;
   if (onCapacity) err.capacityDetailLogged = true;
   throw err;
 }
@@ -21091,29 +21089,27 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
   const ladder = buildSpecLadder(p2);
   const orderedAds = ads.length > 1 ? shuffled(ads) : ads;
   const rotationFd = FAULT_DOMAINS[(attemptCount % 3 + 3) % 3];
-  const probe = blindProbeSchedule(attemptCount, intervalSec);
-  const blindProbe = probe.isProbe;
   const capacityErrors = [];
   for (const [i, adName] of orderedAds.entries()) {
     let pick = null;
-    let blind = blindProbe || !!p2.faultDomain;
-    if (!blind) {
+    if (!p2.faultDomain) {
       const report = await checkCapacityReport(c, p2, adName, ladder);
       if (report.picks === null) {
-        blind = true;
-        if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\u67E5\u8BE2\u5931\u8D25\uFF08" + report.failure + "\uFF09\uFF0C\u672C\u8F6E\u56DE\u9000\u6545\u969C\u57DF\u8F6E\u6362\u76F2\u53D1");
+        if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\u67E5\u8BE2\u5931\u8D25\uFF08" + report.failure + "\uFF09\uFF0C\u672C\u8F6E\u56DE\u9000" + fdShortName(rotationFd) + "\u76F2\u53D1");
       } else if (!report.picks.length) {
-        const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A\u53EF\u7528\u57DF " + adShortName(adName) + " " + report.detail + "\uFF0C\u672C\u8F6E\u672A\u53D1\u5F00\u673A\u8BF7\u6C42";
-        capacityErrors.push(msg2);
-        if (onCapacity) await onCapacity(adName, msg2, i, orderedAds.length);
-        continue;
+        if (!blindSpacingOk(await lastLaunchAt(env, c), nowSec())) {
+          const msg2 = "\u5BB9\u91CF\u62A5\u544A\uFF1A" + adShortName(adName) + " " + report.detail + "\uFF0C\u8DDD\u4E0A\u6B21\u5F00\u673A\u4E0D\u8DB3 " + BLIND_MIN_SPACING_SEC + " \u79D2\u672C\u8F6E\u672A\u76F2\u63A2";
+          capacityErrors.push(msg2);
+          if (onCapacity) await onCapacity(adName, msg2, i, orderedAds.length);
+          continue;
+        }
+        if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\uFF1A" + adShortName(adName) + " " + report.detail + "\uFF0C\u515C\u5E95\u76F2\u63A2" + fdShortName(rotationFd));
       } else {
         pick = report.picks[0];
         if (onInfo) await onInfo("\u5BB9\u91CF\u62A5\u544A\uFF1A" + report.detail + "\uFF0C\u5411" + (pick.faultDomain ? fdShortName(pick.faultDomain) : "\u8F6E\u6362\u6545\u969C\u57DF") + "\u5F00\u673A");
       }
     }
-    if (blind && blindProbe && onInfo) await onInfo("\u515C\u5E95\u76F2\u63A2\uFF1A\u672C\u8F6E\u4E0D\u67E5\u5BB9\u91CF\u62A5\u544A\uFF0C\u76F4\u63A5\u5C1D\u8BD5" + fdShortName(probe.fd) + "\uFF08\u76F2\u63A2\u6309\u6545\u969C\u57DF1\u21922\u21923\u8F6E\u6362\uFF0C\u95F4\u9694\u7EA6 " + probe.spacingSec + " \u79D2\u9632\u9650\u6D41\uFF09");
-    const fdsToTry = p2.faultDomain ? [String(p2.faultDomain)] : blind && blindProbe ? [probe.fd] : [pick?.faultDomain || rotationFd];
+    const fdsToTry = p2.faultDomain ? [String(p2.faultDomain)] : [pick?.faultDomain || rotationFd];
     const spec = pick && (pick.ocpus !== ladder[0]?.ocpus || pick.memoryInGBs !== ladder[0]?.memoryInGBs) ? { ocpus: pick.ocpus, memoryInGBs: pick.memoryInGBs } : void 0;
     let attempt;
     try {
@@ -21131,7 +21127,8 @@ async function launchWithCapacityGate(env, c, p2, fallbackName, ads, attemptCoun
     capacityErrors.push(msg);
     if (onCapacity) await onCapacity(adName, msg, i, orderedAds.length);
   }
-  const err = new Error((ads.length > 1 ? "\u6240\u6709\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF1B" : "\u5BB9\u91CF\u4E0D\u8DB3\uFF1B") + capacityErrors.join("\uFF1B"));
+  const err = new Error(capacityErrors.join("\uFF1B"));
+  err.capacity = true;
   if (onCapacity) err.capacityDetailLogged = true;
   throw err;
 }
@@ -21403,7 +21400,7 @@ async function changeIPv4(env, c, iid, reservedId, cidrs, opts) {
     }
     throw new Error("\u7ED1\u5B9A\u9884\u7559 IP \u5931\u8D25\uFF1A\u65E7\u516C\u7F51 IP \u5C1A\u672A\u89E3\u9664\u5B8C\u6210\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
   }
-  const maxTries = Math.max(1, opts?.maxTries ?? (cidrs?.length ? 8 : 1));
+  const maxTries = Math.max(1, opts?.maxTries ?? (cidrs?.length ? 3 : 1));
   let lastIp = "";
   for (let attempt = 1; attempt <= maxTries; attempt++) {
     await detachPublicIp(c, priv.id);
@@ -21922,7 +21919,7 @@ async function handleOciFeatures(req, env) {
         }
         if (sub === "change-ip" && req.method === "POST") {
           const b = await req.json();
-          const r = await changeIPv4(env, c, instanceId, b.reservedIpId, b.cidrList);
+          const r = await changeIPv4(env, c, instanceId, b.reservedIpId, b.cidrList, { maxTries: 3 });
           await audit(env, "INSTANCE_CHANGE_IPV4", instanceId, r);
           if (b.dnsRecord) {
             const token2 = await secretGet(env, "cloudflare.api_token");
@@ -22522,7 +22519,7 @@ async function scheduledOciTasks(env) {
         });
         result = launched.item;
         launchMeta = launched;
-        await writeTaskLog(env, task.id, task.account_id, "info", "\u53EF\u7528\u57DF " + adShortName(launched.adName) + (launched.faultDomain ? "\xB7" + fdShortName(launched.faultDomain) : "") + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F" + (launched.priorCapacityFds?.length ? "\uFF08" + launched.priorCapacityFds.map((f) => fdShortName(f)).join("\u3001") + "\u5BB9\u91CF\u4E0D\u8DB3\u540E\u6539\u8BD5\u6210\u529F\uFF09" : "") + (launched.specUsed ? "\uFF08\u89C4\u683C\u9636\u68AF\u62A2\u5230 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G\uFF0C\u53EF\u7528\u914D\u7F6E\u5347\u964D\u5347\u5230\u76EE\u6807\u89C4\u683C\uFF09" : ""));
+        await writeTaskLog(env, task.id, task.account_id, "info", adShortName(launched.adName) + (launched.faultDomain ? "\xB7" + fdShortName(launched.faultDomain) : "") + " \u5F00\u673A\u8BF7\u6C42\u6210\u529F" + (launched.priorCapacityFds?.length ? "\uFF08" + launched.priorCapacityFds.map((f) => fdShortName(f)).join("\u3001") + "\u5BB9\u91CF\u4E0D\u8DB3\u540E\u6539\u8BD5\u6210\u529F\uFF09" : "") + (launched.specUsed ? "\uFF08\u89C4\u683C\u9636\u68AF\u62A2\u5230 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G\uFF0C\u53EF\u7528\u914D\u7F6E\u5347\u964D\u5347\u5230\u76EE\u6807\u89C4\u683C\uFF09" : ""));
       } else if (task.task_type === "change-ip") {
         result = await changeIPv4(env, c, p2.instanceId, p2.reservedIpId, p2.cidrList, { maxTries: 3 });
         if (p2.dnsRecord) {
@@ -22590,7 +22587,7 @@ async function scheduledOciTasks(env) {
       const message = errText(e);
       const attempts = Number(task.attempt_count || 0) + 1;
       const interval = Math.max(30, Number(task.interval_sec || 60));
-      const capacity = /capacity|outofhost|insufficientcapacity|out of host|容量不足/i.test(message);
+      const capacity = !!e?.capacity || /capacity|outofhost|insufficientcapacity|out of host|容量不足|无容量/i.test(message);
       const throttled = !!e?.throttled || isThrottledError(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
@@ -24617,7 +24614,7 @@ export async function instances(box) {
     const cur = store.accounts.find((a) => a.id === store.accountId);
     const v = await formDialog("\u66F4\u6362 IPv4\uFF08\u9700\u8981\u5B50\u7F51\u8DEF\u7531\u4E0E\u5B89\u5168\u5217\u8868\u5DF2\u653E\u884C\uFF09", [
       { name: "mode", label: "\u6267\u884C\u65B9\u5F0F", type: "select", options: [["now", "\u7ACB\u5373\u6362\u4E00\u6B21"], ["task", "\u5FAA\u73AF\u4EFB\u52A1\uFF1A\u76F4\u5230\u6362\u5230\u6307\u5B9A CIDR"]] },
-      { name: "cidr", label: "\u76EE\u6807 CIDR\uFF08\u4E0D\u9009 = \u4EFB\u610F\uFF09", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "\u4ECE\u8BE5\u533A\u57DF\u652F\u6301\u7684\u7F51\u6BB5\u4E2D\u9009\u62E9\uFF0C\u9009\u4E86\u4F1A\u6301\u7EED\u91CD\u8BD5\u76F4\u5230\u547D\u4E2D\u7F51\u6BB5\uFF1B\u4E5F\u53EF\u624B\u52A8\u6DFB\u52A0" },
+      { name: "cidr", label: "\u76EE\u6807 CIDR\uFF08\u4E0D\u9009 = \u4EFB\u610F\uFF09", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "\u4ECE\u8BE5\u533A\u57DF\u652F\u6301\u7684\u7F51\u6BB5\u4E2D\u9009\u62E9\uFF1B\u7ACB\u5373\u6A21\u5F0F\u6700\u591A\u5C1D\u8BD5 3 \u6B21\uFF0C\u5FAA\u73AF\u4EFB\u52A1\u4F1A\u6301\u7EED\u91CD\u8BD5\u76F4\u5230\u547D\u4E2D\uFF1B\u4E5F\u53EF\u624B\u52A8\u6DFB\u52A0" },
       { name: "reservedIpId", label: "\u6539\u4E3A\u7ED1\u5B9A\u5DF2\u6709\u9884\u7559 IP\uFF08OCID\uFF0C\u53EF\u7A7A\uFF09", full: true },
       { name: "dnsRecord", label: "\u6362 IP \u540E\u66F4\u65B0 Cloudflare DNS \u8BB0\u5F55\uFF08\u57DF\u540D\uFF0C\u53EF\u7A7A\uFF09" }, { name: "zoneId", label: "Zone ID\uFF08\u53EF\u7A7A\uFF0C\u81EA\u52A8\u5339\u914D\uFF09" },
       { name: "proxied", label: "DNS \u5F00\u542F Cloudflare \u4EE3\u7406", type: "checkbox" }, { name: "interval", label: "\u4EFB\u52A1\u95F4\u9694\uFF08\u79D2\uFF09", type: "number", value: 60 }]);
