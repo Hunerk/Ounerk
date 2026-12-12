@@ -60,34 +60,48 @@ export function act(fn, { ok } = {}) {
   };
 }
 
-export function modal({ title, body, actions = [], size = "", onClose }) {
+export function modal({ title, body, actions = [], size = "", onClose, description }) {
   const ovl = h("div", { class: "ovl" });
-  const close = () => { ovl.remove(); onClose && onClose(); };
+  let busy = false;
+  const close = () => { if (busy) return; ovl.remove(); document.removeEventListener("keydown", onKey); onClose && onClose(); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const btns = actions.map((a) => h("button", { class: "btn " + (a.cls || ""), onclick: async (ev) => {
+    if (busy) return; busy = true; btns.forEach((b) => (b.disabled = true));
+    const old = ev.currentTarget.textContent;
+    try { await a.run(() => { busy = false; close(); }, (t) => { ev.currentTarget.textContent = t; }); }
+    catch (e) { fail(e); }
+    finally { busy = false; btns.forEach((b) => (b.disabled = false)); ev.currentTarget.textContent = old; }
+  } }, a.label));
   const dlg = h("div", { class: "dlg " + size },
-    h("header", null, h("span", null, title), h("button", { class: "btn sm", onclick: close }, "✕")),
+    h("header", null, h("div", null, h("span", null, title), description ? h("div", { class: "small muted", style: "font-weight:400" }, description) : null),
+      h("button", { class: "btn sm", "aria-label": "关闭", title: "关闭", onclick: close }, "✕")),
     h("div", { class: "bd" }, body),
-    actions.length ? h("footer", null, actions.map((a) => h("button", { class: "btn " + (a.cls || ""), onclick: async (ev) => { ev.currentTarget.disabled = true; try { await a.run(close); } catch (e) { fail(e); } finally { ev.currentTarget.disabled = false; } } }, a.label))) : null);
+    actions.length ? h("footer", null, btns) : null);
   ovl.append(dlg);
-  ovl.addEventListener("mousedown", (e) => { if (e.target === ovl && !size.includes("keep")) { /* 点击遮罩不关闭，避免误触丢失表单 */ } });
+  // 点击遮罩不关闭，避免误触丢失表单；Esc 可关闭（执行中不可关）。
+  document.addEventListener("keydown", onKey);
   document.body.append(ovl);
+  setTimeout(() => dlg.querySelector(".bd input:not([type=checkbox]), .bd textarea, .bd select")?.focus(), 30);
   return { close, el: dlg };
 }
 
-export function confirmBox(msg, { danger = true, label = "确认" } = {}) {
+export function confirmBox(msg, { danger = true, label = "确认", title = "请确认", hint } = {}) {
   return new Promise((resolve) => {
     let done = false;
-    const m = modal({ title: "请确认", body: h("p", { style: "white-space:pre-wrap" }, msg), onClose: () => { if (!done) resolve(false); },
+    const m = modal({ title, body: h("div", null, h("p", { style: "white-space:pre-wrap;margin:0" }, msg),
+      hint ? h("p", { class: "small muted", style: "white-space:pre-wrap" }, hint) : null), onClose: () => { if (!done) resolve(false); },
       actions: [{ label: "取消", run: (c) => { done = true; resolve(false); c(); } }, { label, cls: danger ? "dan" : "pri", run: (c) => { done = true; resolve(true); c(); } }] });
     return m;
   });
 }
 
-/** fields: {name,label,type(text|password|number|select|textarea|checkbox|cidr),value,options:[[v,l]],placeholder,hint,full,required,region(cidr 用)} */
-export function formDialog(title, fields, { submit = "确定", size = "", extra } = {}) {
+/** fields: {name,label,type(text|password|number|select|textarea|checkbox|cidr|note),value,options:[[v,l]],placeholder,hint,full,required,region(cidr 用)}；note 为蓝色说明框（label 为文案，不收集值） */
+export function formDialog(title, fields, { submit = "确定", size = "", extra, description, onSubmit, danger } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const inputs = {};
     const rows = fields.map((f) => {
+      if (f.type === "note") return h("div", { class: "note-box full" }, f.label);
       let el;
       if (f.type === "select") el = h("select", null, (f.options || []).map(([v, l]) => h("option", { value: v, selected: String(v) === String(f.value ?? "") }, l)));
       else if (f.type === "textarea") el = h("textarea", { placeholder: f.placeholder || "", value: f.value ?? "" });
@@ -95,7 +109,7 @@ export function formDialog(title, fields, { submit = "确定", size = "", extra 
       else if (f.type === "cidr") {
         // 目标 CIDR 选择器：已选网段以标签显示，下拉从该区域 OCI 官方网段中选择，也可手动添加自定义网段。
         const selected = [...(f.value || [])];
-        let options = [], loading = true;
+        let options = [], loading = true, loadFailed = false;
         const chips = h("div", { class: "cidr-chips" });
         const sel = h("select", null);
         const custom = h("input", { type: "text", placeholder: "自定义 CIDR，如 140.238.0.0/16", autocomplete: "off" });
@@ -105,7 +119,7 @@ export function formDialog(title, fields, { submit = "确定", size = "", extra 
             ? selected.map((c) => h("span", { class: "cidr-chip" }, c, h("button", { type: "button", title: "移除", onclick: () => { const i = selected.indexOf(c); if (i >= 0) selected.splice(i, 1); render(); } }, "×")))
             : h("span", { class: "small muted" }, "未选择（任意网段）"));
           sel.disabled = loading;
-          mount(sel, h("option", { value: "" }, loading ? "加载 OCI 网段…" : options.length ? "从该区域支持的网段中选择" : "暂无可选网段（可手动添加）"),
+          mount(sel, h("option", { value: "" }, loading ? "加载 OCI 网段…" : loadFailed ? "网段加载失败，可手动添加" : options.length ? "从该区域支持的网段中选择" : "暂无可选网段（可手动添加）"),
             options.filter((c) => !selected.includes(c)).map((c) => h("option", { value: c }, c)));
           sel.value = "";
         };
@@ -121,32 +135,52 @@ export function formDialog(title, fields, { submit = "确定", size = "", extra 
         custom.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addCustom(); } });
         api("/api/oci-cidrs?region=" + encodeURIComponent(f.region || ""))
           .then((d) => { options = [...new Set((d.items || []).map((x) => x.cidr).filter(Boolean))]; })
-          .catch(() => { options = []; })
+          .catch(() => { options = []; loadFailed = true; })
           .finally(() => { loading = false; render(); });
         el = h("div", { class: "cidr-picker" }, chips, sel, h("div", { class: "row" }, custom, addBtn));
         inputs[f.name] = { get value() { return [...selected]; } };
         render();
         return h("label", { class: "f full" }, h("span", null, f.label), el, f.hint ? h("span", { class: "small" }, f.hint) : null);
       }
-      else el = h("input", { type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "", autocomplete: "off", step: f.step });
+      else el = h("input", { type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "", autocomplete: f.autocomplete || "off", step: f.step, min: f.min, max: f.max, inputmode: f.inputmode, maxlength: f.maxlength });
       inputs[f.name] = el;
       return h("label", { class: "f " + (f.full || f.type === "textarea" ? "full" : "") },
-        f.type === "checkbox" ? h("div", { class: "row" }, el, h("b", null, f.label)) : h("span", null, f.label + (f.required ? " *" : "")),
+        f.type === "checkbox" ? h("div", { class: "check-row" }, el, h("span", null, f.label)) : h("span", null, f.label, f.required ? h("i", { class: "req" }, " *") : null),
         f.type === "checkbox" ? null : el, f.hint ? h("span", { class: "small" }, f.hint) : null);
     });
     const collect = () => {
       const out = {};
       for (const f of fields) {
+        if (f.type === "note") continue;
         const el = inputs[f.name];
-        out[f.name] = f.type === "checkbox" ? el.checked : f.type === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value;
-        if (f.required && (out[f.name] === "" || out[f.name] === undefined)) throw new Error("请填写：" + f.label);
+        out[f.name] = f.type === "checkbox" ? el.checked : f.type === "number" ? (el.value === "" ? "" : Number(el.value))
+          : f.type === "cidr" ? el.value : (f.trim === false ? el.value : String(el.value).trim());
+        if (f.required && (out[f.name] === "" || out[f.name] === undefined)) { el.focus?.(); throw new Error("请填写：" + f.label); }
+        if (f.type === "number" && out[f.name] !== "") {
+          if (!Number.isFinite(out[f.name])) throw new Error(f.label + " 需为数字");
+          if (f.min !== undefined && out[f.name] < f.min) throw new Error(f.label + " 不能小于 " + f.min);
+          if (f.max !== undefined && out[f.name] > f.max) throw new Error(f.label + " 不能大于 " + f.max);
+        }
+        if (f.pattern && out[f.name] && !f.pattern.test(out[f.name])) throw new Error(f.patternMsg || (f.label + " 格式不正确"));
       }
       return out;
     };
-    modal({ title, size, body: h("div", null, h("div", { class: "fgrid" }, rows), extra ? extra(inputs) : null),
+    const errBox = h("div", { class: "note-box full hide", style: "background:color-mix(in srgb,var(--err) 12%,transparent);color:var(--err)" });
+    modal({ title, size, description, body: h("div", null, errBox, h("div", { class: "fgrid" }, rows), extra ? extra(inputs) : null),
       onClose: () => { if (!done) resolve(null); },
       actions: [{ label: "取消", run: (c) => { done = true; resolve(null); c(); } },
-        { label: submit, cls: "pri", run: (c) => { const v = collect(); done = true; resolve(v); c(); } }] });
+        { label: submit, cls: danger ? "dan" : "pri", run: async (c, setLabel) => {
+          let v;
+          try { v = collect(); } catch (e) { errBox.textContent = e.message; errBox.classList.remove("hide"); return; }
+          // onSubmit 模式：API 失败留在框内保留输入，错误显示在框内顶部；成功才关框。
+          if (onSubmit) {
+            setLabel?.("保存中…");
+            try { const r = await onSubmit(v); done = true; resolve(r === undefined ? v : r); c(); }
+            catch (e) { errBox.textContent = e instanceof Error ? e.message : String(e); errBox.classList.remove("hide"); }
+            return;
+          }
+          done = true; resolve(v); c();
+        } }] });
   });
 }
 
@@ -171,7 +205,10 @@ export const stateBadge = (s) => badge(s === "valid" ? "有效" : s || "-", stat
 export const fmtBytes = (n) => { n = Number(n) || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 2 : 0) + " " + u[i]; };
 export const fmtTime = (t) => { if (!t) return "-"; const d = typeof t === "number" ? new Date(t * 1000) : new Date(t); return isNaN(d) ? "-" : d.toLocaleString(); };
 export const short = (s, n = 14) => (s && s.length > n + 6 ? s.slice(0, n) + "…" + s.slice(-6) : s || "-");
-export const copyable = (text, label) => h("span", { class: "mono", style: "cursor:pointer", title: "点击复制", onclick: () => { navigator.clipboard?.writeText(text).then(() => toast("已复制", "ok")); } }, label ?? text);
+export const copyable = (text, label) => h("span", { class: "mono", style: "cursor:pointer", title: "点击复制", onclick: async () => {
+  try { await navigator.clipboard.writeText(text); toast("已复制", "ok"); }
+  catch { toast("复制失败，请手动选择复制", "err"); }
+} }, label ?? text);
 
 export function download(name, content, type = "application/octet-stream") {
   const a = h("a", { href: URL.createObjectURL(new Blob([content], { type })), download: name });

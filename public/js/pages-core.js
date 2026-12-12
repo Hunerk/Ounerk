@@ -185,12 +185,12 @@ function accountForm(edit) {
   };
   const f = [
     { name: "importText", label: "智能导入 config / 控制台片段 / 私钥（直接粘贴）", type: "textarea", value: "", placeholder: "直接粘贴 OCI config、控制台配置片段、JSON 或包含 PEM 私钥的完整文本；也可选择 config + PEM 文件", full: true },
-    { name: "name", label: "账号名称", value: edit?.name, required: true },
-    { name: "region", label: "Region（如 ap-tokyo-1）", value: edit?.region, required: true },
-    { name: "tenancyOCID", label: "Tenancy OCID", value: edit?.tenancy_ocid, required: !edit, full: true },
-    { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true },
-    { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true },
-    { name: "compartmentOCID", label: "Compartment OCID（留空 = Tenancy 根区间）", value: edit?.compartment_ocid, full: true },
+    { name: "name", label: "账号名称", value: edit?.name, required: true, placeholder: "如 OCI-圣何塞" },
+    { name: "region", label: "Region", value: edit?.region, required: true, placeholder: "如 us-sanjose-1", hint: "账号所在区域；IAM 写操作会自动走租户主区域" },
+    { name: "tenancyOCID", label: "Tenancy OCID", value: edit?.tenancy_ocid, required: !edit, full: true, placeholder: "ocid1.tenancy.oc1..aaaa" },
+    { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true, placeholder: "ocid1.user.oc1..aaaa" },
+    { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true, placeholder: "aa:bb:cc:…" },
+    { name: "compartmentOCID", label: "Compartment OCID（可选）", value: edit?.compartment_ocid, full: true, placeholder: "ocid1.compartment.oc1..aaaa", hint: "留空 = Tenancy 根区间" },
     { name: "privateKey", label: edit ? "私钥 PEM（留空则不修改）" : "API 私钥 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- 或 -----BEGIN PRIVATE KEY-----", full: true }
   ];
   const parseImport = (raw, inputs) => {
@@ -250,9 +250,13 @@ function accountForm(edit) {
         const n = parseImport(source.value, inputs);
         toast("已自动识别并填入 " + n + " 项 OCI 配置", "ok");
       };
+      let lastImportCount = 0;
       const autoParse = () => {
         if (!source.value.trim()) return;
-        try { parseImport(source.value, inputs); } catch { /* 输入尚未完整时继续等待后续内容 */ }
+        try {
+          const n = parseImport(source.value, inputs);
+          if (n > lastImportCount) { lastImportCount = n; toast("已识别并填入 " + n + " 项 OCI 配置", "ok"); }
+        } catch { /* 输入尚未完整时继续等待后续内容 */ }
       };
       source.addEventListener("input", autoParse);
       source.addEventListener("paste", () => queueMicrotask(autoParse));
@@ -262,7 +266,8 @@ function accountForm(edit) {
         let joined = source.value.trim();
         for (const file of files) joined += (joined ? "\n\n" : "") + "# " + file.name + "\n" + await file.text();
         source.value = joined;
-        autoParse();
+        try { const n = parseImport(source.value, inputs); lastImportCount = n; toast("已从所选文件识别并填入 " + n + " 项 OCI 配置", "ok"); }
+        catch (e) { fail(e); }
       });
       return h("div", { class: "full" },
         h("div", { class: "row", style: "margin:8px 0" }, picker),
@@ -319,11 +324,11 @@ export async function accounts(box) {
             h("span", { class: "muted" }, " · " + (t.status === "running" ? "运行中" : "已暂停"))))) : h("span", { class: "small muted" }, "无");
         } },
         { title: "操作", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
-          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
-          h("button", { class: "btn sm", onclick: () => edit(r) }, "编辑"),
-          h("button", { class: "btn sm", onclick: () => clone(r) }, "克隆"),
-          h("button", { class: "btn sm", onclick: () => compartments(r) }, "区间"),
-          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); await load(); await reloadAccounts(); } }) }, "删除")) },
+          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试连接"),
+          h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "编辑"),
+          h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "克隆到其他区域"),
+          h("button", { class: "btn sm", onclick: act(() => compartments(r)) }, "默认区间"),
+          h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); toast("账号已删除", "ok"); await load(); await reloadAccounts(); } }) }, "删除")) },
         { title: "快速开机", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "快速开机") },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
@@ -337,36 +342,39 @@ export async function accounts(box) {
   const add = async () => {
     const v = await accountForm(); if (!v) return;
     delete v.importText;
+    let created;
+    try { created = await api("/api/accounts", "POST", v); }
+    catch (e) { toast("账号添加失败：" + (e?.message || String(e)), "err"); return; }
     try {
-      const created = await api("/api/accounts", "POST", v);
       await api("/api/accounts/" + created.id + "/test", "POST");
       toast("账号已保存，OCI 认证校验成功", "ok");
-      await load(); await reloadAccounts();
     } catch (e) {
-      toast("账号已保存，但自动校验未通过：" + (e?.message || String(e)), "err");
-      await load(); await reloadAccounts();
+      toast("账号已保存，但自动校验未通过（凭证可能失效或网络异常）：" + (e?.message || String(e)), "err");
     }
+    await load(); await reloadAccounts();
   };
-  const edit = async (r) => { const v = await accountForm(r); if (!v) return; if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("已保存", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
+  const edit = async (r) => { const v = await accountForm(r); if (!v) return; delete v.importText; if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("账号已更新", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
   const clone = async (r) => {
     let regions = [];
     try { regions = ((await api("/api/accounts/" + r.id + "/regions")).items || []).map((x) => x.regionName).filter(Boolean); } catch { /* 忽略，允许手输 */ }
     const v = await formDialog("克隆账号到其他区域", [
-      { name: "region", label: "目标 Region", type: regions.length ? "select" : "text", options: regions.map((x) => [x, x]), required: true, hint: regions.length ? "来自租户已订阅区域" : "" },
-      { name: "name", label: "名称（可空）" }]);
+      { name: "region", label: "目标 Region", type: regions.length ? "select" : "text", options: regions.map((x) => [x, x]), required: true, placeholder: "如 ap-tokyo-1", hint: regions.length ? "来自租户已订阅区域" : "未能读取已订阅区域，请手动填写 Region" },
+      { name: "name", label: "名称（可空）", placeholder: "留空自动生成" }], { submit: "克隆" });
     if (!v) return;
     try { await api("/api/accounts/" + r.id + "/clone", "POST", v); toast("已克隆", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); }
   };
   const compartments = async (r) => {
     const d = await api("/api/accounts/" + r.id + "/compartments");
     const list = [{ id: r.tenancy_ocid, name: "（根区间 / Tenancy）" }, ...(d.items || []).filter((c) => c.lifecycleState === "ACTIVE")];
-    const v = await formDialog("选择默认区间", [{ name: "compartmentOCID", label: "Compartment", type: "select", options: list.map((c) => [c.id, c.name + " — " + short(c.id, 10)]), value: r.compartment_ocid }]);
+    const v = await formDialog("选择默认区间", [{ name: "compartmentOCID", label: "区间（Compartment）", type: "select", full: true, options: list.map((c) => [c.id, c.name + " — " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "保存" });
     if (!v) return;
     await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("已更新", "ok"); load();
   };
   const importBackup = async () => {
     const i = h("input", { type: "file", accept: ".json" });
-    i.onchange = act(async () => { const d = JSON.parse(await i.files[0].text()); const r = await api("/api/backup/import", "POST", d); toast("恢复完成：" + JSON.stringify(r), "ok"); await load(); await reloadAccounts(); });
+    i.onchange = act(async () => { const d = JSON.parse(await i.files[0].text());
+      if (!await confirmBox("导入备份？备份中的账号/任务将合并写入面板。", { danger: false, label: "导入", hint: "恢复需使用与原部署相同的 KEY_ENCRYPTION_SECRET，否则私钥无法解密。" })) return;
+      const r = await api("/api/backup/import", "POST", d); toast("恢复完成：" + Object.entries(r).map(([k, v]) => k + " " + v).join("、"), "ok"); await load(); await reloadAccounts(); });
     i.click();
   };
   await load();
@@ -405,7 +413,7 @@ async function directBootDialog(account, onDone) {
       h("strong", null, "AMD · E2.1.Micro"), h("span", null, amdShape ? "固定 1 OCPU / 1GB" : "当前账号不可用")));
   renderArch(); syncSpec(); refreshImages();
   const body = h("div", { class: "launch-form" },
-    h("p", { class: "small muted", style: "margin-top:0" }, "每个配置开一台免费实例"),
+    h("p", { class: "small muted", style: "margin-top:0" }, "为当前账号开一台免费实例（50 GB 引导卷、随机实例名）"),
     h("div", { class: "card soft" }, h("div", { class: "small muted" }, "已选配置（区域默认各配置的主区）"),
       h("div", { style: "margin-top:6px" }, h("span", { class: "chip static" }, (regionLabel(region) || region) + " " + region))),
     h("label", { class: "f" }, h("span", null, "系统镜像"), imageSel),
@@ -415,9 +423,9 @@ async function directBootDialog(account, onDone) {
       h("label", { class: "f" }, h("span", null, "内存 (GB)"), mem, h("span", { class: "small muted" }, "1-12"))),
     login.el,
     h("div", { class: "notice" }, "每个配置使用其主区；网络取该区域第一个子网（公有优先），没有子网时自动创建默认网络。"));
-  modal({ title: "批量开机 · 1 个配置", size: "wide launch-dialog", body, actions: [
+  modal({ title: "快速开机", size: "wide launch-dialog", body, actions: [
     { label: "关闭", run: (c) => c() },
-    { label: "开始开机（1 个配置）", cls: "pri", run: async (c) => {
+    { label: "开始开机", cls: "pri", run: async (c) => {
       const shape = shapeOf();
       if (!shape) throw new Error("当前账号没有可用的免费 Shape");
       if (!imageSel.value) throw new Error("请选择系统镜像");
@@ -570,10 +578,16 @@ export async function launchDialog(prefill = {}) {
     } catch (e) { mount(S.image, h("option", { value: "" }, "加载失败：" + e.message)); }
   };
   const refreshShape = () => { const flex = /\.Flex$/i.test(S.shape.value); flexRows.style.display = flex ? "" : "none"; refreshImages(); renderTemplateCards(); };
-  const refreshMode = () => { taskRows.style.display = S.mode.value === "task" ? "" : "none"; };
+  let taskFields = null, submitBtn = null;
+  const refreshMode = () => {
+    const isTask = S.mode.value === "task";
+    taskRows.style.display = isTask ? "" : "none";
+    if (taskFields) taskFields.style.display = isTask ? "" : "none";
+    if (submitBtn && !editing) submitBtn.textContent = isTask ? "创建抢机任务" : "提交创建";
+  };
   S.shape.onchange = refreshShape; S.os.onchange = refreshImages; S.mode.onchange = refreshMode;
   mount(flexRows, lab("OCPU 数量", S.ocpus), lab("内存 GB", S.mem), h("div", { class: "launch-spec-presets" }, quickSpecs));
-  mount(taskRows, lab("重试间隔（秒，≥30）", S.interval), lab("需要开出的数量", S.count), lab("每日开机时段（UTC 服务器时间）", S.dayGap, "full"),
+  mount(taskRows, lab("每日开机时段（UTC 服务器时间）", S.dayGap, "full"),
     h("label", { class: "f full" }, h("div", { class: "row" }, S.ladder, "规格阶梯：盲探时轮换小规格（4C/24G→2C/12G→1C/6G），抢到后用「配置升降」升到目标规格")));
   const netBtn = h("button", { class: "btn sm", onclick: act(async () => {
     const r = await api(acc() + "/ensure-network", "POST");
@@ -583,7 +597,8 @@ export async function launchDialog(prefill = {}) {
     h("div", { class: "launch-section-head" }, h("strong", null, title), hint ? h("span", { class: "small muted" }, hint) : null), content);
   const body = h("div", { class: "launch-form" },
     section("任务设置", "选择立即创建或持续重试", h("div", { class: "fgrid" },
-      lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad), lab("重试间隔（秒）", S.interval), lab("目标数量", S.count)),
+      lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad),
+      taskFields = h("div", { class: "fgrid full" }, lab("重试间隔（秒，≥30）", S.interval), lab("需要开出的数量", S.count))),
       h("div", { class: "small muted", style: "margin-top:4px" }, "可用域显示已去掉租户前缀；选择「全部可用域（轮询）」时，抢机任务会按顺序轮询该区域所有可用域，容量不足自动换下一个。")),
     section("选择实例模板", "可按需自定义 CPU、内存与引导卷容量，再设置系统镜像、数量和开机时间。", h("div", null,
       templateCards, h("div", { class:"fgrid boot-custom-shape" }, lab("Shape（可手动选择）", S.shape), h("div", { class:"full boot-disk-presets" }, h("div", { class:"small muted" }, "引导卷容量（GB） · 免费账号 200 GB 参考额度"), bootQuota ? h("div", { class:"small muted" }, "云端实时已用 "+bootQuota.usedStorageGb+" GB · 参考剩余 "+bootQuota.remainingFreeGb+" GB / 200 GB") : h("div", { class:"small muted" }, "暂时无法读取云端引导卷用量"), h("div", { class:"launch-presets" }, ...[47,50,100,150,200].map(v=>h("button",{type:"button",class:"btn sm",onclick:()=>{S.boot.value=v;renderTemplateCards();}},v+" GB"))), lab("自定义容量",S.boot)), flexRows))),
@@ -598,7 +613,7 @@ export async function launchDialog(prefill = {}) {
   renderTemplateCards(); refreshShape(); refreshMode();
   return new Promise((resolve) => {
     let done = false;
-    modal({ title: editing ? "编辑抢机任务" : prefill.mode === "task" ? "新建抢机任务" : "创建 OCI 实例", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
+    const dlg = modal({ title: editing ? "编辑抢机任务" : prefill.mode === "task" ? "新建抢机任务" : "创建 OCI 实例", size: "wide launch-dialog", body, onClose: () => { if (!done) resolve(false); },
       actions: [{ label: "取消", run: (c) => { done = true; resolve(false); c(); } }, { label: editing ? "保存修改" : S.mode.value === "task" ? "创建抢机任务" : "提交创建", cls: "pri", run: async (c) => {
         const flex = /\.Flex$/i.test(S.shape.value);
         const cred = login.collect();
@@ -611,7 +626,10 @@ export async function launchDialog(prefill = {}) {
         if (!payload.imageId || !payload.subnetId) throw new Error("请选择镜像与子网");
         if (Number(payload.bootVolumeSizeInGBs) < 47 || Number(payload.bootVolumeSizeInGBs) > 32768) throw new Error("启动卷容量需在 47–32768 GB 之间");
         if (payload.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(payload.dayGap)) throw new Error("每日开机时段格式应为 1-8，留空表示全天");
-        if (flex) { payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value); }
+        if (flex) {
+          payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value);
+          if (!(payload.ocpus > 0) || !(payload.memoryInGBs > 0)) throw new Error("Flex 规格的 OCPU 与内存必须大于 0");
+        }
         const createRetryTask = async () => api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
         if (editing) {
           if (!Number.isInteger(Number(S.count.value)) || Number(S.count.value) < 1 || Number(S.count.value) > 100) throw new Error("目标数量需为 1–100");
@@ -635,7 +653,18 @@ export async function launchDialog(prefill = {}) {
         }
         done = true; resolve(true); c();
       } }] });
+    submitBtn = dlg.el.querySelector("footer .btn.pri");
+    refreshMode();
   });
+}
+
+/** 预留 IP 下拉选项：["", "不绑定（刷临时 IP）"] + 已有预留 IP（标注已绑定）。 */
+async function reservedIpOptions(accountId) {
+  try {
+    const d = await api("/api/accounts/" + accountId + "/reserved-ips");
+    const items = (d.items || []).filter((i) => String(i.lifetime).toUpperCase() === "RESERVED");
+    return [["", "不绑定（刷临时 IP）"], ...items.map((i) => [i.id, i.ipAddress + " · " + (i.displayName || "预留 IP") + (i.privateIpId ? "（已绑定）" : "")])];
+  } catch { return [["", "不绑定（刷临时 IP）"]]; }
 }
 
 /* ============================================================== 实例 */
@@ -665,59 +694,101 @@ export async function instances(box) {
   const menu = (r) => {
     const item = (label, fn, cls = "") => h("button", { class: "btn " + cls, style: "justify-content:flex-start", onclick: () => { m.close(); fn(); } }, label);
     const m = modal({ title: r.displayName, body: h("div", { class: "grid", style: "grid-template-columns:repeat(auto-fill,minmax(200px,1fr))" },
-      item("🔁 软重启", act(() => power(r, "SOFTRESET"), { ok: "已发送" })), item("⚡ 强制重启", act(async () => { if (await confirmBox("强制重启相当于断电重启，可能丢失数据。继续？")) await power(r, "RESET"); })),
+      item("📋 实例详情", () => detail(r)),
+      item("🔁 软重启（优雅重启）", act(async () => { if (await confirmBox("软重启「" + r.displayName + "」？系统会正常关机再开机，服务短暂中断。", { danger: false, label: "软重启" })) await power(r, "SOFTRESET"); }, { ok: "已发送" })),
+      item("⚡ 强制重启", act(async () => { if (await confirmBox("强制重启相当于断电重启，可能丢失数据。继续？")) await power(r, "RESET"); })),
       item("🌍 更换 IPv4", () => changeIp(r)), item("🌐 IPv6 开关", () => ipv6(r)), item("✏️ 重命名", () => rename(r)), item("📐 调整规格", () => resize(r)),
       item("🔌 网卡 VNIC", () => vnics(r)), item("⌨️ SSH 连接", () => goSsh(r)), item("📺 VNC 控制台", () => { location.hash = "#/console?i=" + encodeURIComponent(r.id); }),
       item("🗑️ 终止实例", () => terminate(r), "dan")) });
   };
+  const detail = (r) => {
+    const row = (k, v) => h("div", { class: "kv-row" }, h("span", { class: "kv-k" }, k), h("span", { class: "kv-v" }, v ?? "-"));
+    const rootPw = r.freeformTags?.["root-password"];
+    const tags = Object.entries(r.freeformTags || {}).filter(([k]) => k !== "root-password");
+    modal({ title: "实例详情 — " + r.displayName, size: "wide", body: h("div", { class: "acct-detail" },
+      row("状态", r.lifecycleState), row("规格", r.shape + (r.shapeConfig ? " · " + r.shapeConfig.ocpus + " OCPU / " + r.shapeConfig.memoryInGBs + " GB" : "")),
+      row("可用域", (r.availabilityDomain || "").split(":").pop()), row("故障域", r.faultDomain),
+      row("公网 IPv4", r.publicIp ? copyable(r.publicIp) : "无"), row("内网 IP", r.privateIp),
+      row("IPv6", r.ipv6?.length ? r.ipv6.join(", ") : "无"),
+      row("创建时间", fmtTime(r.timeCreated)),
+      row("实例 OCID", copyable(r.id, short(r.id, 28))),
+      row("镜像 OCID", r.imageId ? copyable(r.imageId, short(r.imageId, 28)) : "-"),
+      row("root 密码（标签记录）", rootPw ? copyable(rootPw, "点击复制 root 密码") : "未记录（非面板 root 密码方式创建）"),
+      tags.length ? row("标签", tags.map(([k, v]) => k + "=" + v).join("；")) : null),
+      actions: [{ label: "关闭", run: (c) => c() }] });
+  };
   const goSsh = async (r) => {
     if (!r.publicIp) return toast("该实例没有公网 IPv4", "err");
-    const v = await formDialog("保存 SSH 连接", [{ name: "name", label: "名称", value: r.displayName, required: true }, { name: "host", label: "主机", value: r.publicIp, required: true }, { name: "port", label: "端口", type: "number", value: 22 }, { name: "username", label: "用户名", value: "ubuntu", required: true }, { name: "authType", label: "认证", type: "select", options: [["password", "密码"], ["key", "私钥"]] }, { name: "secret", label: "密码 / 私钥内容", type: "textarea", required: true, full: true }]);
+    const v = await formDialog("保存 SSH 连接", [{ name: "name", label: "名称", value: r.displayName, required: true, hint: "留空则使用用户名与主机" }, { name: "host", label: "主机", value: r.publicIp, required: true, placeholder: "1.2.3.4 或 example.com" }, { name: "port", label: "端口", type: "number", value: 22, min: 1, max: 65535 }, { name: "username", label: "用户名", value: "ubuntu", required: true, placeholder: "root" }, { name: "authType", label: "认证", type: "select", options: [["password", "密码"], ["key", "私钥"]] }, { name: "secret", label: "密码 / 私钥内容", type: "textarea", required: true, full: true, placeholder: "密码，或粘贴 PEM 私钥（-----BEGIN … PRIVATE KEY-----）", trim: false }], { submit: "保存并打开" });
     if (!v) return;
     const body = { name: v.name, host: v.host, port: v.port, username: v.username, authType: v.authType, accountId: store.accountId, instanceId: r.id, ...(v.authType === "key" ? { privateKey: v.secret } : { password: v.secret }) };
     try { const d = await api("/api/ssh/connections", "POST", body); toast("已保存，正在打开 SSH 页面", "ok"); location.hash = "#/ssh?open=" + d.id; } catch (e) { fail(e); }
   };
-  const rename = async (r) => { const v = await formDialog("重命名", [{ name: "displayName", label: "新名称", value: r.displayName, required: true }]); if (!v) return; try { await api(acc() + "/instances/" + r.id + "/rename", "PATCH", v); toast("已重命名", "ok"); load(true); } catch (e) { fail(e); } };
+  const rename = async (r) => { const v = await formDialog("重命名实例", [{ name: "displayName", label: "新名称", value: r.displayName, required: true, full: true }], { submit: "保存", size: "narrow" }); if (!v) return; try { await api(acc() + "/instances/" + r.id + "/rename", "PATCH", v); toast("已重命名", "ok"); load(true); } catch (e) { fail(e); } };
   const resize = async (r) => {
-    const v = await formDialog("调整规格（Flex 规格可改 CPU/内存，改动会重启实例）", [{ name: "ocpus", label: "OCPU", type: "number", value: r.shapeConfig?.ocpus }, { name: "memoryInGBs", label: "内存 GB", type: "number", value: r.shapeConfig?.memoryInGBs }, { name: "shape", label: "目标 Shape（可空）", value: "" }, { name: "task", label: "失败时创建循环任务", type: "checkbox" }]);
+    const v = await formDialog("调整规格 — " + r.displayName, [
+      { type: "note", label: "仅 Flex 规格可改 CPU/内存；运行中调整 OCI 会自动重启实例，已停止的实例保持停止。" },
+      { name: "ocpus", label: "OCPU", type: "number", value: r.shapeConfig?.ocpus, min: 0 },
+      { name: "memoryInGBs", label: "内存 GB", type: "number", value: r.shapeConfig?.memoryInGBs, min: 0 },
+      { name: "shape", label: "目标 Shape（可空）", value: "", full: true, placeholder: "如 VM.Standard.A1.Flex（留空不改 Shape）" },
+      { name: "task", label: "创建定时任务（按间隔自动重试直到成功，不先立即尝试）", type: "checkbox", full: true },
+      { name: "interval", label: "任务重试间隔（秒，≥30）", type: "number", value: 60, min: 30, hint: "仅勾选创建定时任务时生效；Cron 每半分钟检查一次" }
+    ], { submit: "保存" });
     if (!v) return;
+    if (!v.ocpus && !v.memoryInGBs && !v.shape) return toast("至少填写 OCPU、内存或目标 Shape 之一", "err");
     const payload = { instanceId: r.id, ocpus: v.ocpus || undefined, memoryInGBs: v.memoryInGBs || undefined, shape: v.shape || undefined };
-    try { if (v.task) await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "resize", name: "调整规格 " + r.displayName, payload, intervalSec: 60 }); else await api(acc() + "/instances/" + r.id + "/spec", "PATCH", payload); toast("已提交", "ok"); load(true); } catch (e) { fail(e); }
+    try {
+      if (v.task) { await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "resize", name: "调整规格 " + r.displayName, payload, intervalSec: Math.max(30, Number(v.interval) || 60) }); toast("配置升降任务已创建", "ok"); }
+      else { await api(acc() + "/instances/" + r.id + "/spec", "PATCH", payload); toast("已提交调整", "ok"); }
+      load(true);
+    } catch (e) { fail(e); }
   };
   const terminate = async (r) => {
-    const v = await formDialog("终止实例「" + r.displayName + "」", [{ name: "confirmName", label: "输入实例名称确认", required: true }, { name: "keep", label: "保留启动卷", type: "checkbox", value: true }]);
+    const v = await formDialog("终止实例「" + r.displayName + "」", [
+      { type: "note", label: "终止后实例不可恢复；保留启动卷时数据仍在卷中（可能产生费用），不保留则启动卷一并删除。" },
+      { name: "confirmName", label: "输入实例名称确认", required: true, full: true, placeholder: r.displayName },
+      { name: "keep", label: "保留启动卷", type: "checkbox", value: true, full: true }], { submit: "终止实例", danger: true, size: "narrow" });
     if (!v) return; if (v.confirmName !== r.displayName) return toast("名称不匹配", "err");
     try { await api(acc() + "/instances/" + r.id + "/terminate", "POST", { confirm: true, preserveBootVolume: v.keep }); toast("已提交终止", "ok"); load(true); } catch (e) { fail(e); }
   };
-  const ipv6 = async (r) => { const v = await formDialog("IPv6", [{ name: "enabled", label: "启用 IPv6（取消勾选则移除）", type: "checkbox", value: !(r.ipv6 && r.ipv6.length) }]); if (!v) return; try { const d = await api(acc() + "/instances/" + r.id + "/ipv6", "POST", { enabled: v.enabled }); toast(v.enabled ? "IPv6：" + (d.ipv6[0]?.ipAddress || "已分配") : "已移除", "ok"); load(true); } catch (e) { fail(e); } };
+  const ipv6 = async (r) => {
+    const has = !!(r.ipv6 && r.ipv6.length);
+    const ok = await confirmBox(has ? "关闭「" + r.displayName + "」的 IPv6？现有 IPv6 地址将被移除。" : "为「" + r.displayName + "」启用 IPv6？",
+      { danger: has, label: has ? "关闭 IPv6" : "启用 IPv6", hint: has ? "" : "需要子网已开启 IPv6 且路由/安全列表已放行。" });
+    if (!ok) return;
+    try { const d = await api(acc() + "/instances/" + r.id + "/ipv6", "POST", { enabled: !has }); toast(!has ? "IPv6：" + (d.ipv6[0]?.ipAddress || d.ipv6[0]?.ip || "已分配") : "IPv6 已移除", "ok"); load(true); } catch (e) { fail(e); }
+  };
   const changeIp = async (r) => {
     const cur = store.accounts.find((a) => a.id === store.accountId);
-    const v = await formDialog("更换 IPv4（需要子网路由与安全列表已放行）", [
-      { name: "mode", label: "执行方式", type: "select", options: [["now", "立即换一次"], ["task", "循环任务：直到换到指定 CIDR"]] },
-      { name: "cidr", label: "目标 CIDR（不选 = 任意）", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "从该区域支持的网段中选择；立即模式最多尝试 2 次，循环任务会持续重试直到命中；也可手动添加" },
-      { name: "reservedIpId", label: "改为绑定已有预留 IP（OCID，可空）", full: true },
-      { name: "dnsRecord", label: "换 IP 后更新 Cloudflare DNS 记录（域名，可空）" }, { name: "zoneId", label: "Zone ID（可空，自动匹配）" },
-      { name: "proxied", label: "DNS 开启 Cloudflare 代理", type: "checkbox" }, { name: "interval", label: "任务间隔（秒）", type: "number", value: 60 }]);
+    const reserved = await reservedIpOptions(store.accountId);
+    const v = await formDialog("更换 IPv4 — " + r.displayName, [
+      { type: "note", label: "更换期间公网地址短暂不可用，SSH/网站连接可能中断；需要子网路由与安全列表已放行。" },
+      { name: "mode", label: "执行方式", type: "select", options: [["now", "立即换一次（最多尝试 2 次）"], ["task", "循环任务：直到换到指定 CIDR"]] },
+      { name: "cidr", label: "目标 CIDR（不选 = 任意）", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "从该区域支持的网段中选择；循环任务会持续重试直到命中；也可手动添加" },
+      { name: "reservedIpId", label: "改为绑定已有预留 IP", type: "select", options: reserved, full: true, hint: "选择预留 IP 后不再刷临时 IP；已绑定的会从原实例解绑迁移" },
+      { name: "dnsRecord", label: "换 IP 后更新 Cloudflare DNS 记录（域名，可空）", placeholder: "如 home.example.com" }, { name: "zoneId", label: "Zone ID（可空，自动匹配）" },
+      { name: "proxied", label: "DNS 开启 Cloudflare 代理", type: "checkbox" }, { name: "interval", label: "任务间隔（秒，≥30）", type: "number", value: 60, min: 30, hint: "仅循环任务模式生效" }
+    ], { size: "wide", submit: "确定更换" });
     if (!v) return;
     const payload = { instanceId: r.id, cidrList: v.cidr || [], reservedIpId: v.reservedIpId || undefined, dnsRecord: v.dnsRecord || undefined, zoneId: v.zoneId || undefined, proxied: v.proxied };
     try {
       if (v.mode === "now") { const d = await api(acc() + "/instances/" + r.id + "/change-ip", "POST", { ...payload, cidrList: payload.cidrList.length ? payload.cidrList : undefined }); toast("新 IPv4：" + d.ip + (d.attempts > 1 ? "（尝试 " + d.attempts + " 次）" : ""), "ok"); load(true); }
-      else { await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "change-ip", name: "换 IP " + r.displayName, payload, targetCount: 1, intervalSec: v.interval }); toast("换 IP 任务已创建", "ok"); }
+      else { await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "change-ip", name: "换 IP " + r.displayName, payload, targetCount: 1, intervalSec: Math.max(30, Number(v.interval) || 60) }); toast("换 IP 任务已创建", "ok"); }
     } catch (e) { fail(e); }
   };
   const vnics = async (r) => {
-    const body = h("div"); const m = modal({ title: "网卡 — " + r.displayName, size: "wide", body });
+    const body = h("div", null, h("div", { class: "empty" }, h("span", { class: "spin" }), " 加载中…")); const m = modal({ title: "网卡 — " + r.displayName, size: "wide", body });
     const draw = async () => {
       const d = await api(acc() + "/instances/" + r.id + "/vnics");
       const net = await api(acc() + "/subnets").catch(() => ({ items: [] }));
       mount(body, table([{ title: "附件", render: (x) => short(x.id) }, { title: "状态", render: (x) => stateBadge(x.lifecycleState) }, { title: "VNIC", render: (x) => short(x.vnicId) }, { title: "VLAN tag", key: "vlanTag" },
-        { title: "", render: (x) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("分离该网卡？")) { await api(acc() + "/instances/" + r.id + "/vnics/" + x.id, "DELETE"); draw(); } }) }, "分离") }], d.items),
+        { title: "", render: (x) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("分离网卡 " + short(x.vnicId) + "？分离后该网卡的 IP 将不可用。")) { await api(acc() + "/instances/" + r.id + "/vnics/" + x.id, "DELETE"); toast("已提交分离", "ok"); draw(); } }) }, "分离") }], d.items),
         h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "btn", onclick: act(async () => {
-          const o = await api(acc() + "/launch-options"); const v = await formDialog("附加网卡", [{ name: "subnetId", label: "子网", type: "select", options: o.subnets.map((s) => [s.id, s.displayName]) }, { name: "assignPublicIp", label: "分配公网 IP", type: "checkbox", value: true }]);
+          const o = await api(acc() + "/launch-options"); const v = await formDialog("附加网卡", [{ name: "subnetId", label: "子网", type: "select", required: true, full: true, options: o.subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")" + (s.availabilityDomain ? " · " + s.availabilityDomain.split(":").pop() : "")]) }, { name: "assignPublicIp", label: "分配公网 IP", type: "checkbox", value: true, full: true }], { submit: "附加" });
           if (v) { await api(acc() + "/instances/" + r.id + "/vnics", "POST", v); toast("已提交", "ok"); draw(); }
         }) }, "＋ 附加网卡")));
     };
-    draw().catch(fail);
+    draw().catch((e) => { mount(body, h("div", { class: "empty" }, "加载失败：" + (e.message || e), h("div", null, h("button", { class: "btn", onclick: () => draw().catch(fail) }, "重试")))); });
   };
   await load();
   return () => { alive = false; clearTimeout(timer); };
@@ -737,14 +808,17 @@ export async function changeIpTaskDialog(edit = null) {
   }
   if (!items.length) { toast("当前账号没有可用实例", "err"); return false; }
   const cur = store.accounts.find((a) => a.id === accountId);
-  const v = await formDialog(edit ? "编辑换 IP 任务（需要子网路由与安全列表已放行）" : "新建换 IP 任务（需要子网路由与安全列表已放行）", [
+  const reserved = await reservedIpOptions(accountId);
+  if (p0.reservedIpId && !reserved.some(([id]) => id === p0.reservedIpId)) reserved.push([p0.reservedIpId, "原预留 IP（" + short(p0.reservedIpId, 18) + "）"]);
+  const v = await formDialog(edit ? "编辑换 IP 任务" : "新建换 IP 任务", [
+    { type: "note", label: "更换期间公网地址短暂不可用；需要子网路由与安全列表已放行。" },
     ...(edit ? [{ name: "name", label: "任务名称", value: edit.name || "", full: true }] : []),
     { name: "instanceId", label: "实例", type: "select", value: p0.instanceId || items[0].id, options: items.map((i) => [i.id, i.displayName + (i.publicIp ? " · " + i.publicIp : " · 无公网 IP")]), full: true },
     { name: "cidr", label: "目标 CIDR（不选 = 换到任意新 IP 即算成功）", type: "cidr", value: p0.cidrList || [], region: cur?.region || cur?.home_region || "", hint: "从该区域支持的网段中选择，选了会持续重试直到命中网段；也可手动添加" },
-    { name: "reservedIpId", label: "改为绑定已有预留 IP（OCID，可空）", value: p0.reservedIpId || "", full: true },
-    { name: "dnsRecord", label: "成功后更新 Cloudflare DNS 记录（域名，可空）", value: p0.dnsRecord || "" }, { name: "zoneId", label: "Zone ID（可空，自动匹配）", value: p0.zoneId || "" },
+    { name: "reservedIpId", label: "改为绑定已有预留 IP", type: "select", options: reserved, value: p0.reservedIpId || "", full: true, hint: "选择预留 IP 后不再刷临时 IP" },
+    { name: "dnsRecord", label: "成功后更新 Cloudflare DNS 记录（域名，可空）", value: p0.dnsRecord || "", placeholder: "如 home.example.com" }, { name: "zoneId", label: "Zone ID（可空，自动匹配）", value: p0.zoneId || "" },
     { name: "proxied", label: "DNS 开启 Cloudflare 代理", type: "checkbox", value: !!p0.proxied },
-    { name: "interval", label: "重试间隔（秒，≥30）", type: "number", value: edit?.interval_sec || 60 }, { name: "targetCount", label: "需要成功的次数", type: "number", value: edit?.target_count || 1 }
+    { name: "interval", label: "重试间隔（秒，≥30）", type: "number", value: edit?.interval_sec || 60, min: 30 }, { name: "targetCount", label: "需要成功的次数", type: "number", value: edit?.target_count || 1, min: 1 }
   ], { size: "wide", submit: edit ? "保存" : "创建任务" });
   if (!v) return false;
   const inst = items.find((i) => i.id === v.instanceId);
@@ -757,6 +831,32 @@ export async function changeIpTaskDialog(edit = null) {
     await api("/api/tasks", "POST", { accountId, taskType: "change-ip", name: "换 IP " + (inst?.displayName || ""), payload, targetCount: Number(v.targetCount) || 1, intervalSec: Math.max(30, Number(v.interval) || 60) });
     toast("换 IP 任务已创建，可在下方查看日志", "ok");
   }
+  return true;
+}
+
+/** 编辑配置升降任务（此前只能删了重建）。 */
+export async function resizeTaskDialog(edit) {
+  const accountId = edit.account_id;
+  const ov = await api("/api/accounts/" + accountId + "/overview").catch(() => ({ items: [] }));
+  const items = (ov.items || []).filter((i) => i.lifecycleState !== "TERMINATED");
+  const p0 = edit.payload || {};
+  if (p0.instanceId && !items.some((i) => i.id === p0.instanceId)) items.unshift({ id: p0.instanceId, displayName: edit.summary?.instanceName || "原实例" });
+  if (!items.length) { toast("当前账号没有可用实例", "err"); return false; }
+  const v = await formDialog("编辑配置升降任务", [
+    { type: "note", label: "仅 Flex 规格可改 CPU/内存；运行中调整 OCI 会自动重启实例。任务会按间隔重试直到成功。" },
+    { name: "name", label: "任务名称", value: edit.name || "", full: true },
+    { name: "instanceId", label: "实例", type: "select", value: p0.instanceId || items[0].id, options: items.map((i) => [i.id, i.displayName + (i.shape ? " · " + i.shape : "")]), full: true },
+    { name: "ocpus", label: "目标 OCPU", type: "number", value: p0.ocpus ?? "", min: 0 },
+    { name: "memoryInGBs", label: "目标内存 GB", type: "number", value: p0.memoryInGBs ?? "", min: 0 },
+    { name: "shape", label: "目标 Shape（可空）", value: p0.shape || "", full: true, placeholder: "如 VM.Standard.A1.Flex（留空不改 Shape）" },
+    { name: "interval", label: "重试间隔（秒，≥30）", type: "number", value: edit.interval_sec || 60, min: 30 },
+    { name: "targetCount", label: "需要成功的次数", type: "number", value: edit.target_count || 1, min: 1 }
+  ], { submit: "保存" });
+  if (!v) return false;
+  if (!v.ocpus && !v.memoryInGBs && !v.shape) { toast("至少填写 OCPU、内存或目标 Shape 之一", "err"); return false; }
+  const payload = { instanceId: v.instanceId, ocpus: v.ocpus || "", memoryInGBs: v.memoryInGBs || "", shape: v.shape || "" };
+  await api("/api/tasks/" + edit.id, "PATCH", { name: v.name || edit.name, payload, targetCount: Number(v.targetCount) || 1, intervalSec: Math.max(30, Number(v.interval) || 60) });
+  toast("配置升降任务已保存，下一轮按新配置执行", "ok");
   return true;
 }
 
@@ -921,10 +1021,11 @@ export async function tasks(box) {
         r.status === "running"
           ? h("button", { class: "btn sm", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "paused" }); toast("已暂停", "ok"); load(); }) }, "暂停")
           : h("button", { class: "btn sm", disabled: r.status === "completed", onclick: act(async () => { await api("/api/tasks/" + r.id, "PATCH", { status: "running" }); await api("/api/tasks/" + r.id + "/run", "POST"); toast("已恢复", "ok"); load(); }) }, "恢复"),
-        (isLaunch || r.task_type === "change-ip") ? h("button", { class: "btn sm", onclick: act(async () => {
+        (isLaunch || r.task_type === "change-ip" || r.task_type === "resize") ? h("button", { class: "btn sm", onclick: act(async () => {
           const d = await api("/api/tasks/" + r.id);
           store.accountId = r.account_id; reloadAccounts();
           if (isLaunch) { if (await launchDialog({ mode: "task", editTaskId: r.id, ...(d.item.payload || {}), hasRootPassword: d.item.hasRootPassword, intervalSec: r.interval_sec, targetCount: r.target_count })) load(); }
+          else if (r.task_type === "resize") { if (await resizeTaskDialog({ ...d.item, summary: r.summary })) load(); }
           else if (await changeIpTaskDialog({ ...d.item, summary: r.summary })) load();
         }) }, "编辑") : null,
         h("button", { class: "btn sm dan task-del", title: "删除任务", "aria-label": "删除任务", html: TRASH_SVG, onclick: act(async () => { if (await confirmBox("删除任务「" + r.name + "」？")) { await api("/api/tasks/" + r.id, "DELETE"); toast("已删除", "ok"); load(); } }) })));

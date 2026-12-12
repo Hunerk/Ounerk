@@ -44,7 +44,10 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}
 .ovl{position:fixed;inset:0;background:rgba(10,12,18,.55);display:grid;place-items:center;z-index:50;padding:12px}
 .dlg{background:var(--panel);border-radius:14px;width:min(640px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)}
-.dlg.wide{width:min(980px,100%)}.dlg.full{width:min(1200px,100%)}
+.dlg.wide{width:min(980px,100%)}.dlg.full{width:min(1200px,100%)}.dlg.narrow{width:min(520px,100%)}
+.note-box{background:color-mix(in srgb,var(--info) 12%,transparent);color:var(--info);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:10px}
+label.f .req{color:var(--err);font-style:normal}
+.check-row{display:flex;gap:8px;align-items:flex-start;cursor:pointer}.check-row input{margin-top:3px;flex:none}
 .dlg header{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center}
 .dlg .bd{padding:14px 16px;overflow:auto}.dlg footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
 .fgrid{display:grid;gap:0 12px;grid-template-columns:repeat(2,minmax(0,1fr))}.fgrid .full{grid-column:1/-1}

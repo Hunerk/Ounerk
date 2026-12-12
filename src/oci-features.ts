@@ -81,7 +81,7 @@ function pkcs8(input: string) {
   return raw;
 }
 export async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas", hostOverride?: string) {
-  const host = hostOverride || service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
+  const host = hostOverride || service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" || service === "limits" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers: Record<string, string> = { date };
@@ -103,7 +103,7 @@ export async function signedRequest(c: AccountConfig, method: string, path: stri
   return { response, text };
 }
 export async function signedBinaryRequest(c: AccountConfig, method: string, path: string, body?: Uint8Array, service = "objectstorage", contentType = "application/octet-stream") {
-  const host = service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
+  const host = service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" || service === "limits" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers: Record<string, string> = { date };
@@ -132,6 +132,21 @@ export async function readAccount(env: FeatureEnv, id: string): Promise<AccountC
     fingerprint: r.fingerprint, region: r.region, compartmentOCID: r.compartment_ocid,
     privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv)
   };
+}
+/**
+ * IAM 写操作必须走租户主区域端点（用户/组/区间等是全局资源，主副本在主区域；
+ * 非主区域写会被 OCI 拒绝）。读操作任意已订阅区域可读；可用域列表是区域资源，必须保持账号 region。
+ */
+export async function identityWriteAccount(env: FeatureEnv, c: AccountConfig): Promise<AccountConfig> {
+  const m = await env.DB.prepare("SELECT home_region FROM oci_account_meta WHERE account_id=?").bind(c.id).first<{ home_region: string | null }>().catch(() => null);
+  if (m?.home_region && m.home_region !== c.region) return { ...c, region: m.home_region };
+  if (m?.home_region) return c;
+  try {
+    const subs = await listAll(c, "/20160918/tenancies/" + encodeURIComponent(c.tenancyOCID) + "/regionSubscriptions", "identity");
+    const home = subs.find((r: any) => r.isHomeRegion)?.regionName;
+    if (home && home !== c.region) return { ...c, region: home };
+  } catch { /* 查不到主区域时回退账号 region，保持原行为 */ }
+  return c;
 }
 async function migrateLegacyAccount(env: FeatureEnv) {
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM oci_accounts").first<any>();
@@ -164,12 +179,13 @@ export async function listAll(c: AccountConfig, path: string, service = "iaas") 
   for (let i = 0; i < 20; i++) {
     const sep = path.includes("?") ? "&" : "?";
     const x = await signedRequest(c, "GET", path + (next ? sep + "page=" + encodeURIComponent(next) : ""), undefined, service);
-    if (!x.response.ok) throw new Error("OCI " + x.response.status + " [" + service + "." + c.region + ".oraclecloud.com" + path + "]: " + x.text.slice(0, 700));
+    if (!x.response.ok) throw new Error("OCI " + x.response.status + " [" + service + "." + c.region + " " + path + "]: " + x.text.slice(0, 700));
     const page = JSON.parse(x.text);
     out.push(...(Array.isArray(page) ? page : []));
     const h = x.response.headers.get("opc-next-page");
     if (!h) break;
     next = h;
+    if (i === 19) throw new Error("OCI 列表超过 20 页仍有下一页，已停止以避免静默截断：" + path);
   }
   return out;
 }
@@ -280,9 +296,9 @@ export const isThrottledError = (message: string) => /TooManyRequests|\b429\b|ra
  * 容量不足与 OCI 限流 429 都归类为可重试、等下一周期 → 用户间隔 ±10%，429 不额外退避；
  * 其他失败 → 10–12 分钟。throttleStreak 仅用于日志与手动执行护栏，不影响间隔。
  */
-export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval: number, throttleStreak = 1): number {
+export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval: number, throttleStreak = 1, jitterRatio = 0.1): number {
   if (kind === "capacity" || kind === "throttled") {
-    const jitter = Math.round(interval * 0.1);
+    const jitter = Math.round(interval * jitterRatio);
     return Math.max(30, interval - jitter + randInt(jitter * 2 + 1));
   }
   return 600 + randInt(121);
@@ -292,12 +308,14 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
  * 实测日志（2026-12-12，间隔约 90 秒）13 轮里 5 轮 429、8 轮真正探到容量，
  * 说明 OCI 开机令牌补充约 130 秒一个、按 90 秒盲探必然三成轮次撞限流且探不到容量。
  * 撞 429 后把有效间隔抬到 135 秒（再撞每次 +15，上限 180），每轮成功探到容量（500/成功）
- * 后回落 2 秒，逐步探回用户设定间隔；有效间隔 = max(用户间隔, 自适应间隔)。
+ * 后回落 1 秒，逐步探回用户设定间隔；有效间隔 = max(用户间隔, 自适应间隔)。
  * 这样 429 大幅减少，有效探容量轮次反而比硬扛 90 秒更多。
+ * 2026-12-12 实测 30 轮 3 次 429（回落 2 秒时）；令牌桶仿真（补充约 130 秒/个）显示
+ * 回落 1 秒时探容量约 23.2 次/时、429 率约 6%，优于回落 2 秒的 22.2 次/时、12%，故改 1 秒。
  */
 export function nextLaunchPacing(current: number, throttled: boolean): number {
   if (throttled) return current > 0 ? Math.min(180, current + 15) : 135;
-  return current > 0 ? Math.max(0, current - 2) : 0;
+  return current > 0 ? Math.max(0, current - 1) : 0;
 }
 const pacingKey = (c: AccountConfig) => "tenant:" + c.tenancyOCID + ":launch_pacing_sec";
 async function launchPacingSec(env: FeatureEnv, c: AccountConfig): Promise<number> {
@@ -757,13 +775,16 @@ export async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string,
 export async function changeIPv6(c: AccountConfig, iid: string, enable: boolean) {
   const v = await getInstanceVnic(c, iid);
   const vnic = v.vnic || v;
-  const old = await listAll(c, "/20160918/ipv6s?vnicId=" + encodeURIComponent(vnic.id));
+  const old = await listAll(c, "/20160918/ipv6?vnicId=" + encodeURIComponent(vnic.id));
   if (!enable) {
-    for (const x of old) if (x.id) await signedRequest(c, "DELETE", "/20160918/ipv6s/" + encodeURIComponent(x.id));
+    for (const x of old) if (x.id) {
+      const d = await signedRequest(c, "DELETE", "/20160918/ipv6/" + encodeURIComponent(x.id));
+      if (!d.response.ok && d.response.status !== 404) throw new Error("删除 IPv6 失败：OCI " + d.response.status + ": " + d.text.slice(0, 400));
+    }
     return { ipv6: [] };
   }
   if (old.length) return { ipv6: old };
-  const made = await signedRequest(c, "POST", "/20160918/ipv6s", JSON.stringify({ vnicId: vnic.id }));
+  const made = await signedRequest(c, "POST", "/20160918/ipv6", JSON.stringify({ vnicId: vnic.id }));
   if (!made.response.ok) throw new Error("分配 IPv6 失败：" + made.text.slice(0, 500));
   return { ipv6: [JSON.parse(made.text)] };
 }
@@ -1147,7 +1168,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       const userRoute = action.match(/^iam\/users\/(ocid1\.user\.[^/]+)$/);
       if (userRoute && req.method === "PATCH") {
         const b = await req.json() as any;
-        const x = await signedRequest(c, "PUT", "/20160918/users/" + encodeURIComponent(userRoute[1]!), JSON.stringify({
+        const x = await signedRequest(await identityWriteAccount(env, c), "PUT", "/20160918/users/" + encodeURIComponent(userRoute[1]!), JSON.stringify({
           email: b.email, description: b.description, freeformTags: b.freeformTags
         }), "identity");
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
@@ -1156,7 +1177,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       if (userRoute && req.method === "DELETE") {
         if (u.searchParams.get("confirm") !== "true") return fjson({ error: "删除 IAM 用户需要 confirm=true 二次确认" }, 400);
-        const x = await signedRequest(c, "DELETE", "/20160918/users/" + encodeURIComponent(userRoute[1]!), undefined, "identity");
+        const x = await signedRequest(await identityWriteAccount(env, c), "DELETE", "/20160918/users/" + encodeURIComponent(userRoute[1]!), undefined, "identity");
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
         await audit(env, "IAM_USER_DELETE", userRoute[1]!, {});
         return fjson({ ok: true }, 202);
@@ -1174,7 +1195,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
           const [privateIps, publicIps, ipv6] = await Promise.all([
             listAll(c, "/20160918/privateIps?vnicId=" + encodeURIComponent(v.id)),
             listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID)),
-            listAll(c, "/20160918/ipv6s?vnicId=" + encodeURIComponent(v.id))
+            listAll(c, "/20160918/ipv6?vnicId=" + encodeURIComponent(v.id))
           ]);
           return fjson({ vnic: v, privateIps, publicIps: publicIps.filter((x: any) => privateIps.some((p: any) => p.id === x.privateIpId)), ipv6 });
         }
@@ -1232,18 +1253,19 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         }
       }
       if (action === "quotas" && req.method === "GET") {
-        const services = await listAll(c, "/20181025/services?compartmentId=" + encodeURIComponent(c.tenancyOCID), "limits").catch(() => []);
+        const services = await listAll(c, "/20181025/services?compartmentId=" + encodeURIComponent(c.tenancyOCID), "limits");
         const result: any[] = [];
-        for (const s of services.slice(0, 12)) {
+        const quotaErrors: string[] = [];
+        for (const s of services.slice(0, 30)) {
           const service = encodeURIComponent(s.name || "");
           const [defs, vals] = await Promise.all([
-            listAll(c, "/20181025/limitDefinitions?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch(() => []),
-            listAll(c, "/20181025/limitValues?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch(() => [])
+            listAll(c, "/20181025/limitDefinitions?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch((e) => { quotaErrors.push(s.name + " 定义：" + errText(e)); return []; }),
+            listAll(c, "/20181025/limitValues?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch((e) => { quotaErrors.push(s.name + " 值：" + errText(e)); return []; })
           ]);
           const map = new Map(defs.map((d: any) => [d.name, d]));
           for (const v of vals) result.push({ service: s.name, name: v.name, description: (map.get(v.name) as any)?.description || "", value: v.value, availabilityDomain: v.availabilityDomain || "" });
         }
-        return fjson({ items: result, services });
+        return fjson({ items: result, services, errors: quotaErrors, truncatedServices: Math.max(0, services.length - 30) });
       }
       if (action === "tenant" && req.method === "GET") {
         const [tenant, regions, users] = await Promise.all([
@@ -1251,10 +1273,14 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
           signedRequest(c, "GET", "/20160918/tenancies/" + encodeURIComponent(c.tenancyOCID) + "/regionSubscriptions", undefined, "identity"),
           signedRequest(c, "GET", "/20160918/users?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&limit=100", undefined, "identity")
         ]);
+        const errors = [tenant, regions, users].filter((x) => !x.response.ok)
+          .map((x) => "OCI " + x.response.status + ": " + x.text.slice(0, 300));
+        if (errors.length === 3) return fjson({ error: "租户信息加载失败：" + errors[0] }, 502);
         return fjson({
           tenancy: tenant.response.ok ? JSON.parse(tenant.text) : null,
           regions: regions.response.ok ? JSON.parse(regions.text) : [],
-          users: users.response.ok ? JSON.parse(users.text) : []
+          users: users.response.ok ? JSON.parse(users.text) : [],
+          errors
         });
       }
       if (action === "iam/users" && req.method === "GET") {
@@ -1264,13 +1290,31 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       if (action === "iam/users" && req.method === "POST") {
         const b = await req.json() as any;
-        if (!b.name || !b.email) return fjson({ error: "用户名和邮箱必填" }, 400);
-        const x = await signedRequest(c, "POST", "/20160918/users", JSON.stringify({
-          compartmentId: c.tenancyOCID, name: b.name, description: b.description || b.name, email: b.email
+        const name = String(b.name || "").trim(), email = String(b.email || "").trim();
+        if (!name || !email) return fjson({ error: "用户名和邮箱必填" }, 400);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fjson({ error: "邮箱格式不正确" }, 400);
+        const hc = await identityWriteAccount(env, c);
+        const x = await signedRequest(hc, "POST", "/20160918/users", JSON.stringify({
+          compartmentId: c.tenancyOCID, name, description: String(b.description || "").trim() || name, email
         }), "identity");
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
-        await audit(env, "IAM_USER_CREATE", null, { name: b.name, email: b.email });
-        return fjson({ item: JSON.parse(x.text) }, 201);
+        const item = JSON.parse(x.text);
+        // 参照 oci-helper：勾选管理员时把新用户加入 Administrators 组（租户全部权限）。
+        // 用户已创建成功后加组失败不回滚，返回 adminError 让前端明确提示，避免假成功。
+        let admin = false, adminError: string | null = null;
+        if (b.admin) {
+          try {
+            const g = await signedRequest(hc, "GET", "/20160918/groups?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&name=Administrators", undefined, "identity");
+            const groups = g.response.ok ? JSON.parse(g.text) : [];
+            const grp = (Array.isArray(groups) ? groups : []).find((v: any) => v.name === "Administrators");
+            if (!grp) throw new Error("未找到 Administrators 组（OCI " + g.response.status + "）");
+            const m = await signedRequest(hc, "POST", "/20160918/userGroupMemberships", JSON.stringify({ userId: item.id, groupId: grp.id }), "identity");
+            if (!m.response.ok) throw new Error("OCI " + m.response.status + ": " + m.text.slice(0, 300));
+            admin = true;
+          } catch (e) { adminError = e instanceof Error ? e.message : String(e); }
+        }
+        await audit(env, "IAM_USER_CREATE", item.id || null, { name, email, admin, adminError });
+        return fjson({ item, admin, adminError }, 201);
       }
       if (action === "serial-console" && req.method === "GET") {
         const x = await signedRequest(c, "GET", "/20160918/instanceConsoleConnections?compartmentId=" + encodeURIComponent(c.compartmentOCID), undefined);
@@ -1283,12 +1327,12 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         // 先清理残留连接并等删除完成，否则 OCI 报 409 IncorrectState。
         await clearConsoleConnections(c, String(b.instanceId || ""));
         let x = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({
-          compartmentId: c.compartmentOCID, instanceId: b.instanceId, publicKey: b.publicKey
+          instanceId: b.instanceId, publicKey: b.publicKey
         }));
         if (x.response.status === 409) {
           await clearConsoleConnections(c, String(b.instanceId || ""));
           x = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({
-            compartmentId: c.compartmentOCID, instanceId: b.instanceId, publicKey: b.publicKey
+            instanceId: b.instanceId, publicKey: b.publicKey
           }));
         }
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
@@ -1742,11 +1786,13 @@ async function runMonitoringRules(env: FeatureEnv) {
         if (gb >= Number(rule.threshold)) {
           if (rule.action === "shutdown") {
             const instances = await listAll(c, "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID));
+            let stopped = 0, failed = 0;
             for (const inst of instances.filter((x: any) => x.lifecycleState === "RUNNING")) {
-              await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(inst.id) + "?action=STOP", "{}");
+              const x = await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(inst.id) + "?action=STOP");
+              if (x.response.ok) stopped++; else failed++;
             }
-            await notifyTelegram(env, "Ounerk 流量守护：账号 " + c.name + " 本月出站流量约 " + gb.toFixed(1) + " GB，已提交停止运行实例请求。").catch(() => false);
-            await env.DB.prepare("UPDATE monitoring_rules SET enabled=0,last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
+            await notifyTelegram(env, "Ounerk 流量守护：账号 " + c.name + " 本月出站流量约 " + gb.toFixed(1) + " GB，已停止 " + stopped + " 台实例" + (failed ? "，" + failed + " 台停止失败（规则保持启用，下轮重试）" : "") + "。").catch(() => false);
+            if (!failed) await env.DB.prepare("UPDATE monitoring_rules SET enabled=0,last_triggered_at=?,updated_at=? WHERE id=?").bind(nowSec(), nowSec(), rule.id).run();
           } else {
             await notifyTelegram(env, "Ounerk 流量提醒：账号 " + c.name + " 本月出站流量约 " + gb.toFixed(1) + " GB，已达到阈值 " + rule.threshold + " GB。").catch(() => false);
           }
@@ -1866,22 +1912,25 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 429 轮次根本没探到容量：不计尝试次数、不推进故障域/规格轮换，下一轮重试同一组合。
       const attempts = Number(task.attempt_count || 0) + (throttled && task.task_type === "launch" ? 0 : 1);
       let interval = Math.max(30, Number(task.interval_sec || 60));
+      let pacingActive = false;
       if (task.task_type === "launch" && (capacity || throttled)) {
         const acct = await readAccount(env, task.account_id).catch(() => null);
-        if (acct) interval = Math.max(interval, await launchPacingSec(env, acct));
+        if (acct) { const pacing = await launchPacingSec(env, acct); pacingActive = pacing > interval; interval = Math.max(interval, pacing); }
       }
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
-      // 容量不足与 429 都按用户间隔 ±10% 抖动重试（429 归类为可重试、等下一周期，不额外退避）；其他失败 10–12 分钟。
-      // 换 IP 未命中 CIDR 等标记 retryAtInterval 的失败也按任务间隔重试（刷 IP 本就靠间隔循环）。
+      // 容量不足与 429 都按有效间隔抖动重试；自适应间隔生效时抖动收窄到 ±5%，
+      // 避免 ±10% 抖出过早的轮次白撞限流（仿真：探容量约 24.1 次/时，优于 ±10% 的 23.2）。
+      // 其他失败 10–12 分钟；换 IP 未命中 CIDR 等标记 retryAtInterval 的失败也按任务间隔重试。
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
-      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak);
+      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, pacingActive ? 0.05 : 0.1);
       // 容量详情与重试秒数合并成一条日志；限流/其他错误若此前已有故障域容量失败，前置详情保留上下文。任务 last_error 仍保留完整详情。
       const logMessage = capacity && capacityDetails.length
         ? composeCapacityRetryLog(capacityDetails, backoff)
         : capacity && (e as any)?.capacityDetailLogged
           ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试"
           : (capacityDetails.length ? capacityDetails.join("；") + "；" : "") + message + (throttled ? "，" + backoff + " 秒后自动重试" + (streak > 1 ? "（连续限流第 " + streak + " 次）" : "") : "");
-      await writeTaskLog(env, task.id, task.account_id, capacity || throttled ? "warn" : "error", logMessage);
+      // 日志级别：容量不足 warn；429 按用户要求记 error（便于在日志里醒目排查限流）；其他失败 error。
+      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       // 固定速率排程：下次执行 = 本轮计划时间 + 本轮间隔，不随执行耗时漂移。
       const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?")

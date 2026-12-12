@@ -162,10 +162,11 @@ window.__route = route;
 async function boot() {
   try {
     const h0 = await fetch("/api/health").then((r) => r.json());
-    if (!h0.panelPasswordConfigured || !h0.sessionSecretReady || !h0.encryptionSecretReady || !h0.secretsDistinct) {
-      mount(root, h("div", { class: "login" }, h("div", { class: "card" }, h("h1", null, "需要配置 Secrets"),
+    if (!h0.encryptionSecretReady) {
+      mount(root, h("div", { class: "login" }, h("div", { class: "card" }, h("h1", null, "需要配置加密密钥"),
         h("p", null, "请在 Cloudflare 控制台 → Workers → ounerk → Settings → Variables and Secrets 中，以 Secret 类型设置："),
-        h("p", { class: "mono" }, "PANEL_PASSWORD\nSESSION_SECRET（≥32 位随机）\nKEY_ENCRYPTION_SECRET（≥32 位随机，且与 SESSION_SECRET 不同）"),
+        h("p", { class: "mono" }, "KEY_ENCRYPTION_SECRET（必填；更换后已录入的 OCI 私钥 / Token 需重新添加）"),
+        h("p", { class: "small muted" }, "PANEL_PASSWORD 可不设（自动生成初始密码到 Worker 日志，也可在面板内修改）；SESSION_SECRET 可不设（由面板密码自动派生）。"),
         h("button", { class: "btn", onclick: () => location.reload() }, "已配置，重试"))));
       return;
     }

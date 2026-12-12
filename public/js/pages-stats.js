@@ -147,10 +147,10 @@ export async function traffic(box) {
     instSel.onchange = () => { q.instanceId = instSel.value; q.vnicId = ""; drawFilters(); };
     vnicSel.onchange = () => { q.vnicId = vnicSel.value; };
     intSel.onchange = () => { q.interval = intSel.value; };
-    const run = act(async () => { q.start = new Date(sIn.value); q.end = new Date(eIn.value); q.interval = intSel.value; q.vnicId = vnicSel.value; await query(); });
+    const run = act(async () => { q.start = new Date(sIn.value); q.end = new Date(eIn.value); if (isNaN(q.start) || isNaN(q.end) || q.start >= q.end) throw new Error("开始时间需早于结束时间"); q.interval = intSel.value; q.vnicId = vnicSel.value; await query(); });
     const preset = (label, ms, interval, fromMonth) => chip(label, () => { q.end = new Date(); q.start = fromMonth ? new Date(q.end.getFullYear(), q.end.getMonth(), 1) : new Date(q.end.getTime() - ms); q.interval = interval; drawFilters(); act(query)({ currentTarget: null }); });
     mount(filters,
-      h("div", { class: "filter-row" }, field("区域", regionSel), field("区间", compSel), field("实例", instSel), field("VNIC", vnicSel), field("间隔", intSel), field("开始", sIn, "wide"), field("结束", eIn, "wide"), h("button", { class: "btn pri", style: "align-self:flex-end;margin-bottom:10px", onclick: run }, "查询")),
+      h("div", { class: "filter-row" }, field("区域", regionSel), field("区间（Compartment）", compSel), field("实例", instSel), field("VNIC", vnicSel), field("间隔", intSel), field("开始", sIn, "wide"), field("结束", eIn, "wide"), h("button", { class: "btn pri", style: "align-self:flex-end;margin-bottom:10px", onclick: run }, "查询")),
       h("div", { class: "row" }, h("span", { class: "small muted" }, "快速范围："), preset("近 1 小时", 3600e3, "1m"), preset("近 24 小时", 86400e3, "5m"), preset("近 7 天", 7 * 86400e3, "1h"), preset("本月", 0, "1d", true), preset("近 30 天", 30 * 86400e3, "1d")));
   };
 
@@ -228,6 +228,7 @@ export async function cost(box) {
   };
 
   const query = async () => {
+    if (q.start > q.end) { mount(out, h("div", { class: "card" }, h("b", null, "日期范围不正确"), h("p", null, "开始日期需不晚于结束日期。"))); return; }
     mount(out, h("div", { class: "empty" }, h("span", { class: "spin" })));
     let d; try { d = await api(acc() + "/cost", "POST", { report: q.report, granularity: q.granularity, queryType: q.queryType, startDate: q.start, endDate: q.end }); }
     catch (e) { mount(out, h("div", { class: "card" }, h("b", null, "查询失败"), h("p", null, e.message))); return; }

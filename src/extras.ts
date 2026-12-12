@@ -1,4 +1,4 @@
-import { audit, fjson, hexid, listAll, nowSec, readAccount, secretGet, signedRequest } from "./oci-features";
+import { audit, fjson, hexid, identityWriteAccount, listAll, nowSec, readAccount, secretGet, signedRequest } from "./oci-features";
 import type { AccountConfig, FeatureEnv } from "./oci-features";
 import { generateEd25519Keypair, generateRsaKeypair } from "./keys";
 
@@ -22,7 +22,7 @@ async function overview(c: AccountConfig) {
   ]);
   const live = attachments.filter((a: any) => a.lifecycleState === "ATTACHED" && a.vnicId);
   const vnics = new Map<string, any>();
-  await Promise.all(live.slice(0, 40).map(async (a: any) => {
+  await Promise.all(live.slice(0, 200).map(async (a: any) => {
     try { vnics.set(a.vnicId, await oci(c, "GET", "/20160918/vnics/" + enc(a.vnicId))); } catch { /* 单个 VNIC 失败不影响列表 */ }
   }));
   return instances.filter((i: any) => i.lifecycleState !== "TERMINATED").map((i: any) => {
@@ -33,6 +33,7 @@ async function overview(c: AccountConfig) {
       id: i.id, displayName: i.displayName, lifecycleState: i.lifecycleState, shape: i.shape,
       shapeConfig: i.shapeConfig, availabilityDomain: i.availabilityDomain, region: i.region,
       timeCreated: i.timeCreated, imageId: i.imageId,
+      faultDomain: i.faultDomain || null, freeformTags: i.freeformTags || {}, definedTags: i.definedTags || {},
       publicIp: primary?.publicIp || null, privateIp: primary?.privateIp || null,
       ipv6: primary?.ipv6Addresses || [], vnicCount: mine.length, subnetId: primary?.subnetId || null
     };
@@ -179,11 +180,14 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
       const uid = iam[1]!;
       if (!ocidOk(uid, "user")) return fjson({ error: "用户 OCID 无效" }, 400);
       const b = await req.json() as any;
+      const hc = await identityWriteAccount(env, c);
       const base = "/20160918/users/" + enc(uid);
       switch (b.action) {
         case "reset-password": {
           if (b.confirm !== true) return fjson({ error: "重置密码需要二次确认" }, 400);
-          const r = await oci(c, "POST", base + "/uiPassword", {}, "identity");
+          let r: any;
+          try { r = await oci(hc, "POST", base + "/uiPassword", undefined, "identity"); }
+          catch (e) { throw new Error("重置密码失败（带 Identity Domain 的新租户可能不支持经典接口，请到 OCI 控制台重置）：" + (e instanceof Error ? e.message : String(e))); }
           await audit(env, "IAM_USER_RESET_PASSWORD", uid, {});
           return fjson({ ok: true, password: r?.password || null });
         }
@@ -191,7 +195,7 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
         case "clear-mfa": {
           if (b.confirm !== true) return fjson({ error: "清除 MFA 需要二次确认" }, 400);
           const devs = await listAll(c, base + "/mfaTotpDevices", "identity");
-          for (const d of devs) await oci(c, "DELETE", base + "/mfaTotpDevices/" + enc(d.id), undefined, "identity");
+          for (const d of devs) await oci(hc, "DELETE", base + "/mfaTotpDevices/" + enc(d.id), undefined, "identity");
           await audit(env, "IAM_USER_CLEAR_MFA", uid, { count: devs.length });
           return fjson({ ok: true, removed: devs.length });
         }
@@ -200,14 +204,24 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
           const fp = String(b.fingerprint || "");
           if (!/^[0-9a-f:]{47}$/i.test(fp)) return fjson({ error: "指纹格式无效" }, 400);
           if (b.confirm !== true) return fjson({ error: "删除 API Key 需要二次确认" }, 400);
-          await oci(c, "DELETE", base + "/apiKeys/" + enc(fp), undefined, "identity");
+          await oci(hc, "DELETE", base + "/apiKeys/" + enc(fp), undefined, "identity");
           await audit(env, "IAM_USER_DELETE_API_KEY", uid, { fingerprint: fp });
           return fjson({ ok: true });
         }
         case "unblock": {
-          await oci(c, "PUT", base + "/state/", { blocked: false }, "identity");
+          // UpdateUserState：PUT /20160918/users/{userId}/state，body {blocked:false}（仅支持 false）。
+          // 旧代码路径多了尾斜杠 /state/，OCI 返回 404 NotAuthorizedOrNotFound。
+          await oci(hc, "PUT", base + "/state", { blocked: false }, "identity");
           await audit(env, "IAM_USER_UNBLOCK", uid, {});
           return fjson({ ok: true });
+        }
+        case "clear-keys": {
+          if (b.confirm !== true) return fjson({ error: "清除全部 API Key 需要二次确认" }, 400);
+          const keys = await listAll(hc, base + "/apiKeys", "identity");
+          let removed = 0;
+          for (const k of keys) { await oci(hc, "DELETE", base + "/apiKeys/" + enc(k.fingerprint), undefined, "identity"); removed++; }
+          await audit(env, "IAM_USER_CLEAR_API_KEYS", uid, { count: removed });
+          return fjson({ ok: true, removed });
         }
         default: return fjson({ error: "不支持的用户操作" }, 400);
       }
