@@ -198,25 +198,29 @@ async function openVnc(sessionId, title, onClose) {
         }
       } catch (e) { return reject(e); }
       onProgress(off, events.length);
-      if (off >= events.length) { rfb.focus?.(); resolve(true); } else setTimeout(step, 16);
+      if (off >= events.length) { rfb.focus?.(); scrollBottom(); setTimeout(scrollBottom, 600); resolve(true); } else setTimeout(step, 16);
     };
     step();
   });
   const keyBtn = (label, fn) => h("button", { class: "btn sm", onclick: () => { if (rfb && connected) { fn(); rfb.focus?.(); } } }, label);
   const ctrlKey = (keysym, code) => () => { rfb.sendKey(0xffe3, "ControlLeft", true); try { rfb.sendKey(keysym, code, true); rfb.sendKey(keysym, code, false); } finally { rfb.sendKey(0xffe3, "ControlLeft", false); } };
-  // 画面缩放：100% = 适应窗口，放大后可拖动画面平移（字体随之变大）；清晰度在连接时拉满。
-  let zoom = 1;
-  const zoomLabel = h("span", { class: "muted small" }, "100%");
+  // 画面缩放：100% = 适应窗口全显，默认 125%（字体大小合适）；放大后画面可滚动，
+  // 并自动滚到底部保证提示符完整可见，上方内容滚轮/拖滚动条查看。清晰度在连接时拉满。
+  let zoom = 1.25;
+  const zoomLabel = h("span", { class: "muted small" }, "125%");
+  const scrollBottom = () => { if (zoom > 1) requestAnimationFrame(() => { screen.scrollTop = screen.scrollHeight; screen.scrollLeft = 0; }); };
   const applyZoom = () => {
     zoomLabel.textContent = Math.round(zoom * 100) + "%";
     if (!rfb) return;
-    if (zoom <= 1) { rfb.dragViewport = false; rfb.clipViewport = false; rfb.scaleViewport = true; return; }
+    if (zoom <= 1) { screen.style.overflow = "hidden"; rfb.clipViewport = false; rfb.scaleViewport = true; return; }
     const d = rfb._display;
     const fit = d && d.width && d.height ? Math.min(screen.clientWidth / d.width, screen.clientHeight / d.height) : 1;
-    rfb.scaleViewport = false; rfb.clipViewport = true; rfb.dragViewport = true;
+    rfb.scaleViewport = false; rfb.clipViewport = false;
     if (d) d.scale = fit * zoom;
+    screen.style.overflow = "auto";
+    scrollBottom();
   };
-  const zoomBtn = (label, delta) => h("button", { class: "btn sm", title: "画面缩放（放大后拖动画面平移）", onclick: () => { zoom = Math.min(2, Math.max(1, Math.round((zoom + delta) * 100) / 100)); applyZoom(); rfb?.focus?.(); } }, label);
+  const zoomBtn = (label, delta) => h("button", { class: "btn sm", title: "画面缩放（放大后自动滚到底部，可滚动查看上方）", onclick: () => { zoom = Math.min(2, Math.max(1, Math.round((zoom + delta) * 100) / 100)); applyZoom(); rfb?.focus?.(); } }, label);
   const onResize = () => { if (zoom > 1) setTimeout(applyZoom, 120); };
   window.addEventListener("resize", onResize);
   const bar = h("div", { class: "row", style: "margin-bottom:8px;align-items:flex-start" },
@@ -234,7 +238,7 @@ async function openVnc(sessionId, title, onClose) {
     rfb = new RFB(screen, wsUrl("/api/vnc/ws?session=" + encodeURIComponent(sessionId)), { wsProtocols: ["binary"] });
     rfb.scaleViewport = true; rfb.resizeSession = false;
     rfb.qualityLevel = 9; rfb.compressionLevel = 1; // 画质拉满，文字边缘更清晰（默认 6 有 JPEG 模糊）
-    rfb.addEventListener("connect", () => { connected = true; status.textContent = "已连接"; });
+    rfb.addEventListener("connect", () => { connected = true; status.textContent = "已连接"; applyZoom(); });
     rfb.addEventListener("disconnect", (e) => { connected = false; status.textContent = e.detail.clean ? "已断开" : "连接中断（可能会话已过期或实例未就绪）"; });
     rfb.addEventListener("clipboard", (e) => { const t = e.detail?.text; if (t) navigator.clipboard?.writeText(t).then(() => toast("远程剪贴板已复制到本机", "ok")).catch(() => { /* */ }); });
     rfb.addEventListener("credentialsrequired", async () => { const v = await formDialog("VNC 密码", [{ name: "p", label: "密码", type: "password" }]); rfb.sendCredentials({ password: v?.p || "" }); });
