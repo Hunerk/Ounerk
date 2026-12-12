@@ -82,7 +82,7 @@ export function confirmBox(msg, { danger = true, label = "确认" } = {}) {
   });
 }
 
-/** fields: {name,label,type(text|password|number|select|textarea|checkbox),value,options:[[v,l]],placeholder,hint,full,required} */
+/** fields: {name,label,type(text|password|number|select|textarea|checkbox|cidr),value,options:[[v,l]],placeholder,hint,full,required,region(cidr 用)} */
 export function formDialog(title, fields, { submit = "确定", size = "", extra } = {}) {
   return new Promise((resolve) => {
     let done = false;
@@ -92,6 +92,42 @@ export function formDialog(title, fields, { submit = "确定", size = "", extra 
       if (f.type === "select") el = h("select", null, (f.options || []).map(([v, l]) => h("option", { value: v, selected: String(v) === String(f.value ?? "") }, l)));
       else if (f.type === "textarea") el = h("textarea", { placeholder: f.placeholder || "", value: f.value ?? "" });
       else if (f.type === "checkbox") { el = h("input", { type: "checkbox" }); el.checked = !!f.value; }
+      else if (f.type === "cidr") {
+        // 目标 CIDR 选择器：已选网段以标签显示，下拉从该区域 OCI 官方网段中选择，也可手动添加自定义网段。
+        const selected = [...(f.value || [])];
+        let options = [], loading = true;
+        const chips = h("div", { class: "cidr-chips" });
+        const sel = h("select", null);
+        const custom = h("input", { type: "text", placeholder: "自定义 CIDR，如 140.238.0.0/16", autocomplete: "off" });
+        const addBtn = h("button", { type: "button", class: "btn sm" }, "添加");
+        const render = () => {
+          mount(chips, selected.length
+            ? selected.map((c) => h("span", { class: "cidr-chip" }, c, h("button", { type: "button", title: "移除", onclick: () => { const i = selected.indexOf(c); if (i >= 0) selected.splice(i, 1); render(); } }, "×")))
+            : h("span", { class: "small muted" }, "未选择（任意网段）"));
+          sel.disabled = loading;
+          mount(sel, h("option", { value: "" }, loading ? "加载 OCI 网段…" : options.length ? "从该区域支持的网段中选择" : "暂无可选网段（可手动添加）"),
+            options.filter((c) => !selected.includes(c)).map((c) => h("option", { value: c }, c)));
+          sel.value = "";
+        };
+        sel.addEventListener("change", () => { if (sel.value && !selected.includes(sel.value)) selected.push(sel.value); render(); });
+        const addCustom = () => {
+          const v = custom.value.trim();
+          if (!v) return;
+          if (!/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(v)) { toast("CIDR 格式不正确，如 140.238.0.0/16", "err"); return; }
+          if (!selected.includes(v)) selected.push(v);
+          custom.value = ""; render();
+        };
+        addBtn.addEventListener("click", addCustom);
+        custom.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addCustom(); } });
+        api("/api/oci-cidrs?region=" + encodeURIComponent(f.region || ""))
+          .then((d) => { options = [...new Set((d.items || []).map((x) => x.cidr).filter(Boolean))]; })
+          .catch(() => { options = []; })
+          .finally(() => { loading = false; render(); });
+        el = h("div", { class: "cidr-picker" }, chips, sel, h("div", { class: "row" }, custom, addBtn));
+        inputs[f.name] = { get value() { return [...selected]; } };
+        render();
+        return h("label", { class: "f full" }, h("span", null, f.label), el, f.hint ? h("span", { class: "small" }, f.hint) : null);
+      }
       else el = h("input", { type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "", autocomplete: "off", step: f.step });
       inputs[f.name] = el;
       return h("label", { class: "f " + (f.full || f.type === "textarea" ? "full" : "") },

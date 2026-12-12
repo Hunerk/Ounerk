@@ -327,3 +327,9 @@ th{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap
  .task-acc-sel{flex:1;min-width:0;max-width:none}
  .task-pager{justify-content:center}
 }
+.cidr-picker{display:grid;gap:8px}
+.cidr-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:26px}
+.cidr-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:99px;padding:2px 6px 2px 10px;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.cidr-chip button{border:0;background:none;color:var(--muted);cursor:pointer;padding:0 2px;font-size:14px;line-height:1}
+.cidr-chip button:hover{color:var(--err)}
+.cidr-picker .row input{flex:1;min-width:0}

@@ -666,7 +666,7 @@ export async function instances(box) {
     const item = (label, fn, cls = "") => h("button", { class: "btn " + cls, style: "justify-content:flex-start", onclick: () => { m.close(); fn(); } }, label);
     const m = modal({ title: r.displayName, body: h("div", { class: "grid", style: "grid-template-columns:repeat(auto-fill,minmax(200px,1fr))" },
       item("🔁 软重启", act(() => power(r, "SOFTRESET"), { ok: "已发送" })), item("⚡ 强制重启", act(async () => { if (await confirmBox("强制重启相当于断电重启，可能丢失数据。继续？")) await power(r, "RESET"); })),
-      item("🌍 更换 IPv4", () => changeIp(r)), item("🧬 IPv6 开关", () => ipv6(r)), item("✏️ 重命名", () => rename(r)), item("📐 调整规格", () => resize(r)),
+      item("🌍 更换 IPv4", () => changeIp(r)), item("🌐 IPv6 开关", () => ipv6(r)), item("✏️ 重命名", () => rename(r)), item("📐 调整规格", () => resize(r)),
       item("🔌 网卡 VNIC", () => vnics(r)), item("⌨️ SSH 连接", () => goSsh(r)), item("📺 VNC 控制台", () => { location.hash = "#/console?i=" + encodeURIComponent(r.id); }),
       item("🗑️ 终止实例", () => terminate(r), "dan")) });
   };
@@ -691,16 +691,17 @@ export async function instances(box) {
   };
   const ipv6 = async (r) => { const v = await formDialog("IPv6", [{ name: "enabled", label: "启用 IPv6（取消勾选则移除）", type: "checkbox", value: !(r.ipv6 && r.ipv6.length) }]); if (!v) return; try { const d = await api(acc() + "/instances/" + r.id + "/ipv6", "POST", { enabled: v.enabled }); toast(v.enabled ? "IPv6：" + (d.ipv6[0]?.ipAddress || "已分配") : "已移除", "ok"); load(true); } catch (e) { fail(e); } };
   const changeIp = async (r) => {
+    const cur = store.accounts.find((a) => a.id === store.accountId);
     const v = await formDialog("更换 IPv4（需要子网路由与安全列表已放行）", [
       { name: "mode", label: "执行方式", type: "select", options: [["now", "立即换一次"], ["task", "循环任务：直到换到指定 CIDR"]] },
-      { name: "cidr", label: "目标 CIDR（每行一个，可空 = 任意）", type: "textarea", placeholder: "140.238.0.0/16\n129.150.0.0/16" },
+      { name: "cidr", label: "目标 CIDR（不选 = 任意）", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "从该区域支持的网段中选择，选了会持续重试直到命中网段；也可手动添加" },
       { name: "reservedIpId", label: "改为绑定已有预留 IP（OCID，可空）", full: true },
       { name: "dnsRecord", label: "换 IP 后更新 Cloudflare DNS 记录（域名，可空）" }, { name: "zoneId", label: "Zone ID（可空，自动匹配）" },
       { name: "proxied", label: "DNS 开启 Cloudflare 代理", type: "checkbox" }, { name: "interval", label: "任务间隔（秒）", type: "number", value: 60 }]);
     if (!v) return;
-    const payload = { instanceId: r.id, cidrList: v.cidr.split(/\s+/).filter(Boolean), reservedIpId: v.reservedIpId || undefined, dnsRecord: v.dnsRecord || undefined, zoneId: v.zoneId || undefined, proxied: v.proxied };
+    const payload = { instanceId: r.id, cidrList: v.cidr || [], reservedIpId: v.reservedIpId || undefined, dnsRecord: v.dnsRecord || undefined, zoneId: v.zoneId || undefined, proxied: v.proxied };
     try {
-      if (v.mode === "now") { const d = await api(acc() + "/instances/" + r.id + "/change-ip", "POST", { ...payload, cidrList: payload.cidrList.length ? payload.cidrList : undefined }); toast("新 IPv4：" + d.ip, "ok"); load(true); }
+      if (v.mode === "now") { const d = await api(acc() + "/instances/" + r.id + "/change-ip", "POST", { ...payload, cidrList: payload.cidrList.length ? payload.cidrList : undefined }); toast("新 IPv4：" + d.ip + (d.attempts > 1 ? "（尝试 " + d.attempts + " 次）" : ""), "ok"); load(true); }
       else { await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "change-ip", name: "换 IP " + r.displayName, payload, targetCount: 1, intervalSec: v.interval }); toast("换 IP 任务已创建", "ok"); }
     } catch (e) { fail(e); }
   };
@@ -730,9 +731,10 @@ export async function changeIpTaskDialog() {
   const ov = await api(acc() + "/overview");
   const items = (ov.items || []).filter((i) => i.lifecycleState !== "TERMINATED");
   if (!items.length) { toast("当前账号没有可用实例", "err"); return false; }
+  const cur = store.accounts.find((a) => a.id === store.accountId);
   const v = await formDialog("新建换 IP 任务（需要子网路由与安全列表已放行）", [
     { name: "instanceId", label: "实例", type: "select", options: items.map((i) => [i.id, i.displayName + (i.publicIp ? " · " + i.publicIp : " · 无公网 IP")]), full: true },
-    { name: "cidr", label: "目标 CIDR（每行一个，可空 = 换到任意新 IP 即算成功）", type: "textarea", placeholder: "140.238.0.0/16\n129.150.0.0/16", full: true },
+    { name: "cidr", label: "目标 CIDR（不选 = 换到任意新 IP 即算成功）", type: "cidr", region: cur?.region || cur?.home_region || "", hint: "从该区域支持的网段中选择，选了会持续重试直到命中网段；也可手动添加" },
     { name: "reservedIpId", label: "改为绑定已有预留 IP（OCID，可空）", full: true },
     { name: "dnsRecord", label: "成功后更新 Cloudflare DNS 记录（域名，可空）" }, { name: "zoneId", label: "Zone ID（可空，自动匹配）" },
     { name: "proxied", label: "DNS 开启 Cloudflare 代理", type: "checkbox" },
@@ -740,7 +742,7 @@ export async function changeIpTaskDialog() {
   ], { size: "wide", submit: "创建任务" });
   if (!v) return false;
   const inst = items.find((i) => i.id === v.instanceId);
-  const payload = { instanceId: v.instanceId, cidrList: String(v.cidr || "").split(/\s+/).filter(Boolean), reservedIpId: v.reservedIpId || undefined, dnsRecord: v.dnsRecord || undefined, zoneId: v.zoneId || undefined, proxied: !!v.proxied };
+  const payload = { instanceId: v.instanceId, cidrList: v.cidr || [], reservedIpId: v.reservedIpId || undefined, dnsRecord: v.dnsRecord || undefined, zoneId: v.zoneId || undefined, proxied: !!v.proxied };
   await api("/api/tasks", "POST", { accountId: store.accountId, taskType: "change-ip", name: "换 IP " + (inst?.displayName || ""), payload, targetCount: Number(v.targetCount) || 1, intervalSec: Math.max(30, Number(v.interval) || 60) });
   toast("换 IP 任务已创建，可在下方查看日志", "ok");
   return true;

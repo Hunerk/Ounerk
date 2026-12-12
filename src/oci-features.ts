@@ -664,6 +664,39 @@ export async function notifyTelegram(env: FeatureEnv, text: string) {
   if (!r.ok || d.ok === false) throw new Error(d.description || "Telegram API " + r.status);
   return true;
 }
+const REGION_CITY: Record<string, string> = {
+  "ap-tokyo-1": "东京", "ap-osaka-1": "大阪", "ap-seoul-1": "首尔", "ap-chuncheon-1": "春川", "ap-singapore-1": "新加坡", "ap-singapore-2": "新加坡",
+  "ap-sydney-1": "悉尼", "ap-melbourne-1": "墨尔本", "ap-mumbai-1": "孟买", "ap-hyderabad-1": "海得拉巴", "ap-batam-1": "巴淡岛",
+  "us-ashburn-1": "阿什本", "us-phoenix-1": "凤凰城", "us-sanjose-1": "圣何塞", "us-chicago-1": "芝加哥",
+  "ca-toronto-1": "多伦多", "ca-montreal-1": "蒙特利尔",
+  "eu-frankfurt-1": "法兰克福", "eu-zurich-1": "苏黎世", "eu-amsterdam-1": "阿姆斯特丹", "eu-marseille-1": "马赛", "eu-paris-1": "巴黎",
+  "eu-milan-1": "米兰", "eu-stockholm-1": "斯德哥尔摩", "eu-madrid-1": "马德里", "uk-london-1": "伦敦", "uk-cardiff-1": "加的夫",
+  "me-dubai-1": "迪拜", "me-abudhabi-1": "阿布扎比", "me-jeddah-1": "吉达", "il-jerusalem-1": "耶路撒冷",
+  "sa-saopaulo-1": "圣保罗", "sa-vinhedo-1": "维涅杜", "sa-santiago-1": "圣地亚哥", "sa-bogota-1": "波哥大",
+  "mx-queretaro-1": "克雷塔罗", "af-johannesburg-1": "约翰内斯堡"
+};
+export function regionCityLabel(region: string): string {
+  const city = REGION_CITY[String(region || "").trim().toLowerCase()];
+  return city ? city + " " + region : region;
+}
+/** 抢机成功通知文案：包含实例名、类型、区域、公网 IP、登录方式与任务进度。 */
+export function buildLaunchSuccessNotice(o: {
+  name: string; shape: string; ocpus?: number; memoryInGBs?: number; region: string;
+  adName?: string; faultDomain?: string; ip?: string; password?: string; loginMethod?: string;
+  accountName?: string; count: number; target: number;
+}): string {
+  const lines = [
+    "🎉 Ounerk 抢机成功（" + o.count + "/" + o.target + (o.count >= o.target ? "，任务完成" : "") + "）",
+    "实例：" + o.name,
+    "类型：" + o.shape + (o.ocpus ? "（" + o.ocpus + " OCPU / " + (o.memoryInGBs || "-") + " GB）" : ""),
+    "区域：" + regionCityLabel(o.region) + (o.adName ? " · " + adShortName(o.adName) : "") + (o.faultDomain ? " · " + fdShortName(o.faultDomain) : ""),
+    "公网 IP：" + (o.ip || "获取中，稍后到面板实例页查看"),
+  ];
+  if (o.password) lines.push("登录：root 密码 " + o.password);
+  else if (o.loginMethod === "ssh") lines.push("登录：SSH 密钥");
+  if (o.accountName) lines.push("账号：" + o.accountName);
+  return lines.join("\n");
+}
 export function errText(x: any) { return x instanceof Error ? x.message : String(x); }
 export async function audit(env: FeatureEnv, action: string, id: string | null, detail: unknown) {
   await env.DB.prepare("INSERT INTO audit_logs(action,resource_id,detail,created_at) VALUES(?,?,?,?)")
@@ -676,6 +709,18 @@ async function getInstanceVnic(c: AccountConfig, iid: string) {
   const v = await signedRequest(c, "GET", "/20160918/vnics/" + encodeURIComponent(a.vnicId));
   if (!v.response.ok) throw new Error("读取 VNIC 失败：" + v.response.status);
   return JSON.parse(v.text);
+}
+/** 开机成功后轮询实例公网 IP（VNIC 附加与 IP 分配需要几十秒），超时返回空串。 */
+async function fetchInstancePublicIp(c: AccountConfig, instanceId: string, tries = 7, delayMs = 10000): Promise<string> {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const v = await getInstanceVnic(c, instanceId);
+      const ip = (v.vnic || v).publicIp;
+      if (ip) return ip;
+    } catch { /* VNIC 尚未附加，继续等 */ }
+    if (i < tries - 1) await sleepMs(delayMs);
+  }
+  return "";
 }
 function ipv4ToInt(ip: string): number | null {
   const p = ip.split(".");
@@ -696,7 +741,58 @@ function inCidrs(ip: string, cidrs?: string[]) {
     return (value & mask) >>> 0 === (n & mask) >>> 0;
   });
 }
-export async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reservedId?: string, cidrs?: string[]) {
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * 解析 OCI 官方 public_ip_ranges.json：regions[].cidrs[].cidr，只保留 tags 含 OCI 的网段
+ * （OSN/OBJECT_STORAGE 是 Oracle 服务网段，不会分配给实例，选了永远刷不到），去重排序。
+ */
+export function parseOciCidrs(d: any, region?: string): { region: string; cidr: string }[] {
+  const seen = new Set<string>();
+  const items: { region: string; cidr: string }[] = [];
+  for (const x of d?.regions || []) {
+    if (region && x.region !== region) continue;
+    for (const entry of x.cidrs ?? x.cidr ?? []) {
+      const cidr = typeof entry === "string" ? entry : entry?.cidr;
+      const tags: string[] = Array.isArray(entry?.tags) ? entry.tags : [];
+      if (!cidr || (tags.length && !tags.includes("OCI"))) continue;
+      const key = x.region + "|" + cidr;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ region: x.region, cidr });
+    }
+  }
+  return items.sort((a, b) => a.cidr.localeCompare(b.cidr, undefined, { numeric: true }));
+}
+/** 查询私网 IP 当前绑定的公网 IP（无绑定时 OCI 返回 404）。 */
+async function getPublicIpOfPrivateIp(c: AccountConfig, privateIpId: string) {
+  const x = await signedRequest(c, "POST", "/20160918/publicIps/actions/getByPrivateIpId", JSON.stringify({ privateIpId }));
+  if (x.response.status === 404) return null;
+  if (!x.response.ok) throw new Error("查询当前公网 IP 失败：" + ociErrorDetail(x));
+  return JSON.parse(x.text);
+}
+/**
+ * 解除私网 IP 现有的公网 IP 并等待解除完成：临时 IP 删除、预留 IP 解绑（不删除）。
+ * OCI 删除/解绑是异步的，不等解除完成就创建新 IP 会报 Conflict（already has a public IP assigned）。
+ */
+async function detachPublicIp(c: AccountConfig, privateIpId: string, keepId?: string) {
+  let errors = 0;
+  for (let i = 0; i < 20; i++) {
+    let cur: any;
+    try { cur = await getPublicIpOfPrivateIp(c, privateIpId); errors = 0; }
+    catch (e) { if (++errors >= 3) throw e; await sleepMs(3000); continue; }
+    if (!cur?.id || cur.id === keepId) return;
+    if (String(cur.lifetime).toUpperCase() === "RESERVED") {
+      await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(cur.id), JSON.stringify({ privateIpId: "" }));
+    } else {
+      await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(cur.id));
+    }
+    await sleepMs(3000);
+  }
+  const err = new Error("旧公网 IP 解除超时，请稍后重试");
+  (err as any).retryAtInterval = true;
+  throw err;
+}
+export async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string, reservedId?: string, cidrs?: string[], opts?: { maxTries?: number }) {
   const v = await getInstanceVnic(c, iid);
   const vnic = v.vnic || v;
   const privs = await listAll(c, "/20160918/privateIps?vnicId=" + encodeURIComponent(vnic.id));
@@ -707,23 +803,45 @@ export async function changeIPv4(env: FeatureEnv, c: AccountConfig, iid: string,
     if (!current.response.ok) throw new Error("读取预留 IP 失败：" + current.text.slice(0, 400));
     const existing = JSON.parse(current.text), ip = existing.ipAddress || "";
     if (!inCidrs(ip, cidrs)) throw new Error("预留 IPv4 不在指定 CIDR 范围内，未执行绑定");
-    const put = await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(reservedId), JSON.stringify({ privateIpId: priv.id }));
-    if (!put.response.ok) throw new Error("绑定预留 IP 失败：" + put.text.slice(0, 500));
-    return { ip, privateIpId: priv.id };
-  }
-  const old = await listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID));
-  for (const ip of old) {
-    if (ip.privateIpId === priv.id && String(ip.lifetime).toUpperCase() === "EPHEMERAL" && ip.id) {
-      await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(ip.id));
+    if (existing.privateIpId === priv.id) return { ip, privateIpId: priv.id, attempts: 0 };
+    await detachPublicIp(c, priv.id, reservedId);
+    for (let i = 0; i < 5; i++) {
+      const put = await signedRequest(c, "PUT", "/20160918/publicIps/" + encodeURIComponent(reservedId), JSON.stringify({ privateIpId: priv.id }));
+      if (put.response.ok) return { ip: JSON.parse(put.text).ipAddress || ip, privateIpId: priv.id, attempts: 1 };
+      if (put.response.status !== 409) throw new Error("绑定预留 IP 失败：" + put.text.slice(0, 500));
+      await sleepMs(3000);
+      await detachPublicIp(c, priv.id, reservedId);
     }
+    throw new Error("绑定预留 IP 失败：旧公网 IP 尚未解除完成，请稍后重试");
   }
-  const made = await signedRequest(c, "POST", "/20160918/publicIps", JSON.stringify({
-    compartmentId: c.compartmentOCID, lifetime: "EPHEMERAL", privateIpId: priv.id
-  }));
-  if (!made.response.ok) throw new Error("创建 IPv4 失败：" + made.text.slice(0, 500));
-  const item = JSON.parse(made.text);
-  if (!inCidrs(item.ipAddress || "", cidrs)) { if (item.id) await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(item.id)); throw new Error("新分配 IPv4 不在指定 CIDR 范围内，稍后重试"); }
-  return { ip: item.ipAddress || "", publicIpId: item.id, privateIpId: priv.id };
+  const maxTries = Math.max(1, opts?.maxTries ?? (cidrs?.length ? 8 : 1));
+  let lastIp = "";
+  for (let attempt = 1; attempt <= maxTries; attempt++) {
+    await detachPublicIp(c, priv.id);
+    let item: any = null;
+    for (let createTry = 0; createTry < 5 && !item; createTry++) {
+      const made = await signedRequest(c, "POST", "/20160918/publicIps", JSON.stringify({
+        compartmentId: c.compartmentOCID, lifetime: "EPHEMERAL", privateIpId: priv.id
+      }));
+      if (made.response.ok) { item = JSON.parse(made.text); break; }
+      // 旧 IP 解除未完全生效时的竞态 Conflict：等几秒再试；限流同样稍等重试。
+      if (made.response.status === 409 || made.response.status === 429) { await sleepMs(3000); continue; }
+      const err = new Error("创建 IPv4 失败（旧 IP 已解除，实例当前可能无公网 IP，请重试更换 IPv4）：" + made.text.slice(0, 500));
+      (err as any).retryAtInterval = true;
+      throw err;
+    }
+    if (!item) {
+      const err = new Error("创建 IPv4 多次冲突/限流，请稍后重试");
+      (err as any).retryAtInterval = true;
+      throw err;
+    }
+    lastIp = item.ipAddress || "";
+    if (inCidrs(lastIp, cidrs)) return { ip: lastIp, publicIpId: item.id, privateIpId: priv.id, attempts: attempt };
+    // 未命中目标 CIDR：下一轮循环会先解除这个 IP 再重新申请；最后一轮保留 IP，避免实例无公网 IP。
+  }
+  const err = new Error("已尝试 " + maxTries + " 次仍未刷到目标 CIDR，已保留当前 IP " + (lastIp || "无") + "，可稍后重试或用换 IP 任务持续刷");
+  (err as any).retryAtInterval = true;
+  throw err;
 }
 export async function changeIPv6(c: AccountConfig, iid: string, enable: boolean) {
   const v = await getInstanceVnic(c, iid);
@@ -737,6 +855,33 @@ export async function changeIPv6(c: AccountConfig, iid: string, enable: boolean)
   const made = await signedRequest(c, "POST", "/20160918/ipv6s", JSON.stringify({ vnicId: vnic.id }));
   if (!made.response.ok) throw new Error("分配 IPv6 失败：" + made.text.slice(0, 500));
   return { ipv6: [JSON.parse(made.text)] };
+}
+/**
+ * 清理实例已有的控制台连接并等待删除完成，返回被删连接 ID。
+ * OCI 同一实例只能有一个控制台连接，残留连接未删完就创建会报 409 IncorrectState
+ * （already exists or has not been terminated）；每次打开 VNC 都生成新密钥，旧连接也无法复用。
+ */
+export async function clearConsoleConnections(c: AccountConfig, instanceId: string): Promise<string[]> {
+  const q = "/20160918/instanceConsoleConnections?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&instanceId=" + encodeURIComponent(instanceId);
+  const list = async () => {
+    const x = await signedRequest(c, "GET", q);
+    if (!x.response.ok) throw new Error("查询控制台连接失败：OCI " + x.response.status + ": " + x.text.slice(0, 400));
+    return (JSON.parse(x.text) as any[]).filter((i) => i.lifecycleState !== "DELETED");
+  };
+  const existing = await list();
+  const deleted: string[] = [];
+  for (const conn of existing) {
+    const d = await signedRequest(c, "DELETE", "/20160918/instanceConsoleConnections/" + encodeURIComponent(conn.id));
+    if (!d.response.ok && d.response.status !== 404) throw new Error("删除旧控制台连接失败：OCI " + d.response.status + ": " + d.text.slice(0, 400));
+    deleted.push(conn.id);
+  }
+  for (let i = 0; i < 20 && deleted.length; i++) {
+    await sleepMs(3000);
+    const left = await list().catch(() => null);
+    if (left && !left.length) return deleted;
+  }
+  if (deleted.length) throw new Error("旧控制台连接删除超时，请稍后重试，或在「VNC / 串行控制台」页手动删除已有连接");
+  return deleted;
 }
 async function handleDns(env: FeatureEnv, req: Request, u: URL): Promise<Response | null> {
   const token = await secretGet(env, "cloudflare.api_token");
@@ -1224,9 +1369,17 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       if (action === "serial-console" && req.method === "POST") {
         const b = await req.json() as any;
         if (!b.publicKey) return fjson({ error: "创建串行控制台连接需要 SSH 公钥" }, 400);
-        const x = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({
+        // 先清理残留连接并等删除完成，否则 OCI 报 409 IncorrectState。
+        await clearConsoleConnections(c, String(b.instanceId || ""));
+        let x = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({
           compartmentId: c.compartmentOCID, instanceId: b.instanceId, publicKey: b.publicKey
         }));
+        if (x.response.status === 409) {
+          await clearConsoleConnections(c, String(b.instanceId || ""));
+          x = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({
+            compartmentId: c.compartmentOCID, instanceId: b.instanceId, publicKey: b.publicKey
+          }));
+        }
         if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
         return fjson({ item: JSON.parse(x.text) }, 201);
       }
@@ -1241,11 +1394,14 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
     }
     if (u.pathname === "/api/oci-cidrs" && req.method === "GET") {
       const region = u.searchParams.get("region") || "";
-      const r = await fetch("https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json", { cf: { cacheTtl: 3600, cacheEverything: true } } as any);
-      if (!r.ok) return fjson({ error: "获取 OCI 官方 IP 段失败：" + r.status }, 502);
-      const d = await r.json() as any;
-      const items = (d.regions || []).filter((x: any) => !region || x.region === region).flatMap((x: any) => (x.cidr ?? []).map((cidr: any) => ({ region: x.region, cidr: typeof cidr === "string" ? cidr : cidr.cidr })));
-      return fjson({ items });
+      try {
+        const r = await fetch("https://docs.oracle.com/iaas/tools/public_ip_ranges.json", { cf: { cacheTtl: 3600, cacheEverything: true } } as any);
+        if (!r.ok) return fjson({ error: "获取 OCI 官方 IP 段失败：" + r.status }, 502);
+        const d = await r.json() as any;
+        return fjson({ items: parseOciCidrs(d, region), updatedAt: d.last_updated_timestamp || "" });
+      } catch (e) {
+        return fjson({ error: "获取 OCI 官方 IP 段失败：" + errText(e) }, 502);
+      }
     }
     if (u.pathname === "/api/monitoring/rules" && req.method === "GET") {
       const r = await env.DB.prepare("SELECT * FROM monitoring_rules ORDER BY created_at DESC").all();
@@ -1722,6 +1878,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       if (!c) throw new Error("OCI 账号配置不存在");
       const p = JSON.parse(task.payload_json || "{}");
       let result: any = null;
+      let launchMeta: any = null;
       if (task.task_type === "launch") {
         // 尊重任务的可用域选择：指定单个 AD 时只试该 AD；__ALL__（或旧任务未指定）时按 AD 顺序轮询全部可用域。
         const ads = await resolveLaunchAds(env, c, p.availabilityDomain, p.subnetId);
@@ -1733,9 +1890,10 @@ export async function scheduledOciTasks(env: FeatureEnv) {
           capacityDetails.push(message);
         }, async (message) => { await writeTaskLog(env, task.id, task.account_id, "info", message); });
         result = launched.item;
+        launchMeta = launched;
         await writeTaskLog(env, task.id, task.account_id, "info", "可用域 " + adShortName(launched.adName) + (launched.faultDomain ? "·" + fdShortName(launched.faultDomain) : "") + " 开机请求成功" + (launched.priorCapacityFds?.length ? "（" + launched.priorCapacityFds.map((f: string) => fdShortName(f)).join("、") + "容量不足后改试成功）" : "") + (launched.specUsed ? "（规格阶梯抢到 " + launched.specUsed.ocpus + "C/" + launched.specUsed.memoryInGBs + "G，可用配置升降升到目标规格）" : ""));
       } else if (task.task_type === "change-ip") {
-        result = await changeIPv4(env, c, p.instanceId, p.reservedIpId, p.cidrList);
+        result = await changeIPv4(env, c, p.instanceId, p.reservedIpId, p.cidrList, { maxTries: 3 });
         if (p.dnsRecord) {
           const token = await secretGet(env, "cloudflare.api_token");
           if (token) await syncDnsFromWorker(token, p.dnsRecord, result.ip, p.zoneId, !!p.proxied);
@@ -1756,12 +1914,26 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       }
       const count = Number(task.success_count || 0) + 1;
       await writeTaskLog(env, task.id, task.account_id, "success", "任务执行成功", JSON.stringify(result));
-      if (task.task_type === "launch") await notifyTelegram(env, "Ounerk 开机成功：" + (result?.displayName || "") + "（" + (result?.shape || "") + "）").catch(() => false);
+      if (task.task_type === "launch") {
+        // 通知包含 IP/密码/区域/类型：公网 IP 需等 VNIC 附加后轮询获取（最多约 60 秒）。
+        const ip = result?.id ? await fetchInstancePublicIp(c, result.id).catch(() => "") : "";
+        let password = "";
+        try { password = p.rootPassword || (p.rootPasswordEnc ? await unseal(env, p.rootPasswordEnc.ciphertext, p.rootPasswordEnc.iv) : ""); } catch { /* 解密失败则不带密码 */ }
+        await notifyTelegram(env, buildLaunchSuccessNotice({
+          name: result?.displayName || "", shape: result?.shape || p.shape || "",
+          ocpus: result?.shapeConfig?.ocpus || launchMeta?.specUsed?.ocpus || p.ocpus,
+          memoryInGBs: result?.shapeConfig?.memoryInGBs || launchMeta?.specUsed?.memoryInGBs || p.memoryInGBs,
+          region: c.region, adName: launchMeta?.adName, faultDomain: launchMeta?.faultDomain,
+          ip, password, loginMethod: password ? "root" : p.sshPublicKey ? "ssh" : "",
+          accountName: c.name, count, target: Number(task.target_count || 1)
+        })).catch(() => false);
+      }
       if (task.task_type === "change-ip" && result?.ip) await notifyTelegram(env, "Ounerk 换 IP 成功：" + result.ip).catch(() => false);
       if (count >= Number(task.target_count || 1)) {
         await env.DB.prepare("UPDATE tasks SET status='completed',success_count=?,last_message=?,last_error=NULL,throttle_streak=0,locked_until=NULL,updated_at=? WHERE id=?")
           .bind(count, "任务完成", nowSec(), task.id).run();
-        await notifyTelegram(env, "Ounerk 任务完成：" + task.task_type + "（" + task.id + "）").catch(() => false);
+        // 抢机成功通知已包含进度与任务完成，不再重复发一条完成通知。
+        if (task.task_type !== "launch") await notifyTelegram(env, "Ounerk 任务完成：" + task.task_type + "（" + task.id + "）").catch(() => false);
       } else {
         // 固定速率排程：下次执行 = 本轮计划时间 + 间隔，不随执行耗时漂移。
         const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + Number(task.interval_sec || 60));
@@ -1783,8 +1955,9 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const throttled = !!(e as any)?.throttled || isThrottledError(message);
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
       // 容量不足与 429 都按用户间隔 ±10% 抖动重试（429 归类为可重试、等下一周期，不额外退避）；其他失败 10–12 分钟。
+      // 换 IP 未命中 CIDR 等标记 retryAtInterval 的失败也按任务间隔重试（刷 IP 本就靠间隔循环）。
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
-      const backoff = retryDelaySec(capacity ? "capacity" : throttled ? "throttled" : "other", interval, streak);
+      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak);
       // 容量详情与重试秒数合并成一条日志；限流/其他错误若此前已有故障域容量失败，前置详情保留上下文。任务 last_error 仍保留完整详情。
       const logMessage = capacity && capacityDetails.length
         ? composeCapacityRetryLog(capacityDetails, backoff)

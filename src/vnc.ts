@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Client, ClientChannel } from "ssh2";
-import { audit, fjson, hexid, nowSec, readAccount, seal, signedRequest, unseal } from "./oci-features";
+import { audit, clearConsoleConnections, fjson, hexid, nowSec, readAccount, seal, signedRequest, unseal } from "./oci-features";
 import type { SshEnv } from "./ssh";
 import { generateRsaKeypair } from "./keys";
 import { describeSshError, forwardOut, sshConnect } from "./tunnel";
@@ -69,8 +69,21 @@ export async function handleVnc(req: Request, env: SshEnv, u: URL): Promise<Resp
       if (!/^ocid1\.instance\./.test(String(b.instanceId || ""))) return fjson({ error: "实例 OCID 无效" }, 400);
       const kind = b.kind === "serial" ? "serial" : "vnc";
       const { privatePem, publicOpenSsh } = await generateRsaKeypair();
-      const made = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({ instanceId: b.instanceId, publicKey: publicOpenSsh }));
-      if (!made.response.ok) return fjson({ error: "OCI " + made.response.status + ": " + made.text.slice(0, 600) }, 502);
+      // 先清理残留控制台连接并等删除完成：同一实例只能有一个连接，残留未删完创建会报
+      // 409 IncorrectState（already exists or has not been terminated）；旧连接绑的是旧密钥也无法复用。
+      const clearStale = async () => {
+        const cleared = await clearConsoleConnections(c, b.instanceId);
+        for (const cid of cleared) await env.DB.prepare("DELETE FROM vnc_sessions WHERE connection_id=?").bind(cid).run();
+      };
+      await clearStale();
+      let made = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({ instanceId: b.instanceId, publicKey: publicOpenSsh }));
+      if (made.response.status === 409) {
+        await clearStale();
+        made = await signedRequest(c, "POST", "/20160918/instanceConsoleConnections", JSON.stringify({ instanceId: b.instanceId, publicKey: publicOpenSsh }));
+      }
+      if (!made.response.ok) return fjson({ error: made.response.status === 409
+        ? "OCI 仍拒绝创建控制台连接（残留连接未删完），请稍后重试，或在「VNC / 串行控制台」页手动删除已有连接。原始错误：" + made.text.slice(0, 400)
+        : "OCI " + made.response.status + ": " + made.text.slice(0, 600) }, 502);
       const created = JSON.parse(made.text);
       const active = await pollActive(c, created.id);
       const sealed = await seal(env, privatePem);

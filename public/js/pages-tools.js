@@ -114,7 +114,7 @@ export async function consolePage(box) {
     const [ov, cons] = await Promise.all([api(acc() + "/overview"), api("/api/vnc/console-connections?accountId=" + store.accountId).catch(() => ({ items: [] }))]);
     const pre = hashParam("i");
     const start = async (inst, kind) => {
-      toast("正在创建控制台连接（约 10–30 秒）…");
+      toast("正在创建控制台连接（约 10–60 秒）…");
       const r = await api("/api/vnc/start", "POST", { accountId: store.accountId, instanceId: inst.id, kind });
       if (kind === "serial") openTerminal("串行控制台 — " + inst.displayName, (c, rw) => "/api/vnc/ws?session=" + r.sessionId + "&cols=" + c + "&rows=" + rw);
       else openVnc(r.sessionId, "VNC — " + inst.displayName);
