@@ -515,14 +515,16 @@ export async function resolveFreshImage(env: FeatureEnv, c: AccountConfig, p: an
 /**
  * 盲探轮换选择：不查容量报告（报告只是查询时刻快照、不预留容量，实测报告无容量后
  * 约一分钟盲探即成功，查报告反而漏容量），每轮直接发一次开机请求。
- * 故障域按 1→2→3 轮换；规格阶梯开启时规格逐轮轮换（大→小），故障域在走完一轮规格后进一位，
+ * 故障域按 1→2→3 逐轮轮换；规格阶梯开启时规格每走完一圈故障域换一档（大→小），
  * 保证每个「故障域×规格」组合都会试到。payload 指定故障域时只试该域，规格仍轮换。
  */
 export function blindRotation(attemptCount: number, ladder: LadderSpec[], fixedFd?: string) {
   const n = Math.max(1, ladder.length);
-  const a = ((attemptCount % (3 * n)) + 3 * n) % (3 * n);
-  const specIndex = fixedFd ? ((attemptCount % n) + n) % n : a % n;
-  const faultDomain = fixedFd || (FAULT_DOMAINS[Math.floor(a / n) % 3] as string);
+  const k = Math.max(0, Math.floor(attemptCount));
+  // 故障域每轮换一个（1→2→3→1…）；规格每走完一圈三个故障域才换下一档，
+  // 这样每 3×n 轮仍覆盖全部「故障域×规格」组合，且相邻两轮不会重复同一个故障域。
+  const specIndex = fixedFd ? k % n : Math.floor(k / 3) % n;
+  const faultDomain = fixedFd || (FAULT_DOMAINS[k % 3] as string);
   const picked = ladder[specIndex];
   const spec = picked && !picked.omitConfig ? { ocpus: picked.ocpus, memoryInGBs: picked.memoryInGBs } : undefined;
   return { faultDomain, spec, specUsed: specIndex > 0 ? spec : undefined };
