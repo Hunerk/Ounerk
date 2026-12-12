@@ -287,6 +287,27 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
   }
   return 600 + randInt(121);
 }
+/**
+ * 限流自适应间隔（租户级，参照 oci-helper 撞 429 拉长间隔的思路，但不翻倍）：
+ * 实测日志（2026-12-12，间隔约 90 秒）13 轮里 5 轮 429、8 轮真正探到容量，
+ * 说明 OCI 开机令牌补充约 130 秒一个、按 90 秒盲探必然三成轮次撞限流且探不到容量。
+ * 撞 429 后把有效间隔抬到 135 秒（再撞每次 +15，上限 180），每轮成功探到容量（500/成功）
+ * 后回落 2 秒，逐步探回用户设定间隔；有效间隔 = max(用户间隔, 自适应间隔)。
+ * 这样 429 大幅减少，有效探容量轮次反而比硬扛 90 秒更多。
+ */
+export function nextLaunchPacing(current: number, throttled: boolean): number {
+  if (throttled) return current > 0 ? Math.min(180, current + 15) : 135;
+  return current > 0 ? Math.max(0, current - 2) : 0;
+}
+const pacingKey = (c: AccountConfig) => "tenant:" + c.tenancyOCID + ":launch_pacing_sec";
+async function launchPacingSec(env: FeatureEnv, c: AccountConfig): Promise<number> {
+  return Number(await launchCacheGet(env, pacingKey(c)) || 0);
+}
+async function updateLaunchPacing(env: FeatureEnv, c: AccountConfig, throttled: boolean) {
+  const cur = await launchPacingSec(env, c);
+  const next = nextLaunchPacing(cur, throttled);
+  if (next !== cur) await launchCacheSet(env, pacingKey(c), String(next), 24 * 3600);
+}
 /* ------------------------------------------------------------ 开机闸门与单次尝试 */
 async function lastLaunchAt(env: FeatureEnv, c: AccountConfig): Promise<number> {
   return Number(await launchCacheGet(env, "tenant:" + c.tenancyOCID + ":last_launch_at") || 0);
@@ -312,6 +333,7 @@ async function tryLaunchOnce(env: FeatureEnv, c: AccountConfig, p: any, fallback
   const body = await buildLaunchBody(env, c, { ...p, availabilityDomain: adName, faultDomain: fd, displayName: baseName.slice(0, 95) + "-" + randSuffix(), ...(spec ? { ocpus: spec.ocpus, memoryInGBs: spec.memoryInGBs } : {}) }, fallbackName);
   const x = await signedRequest(c, "POST", "/20160918/instances", JSON.stringify(body));
   await markLaunchSent(env, c);
+  await updateLaunchPacing(env, c, x.response.status === 429);
   if (x.response.ok) return { ok: true as const, item: JSON.parse(x.text) };
   const message = adShortName(adName) + (fd ? "·" + fdShortName(fd) : "") + "：" + ociErrorDetail(x);
   // 429 限流：立即中止本轮（不再试剩余故障域/可用域火上浇油），归类为可重试、等下一周期。
@@ -1825,7 +1847,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         if (task.task_type !== "launch") await notifyTelegram(env, "Ounerk 任务完成：" + task.task_type + "（" + task.id + "）").catch(() => false);
       } else {
         // 固定速率排程：下次执行 = 本轮计划时间 + 间隔，不随执行耗时漂移。
-        const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + Number(task.interval_sec || 60));
+        const pacing = task.task_type === "launch" ? await launchPacingSec(env, c) : 0;
+        const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + Math.max(Number(task.interval_sec || 60), pacing));
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?")
           .bind(count, nextAt, "本轮成功", nowSec(), task.id).run();
       }
@@ -1838,10 +1861,15 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         continue;
       }
       const message = errText(e);
-      const attempts = Number(task.attempt_count || 0) + 1;
-      const interval = Math.max(30, Number(task.interval_sec || 60));
       const capacity = !!(e as any)?.capacity || /capacity|outofhost|insufficientcapacity|out of host|容量不足|无容量/i.test(message);
       const throttled = !!(e as any)?.throttled || isThrottledError(message);
+      // 429 轮次根本没探到容量：不计尝试次数、不推进故障域/规格轮换，下一轮重试同一组合。
+      const attempts = Number(task.attempt_count || 0) + (throttled && task.task_type === "launch" ? 0 : 1);
+      let interval = Math.max(30, Number(task.interval_sec || 60));
+      if (task.task_type === "launch" && (capacity || throttled)) {
+        const acct = await readAccount(env, task.account_id).catch(() => null);
+        if (acct) interval = Math.max(interval, await launchPacingSec(env, acct));
+      }
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
       // 容量不足与 429 都按用户间隔 ±10% 抖动重试（429 归类为可重试、等下一周期，不额外退避）；其他失败 10–12 分钟。
       // 换 IP 未命中 CIDR 等标记 retryAtInterval 的失败也按任务间隔重试（刷 IP 本就靠间隔循环）。
@@ -1852,8 +1880,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         ? composeCapacityRetryLog(capacityDetails, backoff)
         : capacity && (e as any)?.capacityDetailLogged
           ? "本轮尝试的可用域均容量不足，" + backoff + " 秒后自动重试"
-          : (capacityDetails.length ? capacityDetails.join("；") + "；" : "") + message + (throttled && streak > 1 ? "（连续限流第 " + streak + " 次，" + backoff + " 秒后重试）" : "");
-      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
+          : (capacityDetails.length ? capacityDetails.join("；") + "；" : "") + message + (throttled ? "，" + backoff + " 秒后自动重试" + (streak > 1 ? "（连续限流第 " + streak + " 次）" : "") : "");
+      await writeTaskLog(env, task.id, task.account_id, capacity || throttled ? "warn" : "error", logMessage);
       // 固定速率排程：下次执行 = 本轮计划时间 + 本轮间隔，不随执行耗时漂移。
       const nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?")

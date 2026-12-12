@@ -4,12 +4,84 @@ const csrf = () => { const m = document.cookie.match(/(?:^|; )ounerk_csrf=([^;]+
 const wsUrl = (path) => (location.protocol === "https:" ? "wss://" : "ws://") + location.host + path;
 const hashParam = (k) => new URLSearchParams((location.hash.split("?")[1] || "")).get(k);
 
+/* ============================================================== 粘贴发送框（VNC / 终端共用，参照 oci-start 发送文本） */
+/** 文本 → RFB keysym 序列：换行=回车、Tab/Esc/退格/Del 用功能键 keysym，其余按 Unicode keysym。含控制字符返回 null。 */
+function textToKeysyms(text) {
+  const out = []; let afterCr = false;
+  for (const ch of text) {
+    const p = ch.codePointAt(0);
+    if (p === 10 && afterCr) { afterCr = false; continue; }
+    afterCr = p === 13;
+    if (p === 10 || p === 13) out.push(0xff0d);
+    else if (p === 9) out.push(0xff09);
+    else if (p === 8) out.push(0xff08);
+    else if (p === 27) out.push(0xff1b);
+    else if (p === 127) out.push(0xffff);
+    else if (p < 32 || (p >= 0xd800 && p <= 0xdfff)) return null;
+    else out.push(p <= 0xff ? p : 0x01000000 + p);
+  }
+  return out;
+}
+
+/**
+ * 右上角粘贴发送框：粘贴长命令/多行脚本后一键发送，免逐字敲。
+ * onSend(text, {enter, onProgress}) 返回 Promise<boolean>（是否完整发送）；cancelRef.current 可被设为取消函数。
+ */
+function pasteSendBar(onSend, cancelRef) {
+  const ta = h("textarea", { class: "send-ta", rows: 2, spellcheck: "false", placeholder: "粘贴要发送的命令 / 文本（多行逐行执行，Ctrl+Enter 发送）" });
+  const enterChk = h("input", { type: "checkbox", checked: true });
+  const info = h("span", { class: "muted small" });
+  let sending = false;
+  const sendBtn = h("button", { class: "btn sm pri", onclick: () => (sending ? cancelRef.current?.() : doSend()) }, "发送");
+  const sync = () => { info.textContent = sending ? info.textContent : (ta.value ? ta.value.length + " 字" : ""); sendBtn.textContent = sending ? "停止发送" : "发送"; sendBtn.classList.toggle("dan", sending); sendBtn.classList.toggle("pri", !sending); };
+  ta.addEventListener("input", sync);
+  ta.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); if (!sending) doSend(); } });
+  async function doSend() {
+    const text = ta.value;
+    if (!text) { toast("先粘贴要发送的内容", "err"); ta.focus(); return; }
+    sending = true; sync();
+    try {
+      const ok = await onSend(text, { enter: enterChk.checked, onProgress: (done, total) => { info.textContent = "发送中 " + done + "/" + total; } });
+      info.textContent = ok ? "已发送 " + text.length + " 字" : "发送已中断，请核对画面后再发";
+      if (ok) toast("已发送到远程画面", "ok");
+    } catch (e) { info.textContent = ""; toast("发送失败：" + (e?.message || e), "err"); }
+    finally { sending = false; cancelRef.current = null; sync(); }
+  }
+  const bar = h("div", { class: "sendbar" }, ta,
+    h("div", { class: "sendbar-side" },
+      h("div", { class: "row" }, sendBtn,
+        h("button", { class: "btn sm", title: "从本机剪贴板读入到框内", onclick: async () => { try { ta.value = await navigator.clipboard.readText(); sync(); ta.focus(); } catch { toast("浏览器不让读剪贴板，请在框内按 Ctrl+V 粘贴", "err"); ta.focus(); } } }, "粘贴"),
+        h("button", { class: "btn sm", onclick: () => { ta.value = ""; sync(); ta.focus(); } }, "清空")),
+      h("label", { class: "small muted sendbar-enter" }, enterChk, " 发送后按回车"),
+      info));
+  return bar;
+}
+
 /* ============================================================== 通用终端（SSH / 串行控制台） */
 function openTerminal(title, buildPath) {
   const el = h("div", { class: "term" });
   let ws, ro, ping, term;
-  const closeAll = () => { clearInterval(ping); try { ro?.disconnect(); } catch { /* */ } try { ws?.close(); } catch { /* */ } try { term?.dispose(); } catch { /* */ } };
-  modal({ title, size: "full", body: el, onClose: closeAll });
+  const closeAll = () => { cancelRef.current?.(); clearInterval(ping); try { ro?.disconnect(); } catch { /* */ } try { ws?.close(); } catch { /* */ } try { term?.dispose(); } catch { /* */ } };
+  const cancelRef = { current: null };
+  const sendText = (text, { enter, onProgress }) => new Promise((resolve) => {
+    if (ws?.readyState !== 1) return resolve(false);
+    const data = text.replace(/\r\n|\r|\n/g, "\r") + (enter && !text.endsWith("\n") && !text.endsWith("\r") ? "\r" : "");
+    let off = 0, stopped = false;
+    cancelRef.current = () => { stopped = true; };
+    const step = () => {
+      if (stopped || ws?.readyState !== 1) return resolve(false);
+      const chunk = data.slice(off, off + 8192); off += chunk.length;
+      ws.send(new TextEncoder().encode(chunk));
+      onProgress(Math.min(off, text.length), text.length);
+      if (off >= data.length) { term?.focus(); resolve(true); } else setTimeout(step, 30);
+    };
+    step();
+  });
+  const quick = (label, seq) => h("button", { class: "btn sm", onclick: () => { if (ws?.readyState === 1) ws.send(new TextEncoder().encode(seq)); term?.focus(); } }, label);
+  const bar = h("div", { class: "row", style: "margin-bottom:8px;align-items:flex-start" },
+    h("div", { class: "row" }, quick("Esc", "\x1b"), quick("Tab", "\t"), quick("Ctrl+C", "\x03"), quick("Ctrl+D", "\x04"), quick("Ctrl+L", "\x0c")),
+    pasteSendBar(sendText, cancelRef));
+  modal({ title, size: "full", body: h("div", null, bar, el), onClose: closeAll });
   term = new window.Terminal({ cursorBlink: true, fontSize: 14, scrollback: 5000, fontFamily: "ui-monospace,Menlo,Consolas,monospace", theme: { background: "#0b0e14" } });
   const fit = new window.FitAddon.FitAddon(); term.loadAddon(fit); term.open(el);
   try { fit.fit(); } catch { /* */ }
@@ -92,18 +164,44 @@ export async function ssh(box) {
 
 /* ============================================================== VNC / 串行控制台 */
 async function openVnc(sessionId, title, onClose) {
-  const screen = h("div", { class: "vnc" }); let rfb;
+  const screen = h("div", { class: "vnc" }); let rfb, connected = false;
   const status = h("span", { class: "muted small" }, "连接中…");
-  const bar = h("div", { class: "row", style: "margin-bottom:8px" }, status,
-    h("button", { class: "btn sm", onclick: () => rfb?.sendCtrlAltDel() }, "Ctrl+Alt+Del"),
-    h("button", { class: "btn sm", onclick: () => screen.requestFullscreen?.() }, "全屏"));
-  modal({ title, size: "full", body: h("div", null, bar, screen), onClose: () => { try { rfb?.disconnect(); } catch { /* */ } onClose && onClose(); } });
+  const cancelRef = { current: null };
+  const sendText = (text, { enter, onProgress }) => new Promise((resolve, reject) => {
+    if (!rfb || !connected) return reject(new Error("VNC 尚未连接"));
+    const keysyms = textToKeysyms(text + (enter && !text.endsWith("\n") && !text.endsWith("\r") ? "\n" : ""));
+    if (!keysyms) return reject(new Error("文本含无法发送的控制字符"));
+    let off = 0, stopped = false;
+    cancelRef.current = () => { stopped = true; };
+    const step = () => {
+      if (stopped || !connected) return resolve(false);
+      try {
+        const end = Math.min(off + 120, keysyms.length);
+        while (off < end) { const k = keysyms[off++]; try { rfb.sendKey(k, undefined, true); } finally { rfb.sendKey(k, undefined, false); } }
+      } catch (e) { return reject(e); }
+      onProgress(off, keysyms.length);
+      if (off >= keysyms.length) { rfb.focus?.(); resolve(true); } else setTimeout(step, 16);
+    };
+    step();
+  });
+  const keyBtn = (label, fn) => h("button", { class: "btn sm", onclick: () => { if (rfb && connected) { fn(); rfb.focus?.(); } } }, label);
+  const ctrlKey = (keysym) => () => { rfb.sendKey(0xffe3, undefined, true); try { rfb.sendKey(keysym, undefined, true); rfb.sendKey(keysym, undefined, false); } finally { rfb.sendKey(0xffe3, undefined, false); } };
+  const bar = h("div", { class: "row", style: "margin-bottom:8px;align-items:flex-start" },
+    h("div", { class: "row" }, status,
+      keyBtn("Esc", () => { rfb.sendKey(0xff1b, undefined, true); rfb.sendKey(0xff1b, undefined, false); }),
+      keyBtn("Tab", () => { rfb.sendKey(0xff09, undefined, true); rfb.sendKey(0xff09, undefined, false); }),
+      keyBtn("Ctrl+C", ctrlKey(0x63)),
+      h("button", { class: "btn sm", onclick: () => rfb?.sendCtrlAltDel() }, "Ctrl+Alt+Del"),
+      h("button", { class: "btn sm", onclick: () => screen.requestFullscreen?.() }, "全屏")),
+    pasteSendBar(sendText, cancelRef));
+  modal({ title, size: "full", body: h("div", null, bar, screen), onClose: () => { cancelRef.current?.(); try { rfb?.disconnect(); } catch { /* */ } onClose && onClose(); } });
   try {
     const { default: RFB } = await import("/vendor/novnc/core/rfb.js");
     rfb = new RFB(screen, wsUrl("/api/vnc/ws?session=" + encodeURIComponent(sessionId)), { wsProtocols: ["binary"] });
     rfb.scaleViewport = true; rfb.resizeSession = false;
-    rfb.addEventListener("connect", () => { status.textContent = "已连接"; });
-    rfb.addEventListener("disconnect", (e) => { status.textContent = e.detail.clean ? "已断开" : "连接中断（可能会话已过期或实例未就绪）"; });
+    rfb.addEventListener("connect", () => { connected = true; status.textContent = "已连接"; });
+    rfb.addEventListener("disconnect", (e) => { connected = false; status.textContent = e.detail.clean ? "已断开" : "连接中断（可能会话已过期或实例未就绪）"; });
+    rfb.addEventListener("clipboard", (e) => { const t = e.detail?.text; if (t) navigator.clipboard?.writeText(t).then(() => toast("远程剪贴板已复制到本机", "ok")).catch(() => { /* */ }); });
     rfb.addEventListener("credentialsrequired", async () => { const v = await formDialog("VNC 密码", [{ name: "p", label: "密码", type: "password" }]); rfb.sendCredentials({ password: v?.p || "" }); });
   } catch (e) { status.textContent = "加载 noVNC 失败：" + e.message; }
 }
