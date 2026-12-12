@@ -21,12 +21,11 @@ export async function network(box) {
         { title: "", render: (s) => h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => rules(s.id) }, "规则"), h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("放行该安全列表的全部入站端口（0.0.0.0/0 与 ::/0，所有协议）？\n仅建议在已有主机防火墙时使用。", { label: "放行所有" })) { const r = await api(acc() + "/security-lists/" + s.id + "/open-all", "POST", { confirm: true }); toast(r.changed ? "已放行所有端口" : "已是全开状态", "ok"); load(); } }) }, "一键放行所有端口")) }], d.securityLists));
   };
   const CIDR_RE = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/;
-  const addVcn = async () => { const v = await formDialog("创建 VCN", [{ name: "displayName", label: "名称", required: true, value: "ounerk-vcn" }, { name: "cidrBlock", label: "CIDR", value: "10.0.0.0/16", required: true, placeholder: "10.0.0.0/16", hint: "需与现有 VCN 不重叠", pattern: CIDR_RE, patternMsg: "CIDR 格式不正确，如 10.0.0.0/16" }, { name: "dnsLabel", label: "DNS 标签（可空）", placeholder: "可选", hint: "字母开头、仅字母数字、最多 15 位" }], { submit: "创建" }); if (v) { await api(acc() + "/vcns", "POST", v); toast("已创建", "ok"); load(); } };
+  const addVcn = async () => { await formDialog("创建 VCN", [{ name: "displayName", label: "名称", required: true, value: "ounerk-vcn" }, { name: "cidrBlock", label: "CIDR", value: "10.0.0.0/16", required: true, placeholder: "10.0.0.0/16", hint: "需与现有 VCN 不重叠", pattern: CIDR_RE, patternMsg: "CIDR 格式不正确，如 10.0.0.0/16" }, { name: "dnsLabel", label: "DNS 标签（可空）", placeholder: "可选", hint: "字母开头、仅字母数字、最多 15 位" }], { submit: "创建", onSubmit: async (v) => { await api(acc() + "/vcns", "POST", v); toast("已创建", "ok"); load(); } }); };
   const addSubnet = async () => {
     const d = await api(acc() + "/network");
     if (!d.vcns.length) return toast("没有 VCN，请先创建 VCN", "err");
-    const v = await formDialog("创建子网", [{ name: "vcnId", label: "VCN", type: "select", required: true, options: d.vcns.map((x) => [x.id, x.displayName]) }, { name: "displayName", label: "名称", required: true, value: "ounerk-subnet" }, { name: "cidrBlock", label: "CIDR", value: "10.0.0.0/24", required: true, placeholder: "10.0.0.0/24", hint: "需在所属 VCN 的 CIDR 范围内且不与已有子网重叠", pattern: CIDR_RE, patternMsg: "CIDR 格式不正确，如 10.0.0.0/24" }, { name: "prohibit", label: "私有子网（禁止公网 IP）", type: "checkbox", full: true }], { submit: "创建" });
-    if (!v) return; await api(acc() + "/subnets", "POST", { vcnId: v.vcnId, displayName: v.displayName, cidrBlock: v.cidrBlock, prohibitPublicIpOnVnic: v.prohibit }); toast("已创建", "ok"); load();
+    await formDialog("创建子网", [{ name: "vcnId", label: "VCN", type: "select", required: true, options: d.vcns.map((x) => [x.id, x.displayName]) }, { name: "displayName", label: "名称", required: true, value: "ounerk-subnet" }, { name: "cidrBlock", label: "CIDR", value: "10.0.0.0/24", required: true, placeholder: "10.0.0.0/24", hint: "需在所属 VCN 的 CIDR 范围内且不与已有子网重叠", pattern: CIDR_RE, patternMsg: "CIDR 格式不正确，如 10.0.0.0/24" }, { name: "prohibit", label: "私有子网（禁止公网 IP）", type: "checkbox", full: true }], { submit: "创建", onSubmit: async (v) => { await api(acc() + "/subnets", "POST", { vcnId: v.vcnId, displayName: v.displayName, cidrBlock: v.cidrBlock, prohibitPublicIpOnVnic: v.prohibit }); toast("已创建", "ok"); load(); } });
   };
   const PROTO = { all: "全部", "6": "TCP", "17": "UDP", "1": "ICMP", "58": "ICMPv6" };
   const rules = async (id) => {
@@ -76,10 +75,9 @@ export async function storage(box) {
     const inst = Object.fromEntries(ov.items.map((i) => [i.id, i]));
     const att = (id, key) => d.attachments.find((a) => a[key] === id && a.lifecycleState !== "DETACHED");
     const resize = async (r, boot) => {
-      const v = await formDialog("调整" + (boot ? "启动卷" : "块存储卷") + "「" + r.displayName + "」", [
+      await formDialog("调整" + (boot ? "启动卷" : "块存储卷") + "「" + r.displayName + "」", [
         { name: "sizeInGBs", label: "新容量 GB", type: "number", value: r.sizeInGBs, min: r.sizeInGBs, hint: "只能增大（当前 " + r.sizeInGBs + " GB）；启动卷调整后需在系统内扩展分区" },
-        { name: "vpusPerGB", label: "性能 VPU/GB", type: "number", value: r.vpusPerGB, min: 0, max: 120, hint: "0 极低成本 / 10 均衡 / 20 高性能 / 30–120 超高性能" }], { submit: "保存" });
-      if (!v) return; await api(acc() + "/" + (boot ? "boot-volumes/" : "volumes/") + r.id, "PATCH", v); toast("已提交", "ok"); load();
+        { name: "vpusPerGB", label: "性能 VPU/GB", type: "number", value: r.vpusPerGB, min: 0, max: 120, hint: "0 极低成本 / 10 均衡 / 20 高性能 / 30–120 超高性能" }], { submit: "保存", onSubmit: async (v) => { await api(acc() + "/" + (boot ? "boot-volumes/" : "volumes/") + r.id, "PATCH", v); toast("已提交", "ok"); load(); } });
     };
     const del = async (r, boot) => { if (await confirmBox("删除" + (boot ? "启动卷" : "块存储卷") + "「" + r.displayName + "」？数据不可恢复。")) { await api(acc() + "/" + (boot ? "boot-volumes/" : "volumes/") + r.id + "?confirm=true", "DELETE"); toast("已提交", "ok"); load(); } };
     mount(box, h("h1", null, "存储卷", h("button", { class: "btn", onclick: load }, "刷新")),
@@ -94,10 +92,9 @@ export async function storage(box) {
           a ? h("button", { class: "btn sm", onclick: act(async () => { if (await confirmBox("分离该卷？请先在系统内卸载。")) { await api(acc() + "/volume-attachments?attachmentId=" + encodeURIComponent(a.id), "DELETE"); toast("已提交", "ok"); load(); } }) }, "分离")
             : h("button", { class: "btn sm", onclick: act(async () => {
               if (!ov.items.length) return toast("没有可用实例", "err");
-              const v = await formDialog("挂载「" + r.displayName + "」到实例", [
+              await formDialog("挂载「" + r.displayName + "」到实例", [
                 { name: "instanceId", label: "实例", type: "select", required: true, options: ov.items.map((i) => [i.id, i.displayName]) },
-                { name: "type", label: "类型", type: "select", options: [["iscsi", "iSCSI"], ["paravirtualized", "半虚拟化"]], hint: "iSCSI 需在系统内配置挂载；半虚拟化免配置" }], { submit: "挂载" });
-              if (v) { await api(acc() + "/volume-attachments", "POST", { ...v, volumeId: r.id }); toast("已提交挂载", "ok"); load(); }
+                { name: "type", label: "类型", type: "select", options: [["iscsi", "iSCSI"], ["paravirtualized", "半虚拟化"]], hint: "iSCSI 需在系统内配置挂载；半虚拟化免配置" }], { submit: "挂载", onSubmit: async (v) => { await api(acc() + "/volume-attachments", "POST", { ...v, volumeId: r.id }); toast("已提交挂载", "ok"); load(); } });
             }) }, "挂载"),
           h("button", { class: "btn sm", onclick: act(() => resize(r, false)) }, "调整"), h("button", { class: "btn sm dan", onclick: act(() => del(r, false)) }, "删除")); } }], d.volumes, { empty: "没有块存储卷" }));
   };
@@ -110,7 +107,7 @@ export async function reservedIps(box) {
   const load = async () => {
     const [d, ov] = await Promise.all([api(acc() + "/reserved-ips"), api(acc() + "/overview").catch(() => ({ items: [] }))]);
     const items = d.items.filter((i) => String(i.lifetime).toUpperCase() === "RESERVED");
-    mount(box, h("h1", null, "预留 IP", h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("创建预留 IPv4", [{ name: "displayName", label: "名称", value: "ounerk-reserved", hint: "未绑定的预留 IP 可能产生费用" }], { submit: "创建" }); if (v) { const r = await api(acc() + "/reserved-ips", "POST", v); toast("已创建 " + r.item.ipAddress, "ok"); load(); } }) }, "＋ 创建")),
+    mount(box, h("h1", null, "预留 IP", h("button", { class: "btn pri", onclick: act(async () => { await formDialog("创建预留 IPv4", [{ name: "displayName", label: "名称", value: "ounerk-reserved", hint: "未绑定的预留 IP 可能产生费用" }], { submit: "创建", onSubmit: async (v) => { const r = await api(acc() + "/reserved-ips", "POST", v); toast("已创建 " + r.item.ipAddress, "ok"); load(); } }); }) }, "＋ 创建")),
       h("p", { class: "muted small" }, "预留 IP 在账号内独立存在，可绑定到实例的主 VNIC；配合「换 IP」可保留满意的 IP。未绑定的预留 IP 可能产生费用。"),
       table([{ title: "IP", render: (r) => copyable(r.ipAddress) }, { title: "名称", key: "displayName" }, { title: "状态", render: (r) => stateBadge(r.lifecycleState) }, { title: "绑定", render: (r) => r.privateIpId ? badge("已绑定", "ok") : badge("空闲", "warn") },
         { title: "", render: (r) => h("div", { class: "row" },
@@ -173,18 +170,18 @@ export async function tenant(box) {
   const load = async () => {
     const d = await api(acc() + "/tenant");
     mount(box, h("h1", null, "租户 / IAM", h("button", { class: "btn pri", onclick: act(async () => {
-      const v = await formDialog("新增管理员用户", [
+      await formDialog("新增管理员用户", [
         { name: "name", label: "用户名", required: true, full: true, placeholder: "例如 admin02", hint: "OCI 控制台登录名，创建后不可修改" },
         { name: "email", label: "邮箱", required: true, full: true, placeholder: "admin02@example.com", hint: "租户内必须唯一" },
         { name: "description", label: "描述", full: true, placeholder: "可选" },
         { name: "admin", label: "加入 Administrators 管理员组（拥有租户全部权限）；不勾选则只创建普通用户", type: "checkbox", value: true, full: true },
         { type: "note", label: "这里创建的是 OCI IAM 用户（用于登录控制台），不会为本工具生成 API Key；新用户首次登录需按 OCI 提示设置密码。" }
-      ], { submit: "创建用户", size: "narrow" });
-      if (!v) return;
-      const r = await api(acc() + "/iam/users", "POST", v);
-      if (r.adminError) toast("用户已创建，但加入 Administrators 组失败：" + r.adminError, "err");
-      else toast(r.admin ? "已创建并加入 Administrators 组" : "已创建普通用户", "ok");
-      load();
+      ], { submit: "创建用户", size: "narrow", onSubmit: async (v) => {
+        const r = await api(acc() + "/iam/users", "POST", v);
+        if (r.adminError) toast("用户已创建，但加入 Administrators 组失败：" + r.adminError, "err");
+        else toast(r.admin ? "已创建并加入 Administrators 组" : "已创建普通用户", "ok");
+        load();
+      } });
     }) }, "＋ 用户")),
       d.errors?.length ? h("div", { class: "note-box", style: "background:color-mix(in srgb,var(--err) 12%,transparent);color:var(--err)" }, "部分租户信息加载失败：" + d.errors.join("；")) : null,
       h("div", { class: "card" }, h("b", null, d.tenancy?.name || "Tenancy"), h("div", { class: "mono" }, d.tenancy?.id), h("div", { class: "small muted" }, "主区域：" + (d.tenancy?.homeRegionKey || "-") + "（IAM 写操作自动走主区域）")),
@@ -209,10 +206,9 @@ export async function tenant(box) {
             await drawKeys();
           }) }, "API Keys"),
           h("button", { class: "btn sm", onclick: act(async () => {
-            const v = await formDialog("编辑用户：" + u.name, [
+            await formDialog("编辑用户：" + u.name, [
               { name: "email", label: "邮箱", required: true, full: true, value: u.email || "", placeholder: "admin02@example.com", hint: "租户内必须唯一", pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/, patternMsg: "请填写有效的邮箱" },
-              { name: "description", label: "描述", full: true, value: u.description || "", placeholder: "可选" }], { submit: "保存", size: "narrow" });
-            if (v) { await api(acc() + "/iam/users/" + u.id, "PATCH", v); toast("用户资料已更新", "ok"); load(); }
+              { name: "description", label: "描述", full: true, value: u.description || "", placeholder: "可选" }], { submit: "保存", size: "narrow", onSubmit: async (v) => { await api(acc() + "/iam/users/" + u.id, "PATCH", v); toast("用户资料已更新", "ok"); load(); } });
           }) }, "编辑"),
           h("button", { class: "btn sm", title: "解除因多次输错控制台密码导致的账号锁定", onclick: act(async () => { if (await confirmBox("解除「" + u.name + "」的登录锁定？\n用户多次输错 OCI 控制台密码会被锁定、无法登录，此操作解除该锁定。若用户并未被锁定，OCI 可能返回错误，可忽略。", { danger: false, label: "解锁" })) { await api(acc() + "/iam/users/" + u.id + "/action", "POST", { action: "unblock" }); toast("已解除锁定", "ok"); } }) }, "解锁"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("确定删除用户「" + u.name + "」？", { label: "删除用户", hint: "删除用户后该账号将无法登录 OCI 控制台，此操作不可恢复。" })) { await api(acc() + "/iam/users/" + u.id + "?confirm=true", "DELETE"); toast("用户已删除", "ok"); load(); } }) }, "删除")) }], d.users));

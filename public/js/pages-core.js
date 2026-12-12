@@ -324,10 +324,10 @@ export async function accounts(box) {
             h("span", { class: "muted" }, " · " + (t.status === "running" ? "运行中" : "已暂停"))))) : h("span", { class: "small muted" }, "无");
         } },
         { title: "操作", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
-          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试连接"),
+          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
           h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "编辑"),
-          h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "克隆到其他区域"),
-          h("button", { class: "btn sm", onclick: act(() => compartments(r)) }, "默认区间"),
+          h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "克隆"),
+          h("button", { class: "btn sm", onclick: act(() => compartments(r)) }, "区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); toast("账号已删除", "ok"); await load(); await reloadAccounts(); } }) }, "删除")) },
         { title: "快速开机", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "快速开机") },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
@@ -357,18 +357,14 @@ export async function accounts(box) {
   const clone = async (r) => {
     let regions = [];
     try { regions = ((await api("/api/accounts/" + r.id + "/regions")).items || []).map((x) => x.regionName).filter(Boolean); } catch { /* 忽略，允许手输 */ }
-    const v = await formDialog("克隆账号到其他区域", [
+    await formDialog("克隆账号到其他区域", [
       { name: "region", label: "目标 Region", type: regions.length ? "select" : "text", options: regions.map((x) => [x, x]), required: true, placeholder: "如 ap-tokyo-1", hint: regions.length ? "来自租户已订阅区域" : "未能读取已订阅区域，请手动填写 Region" },
-      { name: "name", label: "名称（可空）", placeholder: "留空自动生成" }], { submit: "克隆" });
-    if (!v) return;
-    try { await api("/api/accounts/" + r.id + "/clone", "POST", v); toast("已克隆", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); }
+      { name: "name", label: "名称（可空）", placeholder: "留空自动生成" }], { submit: "克隆", onSubmit: async (v) => { await api("/api/accounts/" + r.id + "/clone", "POST", v); toast("已克隆", "ok"); await load(); await reloadAccounts(); } });
   };
   const compartments = async (r) => {
     const d = await api("/api/accounts/" + r.id + "/compartments");
     const list = [{ id: r.tenancy_ocid, name: "（根区间 / Tenancy）" }, ...(d.items || []).filter((c) => c.lifecycleState === "ACTIVE")];
-    const v = await formDialog("选择默认区间", [{ name: "compartmentOCID", label: "区间（Compartment）", type: "select", full: true, options: list.map((c) => [c.id, c.name + " — " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "保存" });
-    if (!v) return;
-    await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("已更新", "ok"); load();
+    await formDialog("选择默认区间", [{ name: "compartmentOCID", label: "区间（Compartment）", type: "select", full: true, options: list.map((c) => [c.id, c.name + " — " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "保存", onSubmit: async (v) => { await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("已更新", "ok"); load(); } });
   };
   const importBackup = async () => {
     const i = h("input", { type: "file", accept: ".json" });

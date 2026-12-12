@@ -307,15 +307,17 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
  * 限流自适应间隔（租户级，参照 oci-helper 撞 429 拉长间隔的思路，但不翻倍）：
  * 实测日志（2026-12-12，间隔约 90 秒）13 轮里 5 轮 429、8 轮真正探到容量，
  * 说明 OCI 开机令牌补充约 130 秒一个、按 90 秒盲探必然三成轮次撞限流且探不到容量。
- * 撞 429 后把有效间隔抬到 135 秒（再撞每次 +15，上限 180），每轮成功探到容量（500/成功）
- * 后回落 1 秒，逐步探回用户设定间隔；有效间隔 = max(用户间隔, 自适应间隔)。
- * 这样 429 大幅减少，有效探容量轮次反而比硬扛 90 秒更多。
- * 2026-12-12 实测 30 轮 3 次 429（回落 2 秒时）；令牌桶仿真（补充约 130 秒/个）显示
- * 回落 1 秒时探容量约 23.2 次/时、429 率约 6%，优于回落 2 秒的 22.2 次/时、12%，故改 1 秒。
+ * 撞 429 后把有效间隔抬到 120 秒（再撞每次 +8，上限 150），每轮成功探到容量（500/成功）
+ * 后回落 2 秒，逐步探回用户设定间隔；有效间隔 = max(用户间隔, 自适应间隔)。
+ * 2026-12-12 实测（用户间隔 89 秒）：97 轮 7 次 429，实际间隔约 120 秒，
+ * 且 429 几乎都发生在实际间隔约 89 秒的追赶轮次（固定速率排程 + 30 秒调度粒度），
+ * 说明令牌补充约 110 秒一个。用户要求实际间隔压到 110 秒左右、不再拉长：
+ * 故抬升/回落改为 120/+8/回落 2（平均有效间隔约 105–112 秒），
+ * 并把调度粒度细化到 15 秒，减少 89 秒追赶轮次撞限流的浪费。
  */
 export function nextLaunchPacing(current: number, throttled: boolean): number {
-  if (throttled) return current > 0 ? Math.min(180, current + 15) : 135;
-  return current > 0 ? Math.max(0, current - 1) : 0;
+  if (throttled) return current > 0 ? Math.min(150, current + 8) : 120;
+  return current > 0 ? Math.max(0, current - 2) : 0;
 }
 const pacingKey = (c: AccountConfig) => "tenant:" + c.tenancyOCID + ":launch_pacing_sec";
 async function launchPacingSec(env: FeatureEnv, c: AccountConfig): Promise<number> {

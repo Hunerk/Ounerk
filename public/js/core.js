@@ -200,7 +200,8 @@ export function tabs(items, initial, onChange) {
 
 export const badge = (text, kind = "") => h("span", { class: "badge " + kind }, text);
 const stateKind = (s) => ({ RUNNING: "ok", AVAILABLE: "ok", ACTIVE: "ok", ATTACHED: "ok", valid: "ok", completed: "ok", success: "ok", STOPPED: "warn", STOPPING: "warn", STARTING: "info", PROVISIONING: "info", CREATING_IMAGE: "info", TERMINATING: "warn", TERMINATED: "err", failed: "err", error: "err", invalid: "err", running: "info", paused: "warn", warn: "warn" }[s] || "");
-export const stateBadge = (s) => badge(s === "valid" ? "有效" : s || "-", stateKind(s));
+const STATE_LABEL = { RUNNING: "运行中", STOPPED: "已停止", STOPPING: "停止中", STARTING: "启动中", PROVISIONING: "创建中", TERMINATING: "终止中", TERMINATED: "已终止", AVAILABLE: "可用", ACTIVE: "活跃", ATTACHED: "已挂载", CREATING_IMAGE: "创建镜像中", valid: "有效" };
+export const stateBadge = (s) => badge(STATE_LABEL[s] || s || "-", stateKind(s));
 
 export const fmtBytes = (n) => { n = Number(n) || 0; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 2 : 0) + " " + u[i]; };
 export const fmtTime = (t) => { if (!t) return "-"; const d = typeof t === "number" ? new Date(t * 1000) : new Date(t); return isNaN(d) ? "-" : d.toLocaleString(); };

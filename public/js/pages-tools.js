@@ -301,7 +301,7 @@ export async function dns(box) {
   const load = async () => {
     const d = await api("/api/dns/zones/" + zid + "/records");
     const edit = async (r) => {
-      const v = await formDialog(r ? "编辑记录" : "添加记录", [
+      await formDialog(r ? "编辑记录" : "添加记录", [
         { name: "type", label: "类型", type: "select", options: ["A", "AAAA", "CNAME", "TXT", "MX", "NS", "SRV", "CAA"].map((x) => [x, x]), value: r?.type || "A" },
         { name: "name", label: "名称", value: r?.name, required: true, placeholder: "www.example.com", hint: "填完整域名或子域名，如 www" },
         { name: "content", label: "内容", value: r?.content, required: true, full: true, hint: "A 填 IP，CNAME 填目标域名，TXT 填任意文本" },
@@ -309,9 +309,10 @@ export async function dns(box) {
         { name: "priority", label: "优先级（MX/SRV 用，可空）", type: "number", value: r?.priority ?? "", min: 0, max: 65535 },
         { name: "comment", label: "备注（可空）", value: r?.comment || "", full: true },
         { name: "proxied", label: "Cloudflare 代理（橙云，仅 A/AAAA/CNAME）", type: "checkbox", value: r?.proxied, full: true }
-      ], { submit: r ? "保存修改" : "添加记录" });
-      if (!v) return; const body = { type: v.type, name: v.name, content: v.content, ttl: v.ttl || 1, proxied: v.proxied, ...(v.priority !== "" ? { priority: v.priority } : {}), ...(v.comment ? { comment: v.comment } : {}) };
-      if (r) await api("/api/dns/zones/" + zid + "/records/" + r.id, "PUT", body); else await api("/api/dns/zones/" + zid + "/records", "POST", body); toast("已保存", "ok"); load();
+      ], { submit: r ? "保存修改" : "添加记录", onSubmit: async (v) => {
+        const body = { type: v.type, name: v.name, content: v.content, ttl: v.ttl || 1, proxied: v.proxied, ...(v.priority !== "" ? { priority: v.priority } : {}), ...(v.comment ? { comment: v.comment } : {}) };
+        if (r) await api("/api/dns/zones/" + zid + "/records/" + r.id, "PUT", body); else await api("/api/dns/zones/" + zid + "/records", "POST", body); toast("已保存", "ok"); load();
+      } });
     };
     mount(box, h("h1", null, "Cloudflare DNS", h("select", { style: "width:auto", onchange: (e) => { zid = e.target.value; load(); } }, zones.map((z) => h("option", { value: z.id, selected: z.id === zid }, z.name))), h("button", { class: "btn pri", onclick: act(() => edit()) }, "＋ 记录")),
       table([{ title: "类型", key: "type" }, { title: "名称", key: "name" }, { title: "内容", render: (r) => h("span", { class: "mono" }, r.content) }, { title: "代理", render: (r) => r.proxied ? badge("已代理", "warn") : "" }, { title: "TTL", render: (r) => r.ttl === 1 ? "自动" : r.ttl },
@@ -330,20 +331,20 @@ export async function monitor(box) {
       h("div", { class: "row sp" }, h("h2", null, "规则"), h("button", { class: "btn pri", onclick: act(async () => {
         if (!store.accountId) return toast("请先选择账号", "err");
         const acct = store.accounts.find((a) => a.id === store.accountId);
-        const v = await formDialog("添加监控规则", [
+        await formDialog("添加监控规则", [
           { type: "note", label: "针对当前账号「" + (acct?.name || "") + "」；通知需要先在「系统设置」配置 Telegram。" },
           { name: "ruleType", label: "类型", type: "select", options: [["instance-health", "实例停机提醒 / 自动开机"], ["traffic-guard", "月流量超阈值提醒/关机"]] },
           { name: "action", label: "动作", type: "select", options: [["notify", "仅通知"], ["restart", "停机时自动开机（仅停机类）"], ["shutdown", "超额时关机（仅流量类）"]] },
-          { name: "threshold", label: "流量阈值 GB（仅流量类）", type: "number", value: 9000, min: 1 }], { submit: "添加规则" });
-        if (!v) return;
-        if (v.ruleType === "instance-health" && v.action === "shutdown") return toast("停机类规则不能选「超额时关机」", "err");
-        if (v.ruleType === "traffic-guard" && v.action === "restart") return toast("流量类规则不能选「停机时自动开机」", "err");
-        await api("/api/monitoring/rules", "POST", { accountId: store.accountId, ruleType: v.ruleType, action: v.action, threshold: v.threshold }); toast("规则已添加", "ok"); load();
+          { name: "threshold", label: "流量阈值 GB（仅流量类）", type: "number", value: 9000, min: 1 }], { submit: "添加规则", onSubmit: async (v) => {
+          if (v.ruleType === "instance-health" && v.action === "shutdown") throw new Error("停机类规则不能选「超额时关机」");
+          if (v.ruleType === "traffic-guard" && v.action === "restart") throw new Error("流量类规则不能选「停机时自动开机」");
+          await api("/api/monitoring/rules", "POST", { accountId: store.accountId, ruleType: v.ruleType, action: v.action, threshold: v.threshold }); toast("规则已添加", "ok"); load();
+        } });
       }) }, "＋ 规则")),
       table([{ title: "账号", render: (x) => names[x.account_id] || short(x.account_id) }, { title: "类型", render: (x) => x.rule_type === "traffic-guard" ? "月流量守护" : "实例停机" }, { title: "动作", render: (x) => ({ notify: "仅通知", restart: "自动开机", shutdown: "超额关机", stop: "超额关机" })[x.action] || x.action }, { title: "阈值", render: (x) => x.threshold ? x.threshold + " GB" : "-" },
         { title: "启用", render: (x) => h("input", { type: "checkbox", checked: !!x.enabled, onchange: act(async (e) => { await api("/api/monitoring/rules/" + x.id, "PATCH", { enabled: e.target.checked }); }) }) },
         { title: "", render: (x) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除该监控规则？")) { await api("/api/monitoring/rules/" + x.id, "DELETE"); toast("规则已删除", "ok"); load(); } }) }, "删除") }], r.items, { empty: "没有规则。通知需要先在「系统设置」配置 Telegram。" }),
-      h("div", { class: "row sp" }, h("h2", null, "域名 / 证书到期监控"), h("button", { class: "btn pri", onclick: act(async () => { const v = await formDialog("添加域名监控", [{ name: "domain", label: "域名", required: true, full: true, placeholder: "example.com", pattern: /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i, patternMsg: "域名格式不正确，如 example.com" }], { submit: "添加", size: "narrow" }); if (v) { await api("/api/domains", "POST", v); toast("域名已添加", "ok"); load(); } }) }, "＋ 域名")),
+      h("div", { class: "row sp" }, h("h2", null, "域名 / 证书到期监控"), h("button", { class: "btn pri", onclick: act(async () => { await formDialog("添加域名监控", [{ name: "domain", label: "域名", required: true, full: true, placeholder: "example.com", pattern: /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i, patternMsg: "域名格式不正确，如 example.com" }], { submit: "添加", size: "narrow", onSubmit: async (v) => { await api("/api/domains", "POST", v); toast("域名已添加", "ok"); load(); } }); }) }, "＋ 域名")),
       table([{ title: "域名", key: "domain" }, { title: "域名到期", render: (x) => fmtTime(x.domain_expiry) }, { title: "证书到期", render: (x) => fmtTime(x.certificate_expiry) }, { title: "错误", render: (x) => x.last_error ? h("span", { class: "small", title: x.last_error }, short(x.last_error, 24)) : "" },
         { title: "启用", render: (x) => h("input", { type: "checkbox", checked: !!x.enabled, onchange: act(async (e) => { await api("/api/domains/" + x.id, "PATCH", { enabled: e.target.checked }); }) }) },
         { title: "", render: (x) => h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除域名监控「" + x.domain + "」？")) { await api("/api/domains/" + x.id, "DELETE"); toast("已删除", "ok"); load(); } }) }, "删除") }], d.items, { empty: "没有监控的域名" }));
@@ -379,11 +380,9 @@ export async function settings(box) {
     if (!tp.enabled) {
       const g = await api("/api/system/totp/generate", "POST");
       const qr = h("div", { class: "mono" }, g.otpauthUrl);
-      const v = await formDialog("启用 TOTP 二步验证", [{ name: "code", label: "在验证器 App 添加下方密钥后，输入 6 位验证码", required: true, full: true, placeholder: "000000", inputmode: "numeric", maxlength: 6, pattern: /^\d{6}$/, patternMsg: "请输入 6 位数字验证码" }], { submit: "验证并启用", size: "narrow", extra: () => h("div", null, h("p", { class: "small muted" }, "密钥（点击复制，手动添加到 Google Authenticator / Authy / 1Password）："), h("p", { style: "font-size:15px" }, copyable(g.secret)), h("p", { class: "small muted" }, "或复制 otpauth 链接到支持的应用："), h("p", null, copyable(g.otpauthUrl, "点击复制 otpauth 链接"))) });
-      if (v) { await api("/api/system/totp/enable", "POST", { code: v.code }); toast("TOTP 已启用", "ok"); settings(box); }
+      await formDialog("启用 TOTP 二步验证", [{ name: "code", label: "在验证器 App 添加下方密钥后，输入 6 位验证码", required: true, full: true, placeholder: "000000", inputmode: "numeric", maxlength: 6, pattern: /^\d{6}$/, patternMsg: "请输入 6 位数字验证码" }], { submit: "验证并启用", size: "narrow", onSubmit: async (v) => { await api("/api/system/totp/enable", "POST", { code: v.code }); toast("TOTP 已启用", "ok"); settings(box); }, extra: () => h("div", null, h("p", { class: "small muted" }, "密钥（点击复制，手动添加到 Google Authenticator / Authy / 1Password）："), h("p", { style: "font-size:15px" }, copyable(g.secret)), h("p", { class: "small muted" }, "或复制 otpauth 链接到支持的应用："), h("p", null, copyable(g.otpauthUrl, "点击复制 otpauth 链接"))) });
     } else {
-      const v = await formDialog("关闭 TOTP", [{ name: "code", label: "输入当前验证码", required: true, full: true, placeholder: "000000", inputmode: "numeric", maxlength: 6, pattern: /^\d{6}$/, patternMsg: "请输入 6 位数字验证码" }], { submit: "关闭 TOTP", danger: true, size: "narrow" });
-      if (v) { await api("/api/system/totp/disable", "POST", { code: v.code }); toast("已关闭", "ok"); settings(box); }
+      await formDialog("关闭 TOTP", [{ name: "code", label: "输入当前验证码", required: true, full: true, placeholder: "000000", inputmode: "numeric", maxlength: 6, pattern: /^\d{6}$/, patternMsg: "请输入 6 位数字验证码" }], { submit: "关闭 TOTP", danger: true, size: "narrow", onSubmit: async (v) => { await api("/api/system/totp/disable", "POST", { code: v.code }); toast("已关闭", "ok"); settings(box); } });
     }
   };
   const SECRET_KEYS = ["telegram.bot_token", "telegram.chat_id", "cloudflare.api_token"];

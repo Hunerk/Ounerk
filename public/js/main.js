@@ -29,7 +29,7 @@ function loginView() {
   const onEnter = (e) => { if (e.key === "Enter") submit({ currentTarget: null }); };
   pw.addEventListener("keydown", onEnter); code.addEventListener("keydown", onEnter);
   mount(root, h("div", { class: "login" }, h("div", { class: "card" },
-    h("div", { class: "brand" }, h("i", null, "O"), "Ounerk"),
+    h("div", { class: "brand" }, h("i", null, "K"), "Ounerk"),
     h("p", { class: "muted small" }, "Oracle Cloud 管理面板 · Cloudflare Workers"),
     h("label", { class: "f" }, h("span", null, "密码"), pw),
     h("label", { class: "f" }, h("span", null, "二步验证"), code),
@@ -85,7 +85,7 @@ function layout() {
     return section;
   });
   const navGroups = h("div", { class: "nav-groups" }, navNodes);
-  const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "O"), h("span", { class: "brand-label" }, "Ounerk"), h("button", { type:"button", class:"side-collapse-btn", title:"折叠菜单", "aria-label":"折叠菜单" }, "‹")), navGroups);
+  const side = h("nav", { class: "side" }, h("div", { class: "brand" }, h("i", null, "K"), h("span", { class: "brand-label" }, "Ounerk"), h("button", { type:"button", class:"side-collapse-btn", title:"折叠菜单", "aria-label":"折叠菜单" }, "‹")), navGroups);
   const initialKey = (location.hash.replace(/^#\//, "").split("?")[0]) || "dashboard";
   activeNavGroup = NAV.find(([, items]) => items.some(([key]) => key === initialKey))?.[0] || "概览";
   setNavGroup = (group) => {
@@ -130,12 +130,10 @@ function layout() {
       toggle.setAttribute("aria-expanded", String(!isCollapsed));
     }
   };
-  toggle = h("button", { type: "button", class: "btn sidebar-toggle", title: collapsed ? "展开侧栏" : "折叠侧栏", "aria-expanded": String(!collapsed) }, collapsed ? "展开菜单" : "收起菜单");
-  toggle.addEventListener("click", () => applySidebarState(!layoutRoot.classList.contains("sidebar-collapsed")));
   sideToggle.addEventListener("click", () => applySidebarState(!layoutRoot.classList.contains("sidebar-collapsed")));
   const top = h("div", { class: "top" },
     h("button", { class: "btn menu-btn", onclick: () => side.classList.toggle("open") }, "☰"),
-    toggle, sel, h("span", { class: "sp" }),
+    sel, h("span", { class: "sp" }),
     h("button", { class: "btn sm", onclick: () => location.reload() }, "刷新"),
     h("button", { class: "btn sm", onclick: act(async () => { await api("/api/auth/logout", "POST"); location.reload(); }) }, "退出"));
   const page = h("div", { class: "page", id: "page" });
