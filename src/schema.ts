@@ -10,6 +10,7 @@ let initialized = false;
 export async function ensureSchema(db: D1Database): Promise<void> {
   if (initialized) return;
   await db.batch(SCHEMA_STATEMENTS.map((s) => db.prepare(s)));
+  await db.prepare("CREATE TABLE IF NOT EXISTS key_rotation_state (id INTEGER PRIMARY KEY CHECK (id=1), ciphertext TEXT, iv TEXT, lock_until INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)").run();
   // 面板设置（面板密码哈希等）：与 migrations/0007_panel_settings.sql 一致
   await db.prepare("CREATE TABLE IF NOT EXISTS panel_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
   // Upgrade existing D1 schemas without losing account metadata.
