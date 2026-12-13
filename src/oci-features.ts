@@ -318,7 +318,9 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
  * 也不低于「近 12 小时内撞过 429 的最大实测间隔 +8」。
  * 有效间隔 = max(用户间隔, 学到的间隔)，并夹在 [30, 130] 秒内。
  */
-export const LAUNCH_SEED_SEC = 110;
+export const LAUNCH_SEED_SEC = 92;
+// 实测安全线：两次请求实际间隔 ≥90 秒共 100+ 轮 0 个 429；<90 秒 22 轮里 12 个 429（55%）。低于它只会白撞限流。
+export const LAUNCH_SAFE_FLOOR_SEC = 90;
 export const LAUNCH_MAX_PACING_SEC = 130;
 export const LAUNCH_MIN_INTERVAL_SEC = 30;
 export const LAUNCH_PROBE_STREAK = 12;
@@ -333,17 +335,17 @@ export function nextLaunchPacingState(st: LaunchPacingState, throttled: boolean,
   }
   const streak = st.streak + 1;
   if (streak < LAUNCH_PROBE_STREAK) return { p: st.p, streak, floor, floorAt: st.floorAt };
-  const lowest = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, floor);
+  const lowest = Math.max(LAUNCH_SAFE_FLOOR_SEC, userInterval, floor);
   return { p: Math.max(lowest, st.p - 1), streak: 0, floor, floorAt: st.floorAt };
 }
 export function effectiveLaunchInterval(userInterval: number, pacing: number): number {
-  return Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, pacing));
+  return Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, pacing, LAUNCH_SAFE_FLOOR_SEC));
 }
 const pacingKey = (c: AccountConfig) => "tenant:" + c.tenancyOCID + ":launch_pacing_state";
 async function launchPacingState(env: FeatureEnv, c: AccountConfig): Promise<LaunchPacingState> {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, floorAt: Number(v.floorAt) || 0 };
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_SAFE_FLOOR_SEC, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, floorAt: Number(v.floorAt) || 0 };
   } catch { /* 坏缓存则用起点 */ }
   return { p: LAUNCH_SEED_SEC, streak: 0, floor: 0, floorAt: 0 };
 }
@@ -366,6 +368,13 @@ async function launchGateWaitSec(env: FeatureEnv, c: AccountConfig): Promise<num
 }
 async function markLaunchSent(env: FeatureEnv, c: AccountConfig) {
   await launchCacheSet(env, "tenant:" + c.tenancyOCID + ":last_launch_at", String(nowSec()), 3600);
+}
+/** 抢机下次执行时间：从「本轮请求发出时刻」起算，而不是从日志写入/调度器醒来起算，去掉请求耗时和调度延迟造成的额外等待。 */
+async function launchNextAt(env: FeatureEnv, c: AccountConfig | null, delaySec: number): Promise<number> {
+  const now = nowSec();
+  const sent = c ? await lastLaunchAt(env, c) : 0;
+  const from = sent && now - sent < 30 ? sent : now;
+  return Math.min(now + LAUNCH_MAX_PACING_SEC, Math.max(from + delaySec, now + 5));
 }
 function gatedError(waitSec: number) {
   const err = new Error("距上次开机请求不足 45 秒，请 " + waitSec + " 秒后再试");
@@ -1929,7 +1938,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
         const pacing = task.task_type === "launch" ? await launchPacingSec(env, c) : 0;
         const effSuccess = task.task_type === "launch" ? effectiveLaunchInterval(Number(task.interval_sec || 60), pacing) : Math.max(Number(task.interval_sec || 60), pacing);
         let nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + effSuccess);
-        if (task.task_type === "launch") nextAt = Math.min(nowSec() + LAUNCH_MAX_PACING_SEC, Math.max(nextAt, nowSec() + effSuccess)); // 与上次请求至少隔有效间隔（追赶轮次不再缩短）
+        if (task.task_type === "launch") nextAt = await launchNextAt(env, c, effSuccess); // 从请求发出时刻起算
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?")
           .bind(count, nextAt, "本轮成功", nowSec(), task.id).run();
       }
@@ -1958,7 +1967,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 其他失败 10–12 分钟；换 IP 未命中 CIDR 等标记 retryAtInterval 的失败也按任务间隔重试。
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
       const isLaunchRetry = task.task_type === "launch" && (capacity || throttled);
-      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, isLaunchRetry || pacingActive ? 0.04 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? LAUNCH_MAX_PACING_SEC : 0);
+      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, isLaunchRetry || pacingActive ? 0.02 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? LAUNCH_MAX_PACING_SEC : 0);
       // 容量详情与重试秒数合并成一条日志；限流/其他错误若此前已有故障域容量失败，前置详情保留上下文。任务 last_error 仍保留完整详情。
       const logMessage = capacity && capacityDetails.length
         ? composeCapacityRetryLog(capacityDetails, backoff)
@@ -1970,7 +1979,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 固定速率排程：下次执行 = 本轮计划时间 + 本轮间隔，不随执行耗时漂移。
       let nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
       // 抢机：固定速率排程在调度延迟后会出现「追赶轮次」（实际间隔仅 80–90 秒 → 429），这里保证距本轮请求至少 backoff 秒。
-      if (isLaunchRetry) nextAt = Math.min(nowSec() + LAUNCH_MAX_PACING_SEC, Math.max(nextAt, nowSec() + backoff));
+      if (isLaunchRetry) nextAt = await launchNextAt(env, await readAccount(env, task.account_id).catch(() => null), backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?")
         .bind(permanent ? "failed" : "running", attempts, nextAt, message, capacity ? "容量不足，稍后自动重试" : throttled ? "OCI 限流（429），" + backoff + " 秒后重试" : "执行失败，" + backoff + " 秒后重试", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk 任务失败：" + message).catch(() => false);
