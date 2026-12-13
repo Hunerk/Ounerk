@@ -20869,8 +20869,8 @@ __name(retryDelaySec, "retryDelaySec");
 var LAUNCH_MAX_PACING_SEC = 99;
 var LAUNCH_MIN_INTERVAL_SEC = 30;
 var LAUNCH_UP_STEP_SEC = 4;
-var LAUNCH_DOWN_STEP_SEC = 2;
-var LAUNCH_DOWN_AFTER = 3;
+var LAUNCH_DOWN_STEP_SEC = 1;
+var LAUNCH_DOWN_AFTER = 10;
 var EMPTY_LAUNCH_PACING = { p: 0, streak: 0 };
 function nextLaunchPacingState(st, throttled, userInterval) {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
