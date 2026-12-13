@@ -1,5 +1,4 @@
-:root{--bg:#f5f6f8;--panel:#fff;--panel2:#f0f2f5;--text:#1b1f27;--muted:#667085;--line:#e3e6ec;--brand:#409eff;--brand-ink:#fff;--ok:#16a34a;--warn:#b45309;--err:#dc2626;--info:#337ecc;--shadow:0 1px 3px rgba(16,24,40,.08),0 6px 20px rgba(16,24,40,.06);--r:12px}
-@media (prefers-color-scheme:dark){:root{--brand:#409eff;--info:#79bbff;--warn:#f0b35a;--bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--text:#e8eaf0;--muted:#98a2b3;--line:#2a303c;--shadow:0 1px 3px rgba(0,0,0,.5)}}
+:root{color-scheme:dark;--bg:#060a12;--panel:#0f172a;--panel2:#0a1120;--text:#e2e8f0;--muted:#94a3b8;--line:#ffffff14;--brand:#0ea5e9;--brand-ink:#fff;--ok:#10b981;--warn:#f59e0b;--err:#f43f5e;--info:#38bdf8;--shadow:0 12px 30px -24px #000;--r:12px}
 *{box-sizing:border-box}html,body{margin:0;height:100%}
 body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}
 a{color:var(--info)}button,input,select,textarea{font:inherit;color:inherit}
