@@ -43,8 +43,18 @@ async function unwrapKey(backupSecret: string, ciphertext: string, iv: string) {
 type Update = { sql: string; values: unknown[] };
 async function rewrapPair(oldKey: string, newKey: string, info: string, ciphertext: string | null, iv: string | null) {
   if (!ciphertext || !iv) return null;
-  const plain = await decrypt(oldKey, info, ciphertext, iv);
-  return encrypt(newKey, info, plain);
+  try {
+    const plain = await decrypt(oldKey, info, ciphertext, iv);
+    return encrypt(newKey, info, plain);
+  } catch (oldError) {
+    // 兼容旧版懒迁移已经改写为新密钥的记录，允许同一张表里新旧密文并存。
+    try {
+      await decrypt(newKey, info, ciphertext, iv);
+      return null;
+    } catch {
+      throw oldError;
+    }
+  }
 }
 
 /**
