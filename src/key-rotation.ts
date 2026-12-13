@@ -30,7 +30,7 @@ async function decrypt(secret: string, info: string, ciphertext: string, iv: str
 async function encrypt(secret: string, info: string, plain: Uint8Array) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv }, await derive(secret, info), plain
+    { name: "AES-GCM", iv }, await derive(secret, info), plain as unknown as BufferSource
   );
   return { ciphertext: b64(new Uint8Array(ciphertext)), iv: b64(iv) };
 }
