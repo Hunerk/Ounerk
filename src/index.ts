@@ -10,6 +10,7 @@ interface Env {
   PANEL_PASSWORD: string;
   SESSION_SECRET: string;
   KEY_ENCRYPTION_SECRET: string;
+  KEY_ENCRYPTION_SECRET_PREVIOUS?: string;
   ASSETS: Fetcher;
   SSH_TUNNEL: DurableObjectNamespace;
   VNC_TUNNEL: DurableObjectNamespace;
@@ -73,9 +74,9 @@ async function resolvePanelPassword(e: Env): Promise<PanelPasswordInfo> {
 function sessionSecretMaterial(e: Env, fingerprint: string): string {
   return e.SESSION_SECRET ? e.SESSION_SECRET : fingerprint;
 }
-async function key(e:Env){const m=await crypto.subtle.importKey("raw",enc.encode(e.KEY_ENCRYPTION_SECRET),"HKDF",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt:enc.encode("Ounerk-v1"),info:enc.encode("OCI-private-config")},m,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
+async function key(e:Env,secret=e.KEY_ENCRYPTION_SECRET){const m=await crypto.subtle.importKey("raw",enc.encode(secret),"HKDF",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt:enc.encode("Ounerk-v1"),info:enc.encode("OCI-private-config")},m,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
 async function saveEncrypted(c:OciConfig,e:Env){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},await key(e),enc.encode(JSON.stringify(c)));await e.DB.prepare("INSERT INTO app_config(id,ciphertext,iv,updated_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at=excluded.updated_at").bind(b64(new Uint8Array(ct)),b64(iv),Math.floor(Date.now()/1000)).run();}
-async function loadConfig(e:Env):Promise<OciConfig|null>{const r=await e.DB.prepare("SELECT ciphertext,iv FROM app_config WHERE id=1").first<{ciphertext:string;iv:string}>();if(!r)return null;let p:ArrayBuffer;try{p=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(r.iv)},await key(e),unb64(r.ciphertext));}catch{throw new Error("OCI 配置解密失败：KEY_ENCRYPTION_SECRET 可能已变更，已录入的敏感配置需重新添加。");}return JSON.parse(new TextDecoder().decode(p)) as OciConfig;}
+async function loadConfig(e:Env):Promise<OciConfig|null>{const r=await e.DB.prepare("SELECT ciphertext,iv FROM app_config WHERE id=1").first<{ciphertext:string;iv:string}>();if(!r)return null;let p:ArrayBuffer;try{p=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(r.iv)},await key(e),unb64(r.ciphertext));}catch(currentError){if(!e.KEY_ENCRYPTION_SECRET_PREVIOUS||e.KEY_ENCRYPTION_SECRET_PREVIOUS===e.KEY_ENCRYPTION_SECRET)throw new Error("OCI 配置解密失败：当前密钥和备用旧密钥均无法解密。");try{p=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(r.iv)},await key(e,e.KEY_ENCRYPTION_SECRET_PREVIOUS),unb64(r.ciphertext));}catch{throw new Error("OCI 配置解密失败：当前密钥和备用旧密钥均无法解密。");}const recovered=JSON.parse(new TextDecoder().decode(p)) as OciConfig;await saveEncrypted(recovered,e);return recovered;}return JSON.parse(new TextDecoder().decode(p)) as OciConfig;}
 function derLength(n:number):number[]{if(n<128)return [n];const a:number[]=[];while(n>0){a.unshift(n&255);n>>=8;}return [0x80|a.length,...a];}
 function der(tag:number,body:Uint8Array):Uint8Array{const head=Uint8Array.from([tag,...derLength(body.length)]);const out=new Uint8Array(head.length+body.length);out.set(head);out.set(body,head.length);return out;}
 function join(parts:Uint8Array[]):Uint8Array{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
