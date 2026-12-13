@@ -21887,7 +21887,7 @@ async function handleOciFeatures(req, env) {
         if (sub === "action" && req.method === "POST") {
           const b = await req.json();
           if (!["START", "STOP", "SOFTRESET", "RESET"].includes(b.action)) return fjson({ error: "\u4E0D\u652F\u6301\u7684\u5B9E\u4F8B\u64CD\u4F5C" }, 400);
-          const x = await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(instanceId) + "?action=" + b.action);
+          const x = await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(instanceId) + "?action=" + b.action, "");
           if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
           await audit(env, "INSTANCE_" + b.action, instanceId, {});
           return fjson({ ok: true }, 202);
