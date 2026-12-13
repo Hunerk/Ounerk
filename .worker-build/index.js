@@ -20866,51 +20866,33 @@ function retryDelaySec(kind, interval, throttleStreak = 1, jitterRatio = 0.1, fl
   return 600 + randInt(121);
 }
 __name(retryDelaySec, "retryDelaySec");
-var LAUNCH_MAX_PACING_SEC = 110;
+var LAUNCH_MAX_PACING_SEC = 99;
 var LAUNCH_MIN_INTERVAL_SEC = 30;
-var LAUNCH_STABLE_ROUNDS = 10;
-var LAUNCH_UP_STEP_SEC = 3;
-var LAUNCH_RELOCK_WINDOW = 20;
-var LAUNCH_RELOCK_429 = 2;
-var EMPTY_LAUNCH_PACING = { p: 0, streak: 0, locked: false, hist: "", u: 0 };
-function nextLaunchPacingState(st, throttled, _gapSec, userInterval) {
+var LAUNCH_UP_STEP_SEC = 4;
+var LAUNCH_DOWN_STEP_SEC = 2;
+var LAUNCH_DOWN_AFTER = 3;
+var EMPTY_LAUNCH_PACING = { p: 0, streak: 0 };
+function nextLaunchPacingState(st, throttled, userInterval) {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
-  let { p: p2, streak, locked, hist } = st;
-  const u = st.u > 0 ? Math.min(st.u, user) : user;
-  p2 = Math.max(p2, user);
-  if (st.u > 0 && user < st.u) {
-    p2 = user;
-    streak = 0;
-    locked = false;
-    hist = "";
-  }
-  const raise = /* @__PURE__ */ __name(() => Math.min(LAUNCH_MAX_PACING_SEC, p2 + LAUNCH_UP_STEP_SEC), "raise");
-  if (throttled) {
-    hist = (hist + "1").slice(-LAUNCH_RELOCK_WINDOW);
-    if (p2 >= LAUNCH_MAX_PACING_SEC) return { p: p2, streak: 0, locked: true, hist, u };
-    if (!locked) return { p: raise(), streak: 0, locked: false, hist: "", u };
-    if (hist.split("1").length - 1 >= LAUNCH_RELOCK_429) return { p: raise(), streak: 0, locked: false, hist: "", u };
-    return { p: p2, streak, locked, hist, u };
-  }
-  hist = (hist + "0").slice(-LAUNCH_RELOCK_WINDOW);
-  if (locked) return { p: p2, streak, locked, hist, u };
-  streak += 1;
-  return { p: p2, streak, locked: streak >= LAUNCH_STABLE_ROUNDS, hist, u };
+  if (throttled) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(st.p, user) + LAUNCH_UP_STEP_SEC), streak: 0 };
+  const streak = st.streak + 1;
+  if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak };
+  return { p: Math.max(user, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0 };
 }
 __name(nextLaunchPacingState, "nextLaunchPacingState");
 function effectiveLaunchInterval(userInterval, pacing) {
   return Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, Math.min(LAUNCH_MAX_PACING_SEC, pacing));
 }
 __name(effectiveLaunchInterval, "effectiveLaunchInterval");
-function launchPacingTag(st) {
-  return st.locked ? "\u95F4\u9694\u5DF2\u7A33\u5B9A\u9501\u5B9A" : "\u95F4\u9694\u6D4B\u8BD5\u4E2D " + st.streak + "/" + LAUNCH_STABLE_ROUNDS;
+function launchPacingTag(st, userInterval) {
+  return "\u81EA\u9002\u5E94\u95F4\u9694 " + effectiveLaunchInterval(userInterval, st.p) + " \u79D2";
 }
 __name(launchPacingTag, "launchPacingTag");
-var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":launch_pacing_v3", "pacingKey");
+var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":launch_pacing_v4", "pacingKey");
 async function launchPacingState(env, c) {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, locked: !!v.locked, hist: String(v.hist || "").replace(/[^01]/g, "").slice(-LAUNCH_RELOCK_WINDOW), u: Number(v.u) || 0 };
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0 };
   } catch {
   }
   return { ...EMPTY_LAUNCH_PACING };
@@ -20922,7 +20904,7 @@ async function launchPacingSec(env, c) {
 __name(launchPacingSec, "launchPacingSec");
 async function updateLaunchPacing(env, c, throttled, gapSec, userInterval) {
   const cur = await launchPacingState(env, c);
-  const next = nextLaunchPacingState(cur, throttled, gapSec, userInterval);
+  const next = nextLaunchPacingState(cur, throttled, userInterval);
   await launchCacheSet(env, pacingKey(c), JSON.stringify(next), 24 * 3600);
 }
 __name(updateLaunchPacing, "updateLaunchPacing");
@@ -22615,7 +22597,7 @@ async function scheduledOciTasks(env) {
         const acct = await readAccount(env, task.account_id).catch(() => null);
         if (acct) {
           const pst = await launchPacingState(env, acct);
-          pacingTag = launchPacingTag(pst);
+          pacingTag = launchPacingTag(pst, interval);
           pacingActive = pst.p > interval;
           interval = effectiveLaunchInterval(interval, pst.p);
         }
