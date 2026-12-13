@@ -107,7 +107,20 @@ export async function reservedIps(box) {
   const load = async () => {
     const [d, ov] = await Promise.all([api(acc() + "/reserved-ips"), api(acc() + "/overview").catch(() => ({ items: [] }))]);
     const items = d.items.filter((i) => String(i.lifetime).toUpperCase() === "RESERVED");
-    mount(box, h("h1", null, "预留 IP", h("button", { class: "btn pri", onclick: act(async () => { await formDialog("创建预留 IPv4", [{ name: "displayName", label: "名称", value: "ounerk-reserved", hint: "未绑定的预留 IP 可能产生费用" }], { submit: "创建", onSubmit: async (v) => { const r = await api(acc() + "/reserved-ips", "POST", v); toast("已创建 " + r.item.ipAddress, "ok"); load(); } }); }) }, "＋ 创建")),
+    mount(box, h("h1", null, "预留 IP", h("button", { class: "btn pri", onclick: act(async () => {
+        const ranges = await api(acc() + "/reserved-ip-cidrs");
+        if (!ranges.items?.length) return toast("当前区域没有可选的 OCI IPv4 网段", "err");
+        await formDialog("创建预留 IPv4", [
+          { name: "displayName", label: "名称", value: "ounerk-reserved", hint: "未绑定的预留 IP 可能产生费用" },
+          { name: "targetCidr", label: "目标网段（" + ranges.region + "）", type: "select", required: true, options: ranges.items.map((x) => [x.cidr, x.cidr]) },
+          { name: "maxAttempts", label: "最大自动尝试次数", type: "select", value: "20", options: [["5", "5 次"], ["10", "10 次"], ["20", "20 次"], ["30", "30 次"], ["50", "50 次"]] },
+          { type: "note", label: "只列出 Oracle 官方标记为 OCI 的当前区域 IPv4 网段。分配不命中时会自动删除本次新建且未绑定的 IP，再重新申请；已有 IP 不受影响。" }
+        ], { submit: "开始创建", onSubmit: async (v) => {
+          const r = await api(acc() + "/reserved-ips", "POST", v);
+          toast("已创建 " + r.item.ipAddress + "（命中 " + r.targetCidr + "，尝试 " + r.attempts + " 次）", "ok");
+          load();
+        } });
+      }) }, "＋ 创建")),
       h("p", { class: "muted small" }, "预留 IP 在账号内独立存在，可绑定到实例的主 VNIC；配合「换 IP」可保留满意的 IP。未绑定的预留 IP 可能产生费用。"),
       table([{ title: "IP", render: (r) => copyable(r.ipAddress) }, { title: "名称", key: "displayName" }, { title: "状态", render: (r) => stateBadge(r.lifecycleState) }, { title: "绑定", render: (r) => r.privateIpId ? badge("已绑定", "ok") : badge("空闲", "warn") },
         { title: "", render: (r) => h("div", { class: "row" },
