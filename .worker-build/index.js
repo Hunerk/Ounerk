@@ -5047,11 +5047,11 @@ var require_crypto2 = __commonJS({
         __name(this, "ChaChaPolyCipherNative");
       }
       constructor(config) {
-        const enc5 = config.outbound;
-        this.outSeqno = enc5.seqno;
-        this._onWrite = enc5.onWrite;
-        this._encKeyMain = enc5.cipherKey.slice(0, 32);
-        this._encKeyPktLen = enc5.cipherKey.slice(32);
+        const enc6 = config.outbound;
+        this.outSeqno = enc6.seqno;
+        this._onWrite = enc6.onWrite;
+        this._encKeyMain = enc6.cipherKey.slice(0, 32);
+        this._encKeyPktLen = enc6.cipherKey.slice(32);
         this._dead = false;
       }
       free() {
@@ -5106,10 +5106,10 @@ var require_crypto2 = __commonJS({
         __name(this, "ChaChaPolyCipherBinding");
       }
       constructor(config) {
-        const enc5 = config.outbound;
-        this.outSeqno = enc5.seqno;
-        this._onWrite = enc5.onWrite;
-        this._instance = new ChaChaPolyCipher(enc5.cipherKey);
+        const enc6 = config.outbound;
+        this.outSeqno = enc6.seqno;
+        this._onWrite = enc6.onWrite;
+        this._instance = new ChaChaPolyCipher(enc6.cipherKey);
         this._dead = false;
       }
       free() {
@@ -5144,12 +5144,12 @@ var require_crypto2 = __commonJS({
         __name(this, "AESGCMCipherNative");
       }
       constructor(config) {
-        const enc5 = config.outbound;
-        this.outSeqno = enc5.seqno;
-        this._onWrite = enc5.onWrite;
-        this._encSSLName = enc5.cipherInfo.sslName;
-        this._encKey = enc5.cipherKey;
-        this._encIV = enc5.cipherIV;
+        const enc6 = config.outbound;
+        this.outSeqno = enc6.seqno;
+        this._onWrite = enc6.onWrite;
+        this._encSSLName = enc6.cipherInfo.sslName;
+        this._encKey = enc6.cipherKey;
+        this._encIV = enc6.cipherIV;
         this._dead = false;
       }
       free() {
@@ -5191,13 +5191,13 @@ var require_crypto2 = __commonJS({
         __name(this, "AESGCMCipherBinding");
       }
       constructor(config) {
-        const enc5 = config.outbound;
-        this.outSeqno = enc5.seqno;
-        this._onWrite = enc5.onWrite;
+        const enc6 = config.outbound;
+        this.outSeqno = enc6.seqno;
+        this._onWrite = enc6.onWrite;
         this._instance = new AESGCMCipher(
-          enc5.cipherInfo.sslName,
-          enc5.cipherKey,
-          enc5.cipherIV
+          enc6.cipherInfo.sslName,
+          enc6.cipherKey,
+          enc6.cipherIV
         );
         this._dead = false;
       }
@@ -5233,22 +5233,22 @@ var require_crypto2 = __commonJS({
         __name(this, "GenericCipherNative");
       }
       constructor(config) {
-        const enc5 = config.outbound;
-        this.outSeqno = enc5.seqno;
-        this._onWrite = enc5.onWrite;
-        this._encBlockLen = enc5.cipherInfo.blockLen;
+        const enc6 = config.outbound;
+        this.outSeqno = enc6.seqno;
+        this._onWrite = enc6.onWrite;
+        this._encBlockLen = enc6.cipherInfo.blockLen;
         this._cipherInstance = createCipheriv(
-          enc5.cipherInfo.sslName,
-          enc5.cipherKey,
-          enc5.cipherIV
+          enc6.cipherInfo.sslName,
+          enc6.cipherKey,
+          enc6.cipherIV
         );
-        this._macSSLName = enc5.macInfo.sslName;
-        this._macKey = enc5.macKey;
-        this._macActualLen = enc5.macInfo.actualLen;
-        this._macETM = enc5.macInfo.isETM;
+        this._macSSLName = enc6.macInfo.sslName;
+        this._macKey = enc6.macKey;
+        this._macActualLen = enc6.macInfo.actualLen;
+        this._macETM = enc6.macInfo.isETM;
         this._aadLen = this._macETM ? 4 : 0;
         this._dead = false;
-        const discardLen = enc5.cipherInfo.discardLen;
+        const discardLen = enc6.cipherInfo.discardLen;
         if (discardLen) {
           let discard = DISCARD_CACHE.get(discardLen);
           if (discard === void 0) {
@@ -5314,20 +5314,20 @@ var require_crypto2 = __commonJS({
         __name(this, "GenericCipherBinding");
       }
       constructor(config) {
-        const enc5 = config.outbound;
-        this.outSeqno = enc5.seqno;
-        this._onWrite = enc5.onWrite;
-        this._encBlockLen = enc5.cipherInfo.blockLen;
-        this._macLen = enc5.macInfo.len;
-        this._macActualLen = enc5.macInfo.actualLen;
-        this._aadLen = enc5.macInfo.isETM ? 4 : 0;
+        const enc6 = config.outbound;
+        this.outSeqno = enc6.seqno;
+        this._onWrite = enc6.onWrite;
+        this._encBlockLen = enc6.cipherInfo.blockLen;
+        this._macLen = enc6.macInfo.len;
+        this._macActualLen = enc6.macInfo.actualLen;
+        this._aadLen = enc6.macInfo.isETM ? 4 : 0;
         this._instance = new GenericCipher(
-          enc5.cipherInfo.sslName,
-          enc5.cipherKey,
-          enc5.cipherIV,
-          enc5.macInfo.sslName,
-          enc5.macKey,
-          enc5.macInfo.isETM
+          enc6.cipherInfo.sslName,
+          enc6.cipherKey,
+          enc6.cipherIV,
+          enc6.macInfo.sslName,
+          enc6.macKey,
+          enc6.macInfo.isETM
         );
         this._dead = false;
       }
@@ -5434,11 +5434,11 @@ var require_crypto2 = __commonJS({
         __name(this, "ChaChaPolyDecipherNative");
       }
       constructor(config) {
-        const dec = config.inbound;
-        this.inSeqno = dec.seqno;
-        this._onPayload = dec.onPayload;
-        this._decKeyMain = dec.decipherKey.slice(0, 32);
-        this._decKeyPktLen = dec.decipherKey.slice(32);
+        const dec2 = config.inbound;
+        this.inSeqno = dec2.seqno;
+        this._onPayload = dec2.onPayload;
+        this._decKeyMain = dec2.decipherKey.slice(0, 32);
+        this._decKeyPktLen = dec2.decipherKey.slice(32);
         this._len = 0;
         this._lenBuf = Buffer.alloc(4);
         this._lenPos = 0;
@@ -5549,10 +5549,10 @@ var require_crypto2 = __commonJS({
         __name(this, "ChaChaPolyDecipherBinding");
       }
       constructor(config) {
-        const dec = config.inbound;
-        this.inSeqno = dec.seqno;
-        this._onPayload = dec.onPayload;
-        this._instance = new ChaChaPolyDecipher(dec.decipherKey);
+        const dec2 = config.inbound;
+        this.inSeqno = dec2.seqno;
+        this._onPayload = dec2.onPayload;
+        this._instance = new ChaChaPolyDecipher(dec2.decipherKey);
         this._len = 0;
         this._lenBuf = Buffer.alloc(4);
         this._lenPos = 0;
@@ -5638,13 +5638,13 @@ var require_crypto2 = __commonJS({
         __name(this, "AESGCMDecipherNative");
       }
       constructor(config) {
-        const dec = config.inbound;
-        this.inSeqno = dec.seqno;
-        this._onPayload = dec.onPayload;
+        const dec2 = config.inbound;
+        this.inSeqno = dec2.seqno;
+        this._onPayload = dec2.onPayload;
         this._decipherInstance = null;
-        this._decipherSSLName = dec.decipherInfo.sslName;
-        this._decipherKey = dec.decipherKey;
-        this._decipherIV = dec.decipherIV;
+        this._decipherSSLName = dec2.decipherInfo.sslName;
+        this._decipherKey = dec2.decipherKey;
+        this._decipherIV = dec2.decipherIV;
         this._len = 0;
         this._lenBytes = 0;
         this._packet = null;
@@ -5753,13 +5753,13 @@ var require_crypto2 = __commonJS({
         __name(this, "AESGCMDecipherBinding");
       }
       constructor(config) {
-        const dec = config.inbound;
-        this.inSeqno = dec.seqno;
-        this._onPayload = dec.onPayload;
+        const dec2 = config.inbound;
+        this.inSeqno = dec2.seqno;
+        this._onPayload = dec2.onPayload;
         this._instance = new AESGCMDecipher(
-          dec.decipherInfo.sslName,
-          dec.decipherKey,
-          dec.decipherIV
+          dec2.decipherInfo.sslName,
+          dec2.decipherKey,
+          dec2.decipherIV
         );
         this._len = 0;
         this._lenBytes = 0;
@@ -5844,32 +5844,32 @@ var require_crypto2 = __commonJS({
         __name(this, "GenericDecipherNative");
       }
       constructor(config) {
-        const dec = config.inbound;
-        this.inSeqno = dec.seqno;
-        this._onPayload = dec.onPayload;
+        const dec2 = config.inbound;
+        this.inSeqno = dec2.seqno;
+        this._onPayload = dec2.onPayload;
         this._decipherInstance = createDecipheriv(
-          dec.decipherInfo.sslName,
-          dec.decipherKey,
-          dec.decipherIV
+          dec2.decipherInfo.sslName,
+          dec2.decipherKey,
+          dec2.decipherIV
         );
         this._decipherInstance.setAutoPadding(false);
         this._block = Buffer.allocUnsafe(
-          dec.macInfo.isETM ? 4 : dec.decipherInfo.blockLen
+          dec2.macInfo.isETM ? 4 : dec2.decipherInfo.blockLen
         );
-        this._blockSize = dec.decipherInfo.blockLen;
+        this._blockSize = dec2.decipherInfo.blockLen;
         this._blockPos = 0;
         this._len = 0;
         this._packet = null;
         this._packetPos = 0;
         this._pktLen = 0;
-        this._mac = Buffer.allocUnsafe(dec.macInfo.actualLen);
+        this._mac = Buffer.allocUnsafe(dec2.macInfo.actualLen);
         this._macPos = 0;
-        this._macSSLName = dec.macInfo.sslName;
-        this._macKey = dec.macKey;
-        this._macActualLen = dec.macInfo.actualLen;
-        this._macETM = dec.macInfo.isETM;
+        this._macSSLName = dec2.macInfo.sslName;
+        this._macKey = dec2.macKey;
+        this._macActualLen = dec2.macInfo.actualLen;
+        this._macETM = dec2.macInfo.isETM;
         this._macInstance = null;
-        const discardLen = dec.decipherInfo.discardLen;
+        const discardLen = dec2.decipherInfo.discardLen;
         if (discardLen) {
           let discard = DISCARD_CACHE.get(discardLen);
           if (discard === void 0) {
@@ -6013,29 +6013,29 @@ var require_crypto2 = __commonJS({
         __name(this, "GenericDecipherBinding");
       }
       constructor(config) {
-        const dec = config.inbound;
-        this.inSeqno = dec.seqno;
-        this._onPayload = dec.onPayload;
+        const dec2 = config.inbound;
+        this.inSeqno = dec2.seqno;
+        this._onPayload = dec2.onPayload;
         this._instance = new GenericDecipher(
-          dec.decipherInfo.sslName,
-          dec.decipherKey,
-          dec.decipherIV,
-          dec.macInfo.sslName,
-          dec.macKey,
-          dec.macInfo.isETM,
-          dec.macInfo.actualLen
+          dec2.decipherInfo.sslName,
+          dec2.decipherKey,
+          dec2.decipherIV,
+          dec2.macInfo.sslName,
+          dec2.macKey,
+          dec2.macInfo.isETM,
+          dec2.macInfo.actualLen
         );
         this._block = Buffer.allocUnsafe(
-          dec.macInfo.isETM || dec.decipherInfo.stream ? 4 : dec.decipherInfo.blockLen
+          dec2.macInfo.isETM || dec2.decipherInfo.stream ? 4 : dec2.decipherInfo.blockLen
         );
         this._blockPos = 0;
         this._len = 0;
         this._packet = null;
         this._pktLen = 0;
-        this._mac = Buffer.allocUnsafe(dec.macInfo.actualLen);
+        this._mac = Buffer.allocUnsafe(dec2.macInfo.actualLen);
         this._macPos = 0;
-        this._macActualLen = dec.macInfo.actualLen;
-        this._macETM = dec.macInfo.isETM;
+        this._macActualLen = dec2.macInfo.actualLen;
+        this._macETM = dec2.macInfo.isETM;
       }
       free() {
         this._instance.free();
@@ -20079,15 +20079,15 @@ var require_keygen = __commonJS({
             privBin.set(extra, pos += privBlob.length);
           }
           {
-            const b642 = privBin.base64Slice(0, privBin.length);
-            let formatted = b642.replace(/.{64}/g, "$&\n");
-            if (b642.length & 63)
+            const b643 = privBin.base64Slice(0, privBin.length);
+            let formatted = b643.replace(/.{64}/g, "$&\n");
+            if (b643.length & 63)
               formatted += "\n";
             privateB64 += formatted;
           }
           {
-            const b642 = parsed.pub.base64Slice(0, parsed.pub.length);
-            publicB64 = `${parsed.sshName} ${b642}${comment ? ` ${comment}` : ""}`;
+            const b643 = parsed.pub.base64Slice(0, parsed.pub.length);
+            publicB64 = `${parsed.sshName} ${b643}${comment ? ` ${comment}` : ""}`;
           }
           privateB64 += "-----END OPENSSH PRIVATE KEY-----\n";
           return {
@@ -23775,6 +23775,7 @@ var initialized = false;
 async function ensureSchema(db) {
   if (initialized) return;
   await db.batch(SCHEMA_STATEMENTS.map((s) => db.prepare(s)));
+  await db.prepare("CREATE TABLE IF NOT EXISTS key_rotation_state (id INTEGER PRIMARY KEY CHECK (id=1), ciphertext TEXT, iv TEXT, lock_until INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS panel_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
   for (const column of ["subscription_plan_number TEXT", "email_address TEXT", "registration_address TEXT"]) {
     try {
@@ -23794,6 +23795,157 @@ async function ensureSchema(db) {
   initialized = true;
 }
 __name(ensureSchema, "ensureSchema");
+
+// src/key-rotation.ts
+var enc4 = new TextEncoder();
+var dec = new TextDecoder();
+var b64 = /* @__PURE__ */ __name((v) => {
+  let s = "";
+  for (const n of v) s += String.fromCharCode(n);
+  return btoa(s);
+}, "b64");
+var un64 = /* @__PURE__ */ __name((v) => Uint8Array.from(atob(v), (c) => c.charCodeAt(0)), "un64");
+async function derive(secret, info, salt = "Ounerk-v1") {
+  const master = await crypto.subtle.importKey("raw", enc4.encode(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: enc4.encode(salt), info: enc4.encode(info) },
+    master,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+__name(derive, "derive");
+async function decrypt(secret, info, ciphertext, iv) {
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: un64(iv) },
+    await derive(secret, info),
+    un64(ciphertext)
+  );
+  return new Uint8Array(plain);
+}
+__name(decrypt, "decrypt");
+async function encrypt(secret, info, plain) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    await derive(secret, info),
+    plain
+  );
+  return { ciphertext: b64(new Uint8Array(ciphertext)), iv: b64(iv) };
+}
+__name(encrypt, "encrypt");
+async function wrapKey(backupSecret, key2) {
+  return encrypt(backupSecret, "Ounerk-key-backup", enc4.encode(key2));
+}
+__name(wrapKey, "wrapKey");
+async function unwrapKey(backupSecret, ciphertext, iv) {
+  return dec.decode(await decrypt(backupSecret, "Ounerk-key-backup", ciphertext, iv));
+}
+__name(unwrapKey, "unwrapKey");
+async function rewrapPair(oldKey, newKey, info, ciphertext, iv) {
+  if (!ciphertext || !iv) return null;
+  try {
+    const plain = await decrypt(oldKey, info, ciphertext, iv);
+    return encrypt(newKey, info, plain);
+  } catch (oldError) {
+    try {
+      await decrypt(newKey, info, ciphertext, iv);
+      return null;
+    } catch {
+      throw oldError;
+    }
+  }
+}
+__name(rewrapPair, "rewrapPair");
+async function ensureKeyRotation(env) {
+  if (!env.KEY_ENCRYPTION_SECRET) throw new Error("KEY_ENCRYPTION_SECRET \u672A\u914D\u7F6E\u3002");
+  if (!env.KEY_ENCRYPTION_BACKUP_SECRET) throw new Error("KEY_ENCRYPTION_BACKUP_SECRET \u672A\u914D\u7F6E\uFF0C\u62D2\u7EDD\u6267\u884C\u53EF\u80FD\u5BFC\u81F4\u6570\u636E\u65E0\u6CD5\u6062\u590D\u7684\u5BC6\u94A5\u8F6E\u6362\u3002");
+  const now = Math.floor(Date.now() / 1e3);
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO key_rotation_state(id,ciphertext,iv,lock_until,updated_at) VALUES(1,NULL,NULL,0,?)"
+  ).bind(now).run();
+  const lock = await env.DB.prepare(
+    "UPDATE key_rotation_state SET lock_until=? WHERE id=1 AND COALESCE(lock_until,0)<?"
+  ).bind(now + 180, now).run();
+  if (!lock.meta.changes) return;
+  try {
+    const state = await env.DB.prepare(
+      "SELECT ciphertext,iv FROM key_rotation_state WHERE id=1"
+    ).first();
+    let oldKey = env.KEY_ENCRYPTION_SECRET;
+    if (state?.ciphertext && state.iv) {
+      oldKey = await unwrapKey(env.KEY_ENCRYPTION_BACKUP_SECRET, state.ciphertext, state.iv);
+    } else if (env.KEY_ENCRYPTION_SECRET_PREVIOUS && env.KEY_ENCRYPTION_SECRET_PREVIOUS !== env.KEY_ENCRYPTION_SECRET) {
+      oldKey = env.KEY_ENCRYPTION_SECRET_PREVIOUS;
+    }
+    const changed = oldKey !== env.KEY_ENCRYPTION_SECRET;
+    const updates = [];
+    if (changed) {
+      const config = await env.DB.prepare("SELECT id,ciphertext,iv FROM app_config WHERE id=1").first();
+      if (config) {
+        const x = await rewrapPair(oldKey, env.KEY_ENCRYPTION_SECRET, "OCI-private-config", config.ciphertext, config.iv);
+        if (x) updates.push({ sql: "UPDATE app_config SET ciphertext=?,iv=?,updated_at=? WHERE id=1", values: [x.ciphertext, x.iv, now] });
+      }
+      const accounts = await env.DB.prepare(
+        "SELECT id,private_key_ciphertext,private_key_iv,passphrase_ciphertext,passphrase_iv FROM oci_accounts"
+      ).all();
+      for (const r of accounts.results || []) {
+        const p2 = await rewrapPair(oldKey, env.KEY_ENCRYPTION_SECRET, "OCI-feature-store", r.private_key_ciphertext, r.private_key_iv);
+        const q = await rewrapPair(oldKey, env.KEY_ENCRYPTION_SECRET, "OCI-feature-store", r.passphrase_ciphertext, r.passphrase_iv);
+        if (p2 || q) updates.push({
+          sql: "UPDATE oci_accounts SET private_key_ciphertext=COALESCE(?,private_key_ciphertext),private_key_iv=COALESCE(?,private_key_iv),passphrase_ciphertext=COALESCE(?,passphrase_ciphertext),passphrase_iv=COALESCE(?,passphrase_iv),updated_at=? WHERE id=?",
+          values: [p2?.ciphertext ?? null, p2?.iv ?? null, q?.ciphertext ?? null, q?.iv ?? null, now, r.id]
+        });
+      }
+      const ssh = await env.DB.prepare(
+        "SELECT id,secret_ciphertext,secret_iv,passphrase_ciphertext,passphrase_iv FROM ssh_connections"
+      ).all();
+      for (const r of ssh.results || []) {
+        const p2 = await rewrapPair(oldKey, env.KEY_ENCRYPTION_SECRET, "OCI-feature-store", r.secret_ciphertext, r.secret_iv);
+        const q = await rewrapPair(oldKey, env.KEY_ENCRYPTION_SECRET, "OCI-feature-store", r.passphrase_ciphertext, r.passphrase_iv);
+        if (p2 || q) updates.push({
+          sql: "UPDATE ssh_connections SET secret_ciphertext=COALESCE(?,secret_ciphertext),secret_iv=COALESCE(?,secret_iv),passphrase_ciphertext=COALESCE(?,passphrase_ciphertext),passphrase_iv=COALESCE(?,passphrase_iv),updated_at=? WHERE id=?",
+          values: [p2?.ciphertext ?? null, p2?.iv ?? null, q?.ciphertext ?? null, q?.iv ?? null, now, r.id]
+        });
+      }
+      const vnc = await env.DB.prepare("SELECT id,key_ciphertext,key_iv FROM vnc_sessions").all();
+      for (const r of vnc.results || []) {
+        const x = await rewrapPair(oldKey, env.KEY_ENCRYPTION_SECRET, "OCI-feature-store", r.key_ciphertext, r.key_iv);
+        if (x) updates.push({ sql: "UPDATE vnc_sessions SET key_ciphertext=?,key_iv=? WHERE id=?", values: [x.ciphertext, x.iv, r.id] });
+      }
+      const secrets = await env.DB.prepare("SELECT key,ciphertext,iv FROM system_secrets").all();
+      for (const r of secrets.results || []) {
+        const x = await rewrapPair(oldKey, env.KEY_ENCRYPTION_SECRET, "OCI-feature-store", r.ciphertext, r.iv);
+        if (x) updates.push({ sql: "UPDATE system_secrets SET ciphertext=?,iv=?,updated_at=? WHERE key=?", values: [x.ciphertext, x.iv, now, r.key] });
+      }
+      const tasks = await env.DB.prepare("SELECT id,payload_json FROM tasks WHERE payload_json LIKE '%rootPasswordEnc%'").all();
+      for (const task of tasks.results || []) {
+        const payload = JSON.parse(task.payload_json || "{}");
+        const root = payload.rootPasswordEnc;
+        if (!root?.ciphertext || !root?.iv) continue;
+        const x = await rewrapPair(oldKey, env.KEY_ENCRYPTION_SECRET, "OCI-feature-store", root.ciphertext, root.iv);
+        if (x) {
+          payload.rootPasswordEnc = x;
+          updates.push({ sql: "UPDATE tasks SET payload_json=?,updated_at=? WHERE id=?", values: [JSON.stringify(payload), now, task.id] });
+        }
+      }
+      if (updates.length > 900) throw new Error("\u5F85\u8FC1\u79FB\u52A0\u5BC6\u8BB0\u5F55\u8D85\u8FC7\u5355\u6279\u5B89\u5168\u4E0A\u9650\uFF08900\uFF09\uFF0C\u5DF2\u4E2D\u6B62\u4E14\u672A\u4FEE\u6539\u4EFB\u4F55\u6570\u636E\u3002");
+    }
+    const backup = await wrapKey(env.KEY_ENCRYPTION_BACKUP_SECRET, env.KEY_ENCRYPTION_SECRET);
+    const statements = updates.map((x) => env.DB.prepare(x.sql).bind(...x.values));
+    statements.push(env.DB.prepare(
+      "UPDATE key_rotation_state SET ciphertext=?,iv=?,lock_until=0,updated_at=? WHERE id=1"
+    ).bind(backup.ciphertext, backup.iv, now));
+    await env.DB.batch(statements);
+    console.log("[Ounerk] encryption key state synchronized", { rotated: changed, records: updates.length });
+  } catch (error) {
+    await env.DB.prepare("UPDATE key_rotation_state SET lock_until=0 WHERE id=1").run().catch(() => {
+    });
+    throw error;
+  }
+}
+__name(ensureKeyRotation, "ensureKeyRotation");
 
 // src/index.ts
 var INLINE_UI = { "js/main.js": { "body": `import { api, h, mount, store, toast, fail, act } from "./core.js";
@@ -25372,7 +25524,7 @@ export async function cost(box) {
   drawFilters(); query();
 }
 `, "type": "text/javascript; charset=utf-8" }, "css/app.css": { "body": ':root{--bg:#f5f6f8;--panel:#fff;--panel2:#f0f2f5;--text:#1b1f27;--muted:#667085;--line:#e3e6ec;--brand:#0ea5e9;--brand-ink:#fff;--ok:#16a34a;--warn:#0284c7;--err:#dc2626;--info:#0284c7;--shadow:0 1px 3px rgba(16,24,40,.08),0 6px 20px rgba(16,24,40,.06);--r:12px}\n@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--text:#e8eaf0;--muted:#98a2b3;--line:#2a303c;--shadow:0 1px 3px rgba(0,0,0,.5)}}\n*{box-sizing:border-box}html,body{margin:0;height:100%}\nbody{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}\na{color:var(--info)}button,input,select,textarea{font:inherit;color:inherit}\n.hide{display:none!important}\n.layout{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100%;transition:grid-template-columns .18s ease}.layout.sidebar-collapsed{grid-template-columns:68px minmax(0,1fr)}\n.side{width:auto;min-width:0;background:var(--panel);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow:auto}\n.brand{display:flex;align-items:center;gap:10px;padding:6px 10px 14px;font-weight:700;font-size:17px}\n.brand i{width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-style:normal}\n.side a{display:flex;gap:9px;align-items:center;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none}\n.side a:hover{background:var(--panel2)}.side a.on{background:var(--brand);color:var(--brand-ink)}\n.side .grp{font-size:11px;color:var(--muted);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.06em}\n.main{flex:1;min-width:0;display:flex;flex-direction:column}\n.top{display:flex;gap:10px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;padding-top:calc(10px + env(safe-area-inset-top,0px))}\n.top .sp{flex:1}.top select{max-width:260px}\n.btn.menu-btn{display:none}\n.page{padding:18px;max-width:1280px;width:100%}\nh1{font-size:20px;margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}\nh1 .btn{font-size:14px;font-weight:400}\nh2{font-size:15px;margin:18px 0 8px}\n.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:14px;margin-bottom:14px}\n.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}\n.stat{font-size:26px;font-weight:700}.muted{color:var(--muted)}.small{font-size:12px}\n.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.sp{justify-content:space-between}\n.btn{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}\n.btn:hover{background:var(--panel2)}.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}\n.btn.dan{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,var(--line))}.btn.sm{padding:3px 8px;font-size:12px}\n.btn:disabled{opacity:.5;cursor:not-allowed}\ninput,select,textarea{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);outline:none}\ninput:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}\ntextarea{min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}\ninput[type=checkbox]{width:auto}\nlabel.f{display:block;margin-bottom:10px}label.f>span{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}\n.twrap{overflow:auto;border:1px solid var(--line);border-radius:10px}\ntable{border-collapse:collapse;width:100%;min-width:560px}\nth,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}\nth{font-size:12px;color:var(--muted);background:var(--panel2);white-space:nowrap}tr:last-child td{border-bottom:0}\n.badge{display:inline-block;white-space:nowrap;flex-shrink:0;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--panel2);color:var(--muted)}\n.badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}\n.badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}\n.badge.err{background:color-mix(in srgb,var(--err) 16%,transparent);color:var(--err)}\n.badge.info{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}\n.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}\n.ovl{position:fixed;inset:0;background:rgba(10,12,18,.55);display:grid;place-items:center;z-index:50;padding:12px}\n.dlg{background:var(--panel);border-radius:14px;width:min(640px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.4)}\n.dlg.wide{width:min(980px,100%)}.dlg.full{width:min(1200px,100%)}.dlg.narrow{width:min(520px,100%)}\n.note-box{background:color-mix(in srgb,var(--info) 12%,transparent);color:var(--info);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:10px}\nlabel.f .req{color:var(--err);font-style:normal}\n.check-row{display:flex;gap:8px;align-items:flex-start;cursor:pointer}.check-row input{margin-top:3px;flex:none}\n.dlg header{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center}\n.dlg .bd{padding:14px 16px;overflow:auto}.dlg footer{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}\n.fgrid{display:grid;gap:0 12px;grid-template-columns:repeat(2,minmax(0,1fr))}.fgrid .full{grid-column:1/-1}\n#toasts{position:fixed;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:99}\n.toast{background:var(--text);color:var(--bg);padding:9px 14px;border-radius:10px;box-shadow:var(--shadow);max-width:360px;word-break:break-word}\n.toast.err{background:var(--err);color:#fff}.toast.ok{background:var(--ok);color:#fff}\n.login{min-height:100vh;display:grid;place-items:center;padding:16px}.login .card{width:min(380px,100%)}\n.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow:auto}\n.tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}\n.tabs button.on{color:var(--brand);border-color:var(--brand);font-weight:600}\n.term{background:#0b0e14;border-radius:10px;padding:6px;height:60vh;min-height:300px}\n.logbox{background:#0b0e14;color:#d6deeb;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}\n.logbox .e{color:#ff7b72}.logbox .w{color:#e3b341}.logbox .s{color:#56d364}\n.vnc{background:#000;height:calc(100dvh - 196px);min-height:420px;border-radius:10px;overflow:hidden}\n.sendbar{margin-left:auto;display:flex;gap:8px;align-items:flex-start;flex:1 1 440px;max-width:680px}\n.sendbar .send-ta{flex:1;min-width:220px;min-height:44px;height:44px;resize:vertical}\n.sendbar-side{display:flex;flex-direction:column;gap:4px}\n.sendbar-enter{display:flex;gap:4px;align-items:center;cursor:pointer}\n.empty{padding:28px;text-align:center;color:var(--muted)}\n.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:s .8s linear infinite}\n@keyframes s{to{transform:rotate(360deg)}}\n@media(max-width:860px){\n .side{position:fixed;left:0;top:0;bottom:0;z-index:40;transform:translateX(-100%);transition:transform .2s;box-shadow:var(--shadow)}\n .side.open{transform:none}.btn.menu-btn{display:inline-flex}.page{padding:12px}.fgrid{grid-template-columns:1fr}\n}\n\n/* \u4FA7\u680F\u6298\u53E0\uFF1A\u7531 Grid \u5217\u5BBD\u9A71\u52A8\uFF0C\u4E3B\u5185\u5BB9\u540C\u6B65\u6269\u5C55 */\n.sidebar-toggle{display:inline-flex!important;visibility:visible!important;min-width:92px;justify-content:center;flex:none}\n.layout.sidebar-collapsed .side{padding-left:8px;padding-right:8px;overflow-x:hidden}\n.layout.sidebar-collapsed .side .brand{justify-content:center;padding-left:4px;padding-right:4px}\n.layout.sidebar-collapsed .side .brand-label,\n.layout.sidebar-collapsed .side .nav-group-label,\n.layout.sidebar-collapsed .side .nav-label{display:none}\n.layout.sidebar-collapsed .side .grp{justify-content:center;padding:9px 0}\n.layout.sidebar-collapsed .side .nav-group-left{justify-content:center;width:100%}\n.layout.sidebar-collapsed .side .nav-group-icon{width:100%;flex-basis:100%;font-size:22px}\n.layout.sidebar-collapsed .side a{justify-content:center;padding:10px 6px}\n.layout.sidebar-collapsed .side a .nav-icon{font-size:20px;width:28px;text-align:center}\n.side .nav-groups{display:grid;grid-template-columns:max-content;width:max-content;max-width:100%;min-width:0;align-self:flex-start}.side .nav-section{width:100%;min-width:0;margin:2px 0}\n.side .grp{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:0;border-radius:7px;background:transparent;color:var(--text);font-family:inherit;font-size:14px;font-weight:500;line-height:1.4;text-align:left;cursor:pointer}\n.side .grp:hover,.side .nav-section.expanded>.grp{background:var(--panel2)}\n.side .nav-group-left{display:flex;align-items:center;gap:11px;min-width:0}\n.side .nav-group-icon{width:25px;flex:0 0 25px;text-align:center;font-size:22px;line-height:1;color:var(--muted)}\n.side .nav-group-label{white-space:nowrap}\n.side .nav-group-chevron{color:var(--muted);font-size:21px;font-weight:400;line-height:1;transition:transform .16s ease}\n.side .nav-section.expanded .nav-group-chevron{transform:rotate(90deg)}\n.side .nav-items{display:grid;gap:3px;padding:2px 0 6px}\n.side .nav-items[hidden]{display:grid;visibility:hidden;height:0;overflow:hidden;padding:0}\n.layout.sidebar-collapsed .side .nav-group-chevron{display:none}\n.side .nav-items{width:100%;min-width:0;max-width:100%}\n.side .nav-items a{width:100%;min-width:0;box-sizing:border-box;padding-top:6px;padding-bottom:6px}\n.side .nav-items a .nav-label{font-size:13px;white-space:nowrap}\n.side .nav-items a.on{width:100%;max-width:100%;box-sizing:border-box}\n.object-storage-icon{display:inline-grid;place-items:center;width:28px;height:28px;font-size:22px;line-height:1;vertical-align:middle}\n.launch-dialog{width:min(920px,calc(100vw - 28px));max-height:94vh}\n.launch-dialog .bd{padding:16px;background:var(--bg);overflow:auto}\n.launch-form{display:grid;gap:14px}\n.launch-section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}\n.launch-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}\n.launch-section-head strong{font-size:14px}\n.launch-section .fgrid{gap:0 14px}\n.launch-section .f{min-width:0}\n.launch-spec-presets{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 8px}\n.launch-presets{display:flex;gap:7px;flex-wrap:wrap}\n.launch-tools{margin:-4px 0 10px}\n.launch-dialog .dlg footer{background:var(--panel);position:sticky;bottom:0}\n@media(max-width:640px){.launch-section-head{display:block}.launch-section-head .small{display:block;margin-top:3px}.launch-dialog .bd{padding:10px}.launch-section{padding:12px}}\n@media(max-width:860px){\n  .layout,.layout.sidebar-collapsed{grid-template-columns:minmax(0,1fr)}\n  .side{width:216px;min-width:216px}\n}\n\n/* \u5B9E\u4F8B\u6A21\u677F\u5361\u7247\u4E0E\u4FA7\u680F\u5185\u53EF\u89C1\u6298\u53E0\u63A7\u4EF6 */\n.boot-template-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:4px 0 14px}\n.boot-template-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;padding:13px 14px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;min-height:94px}\n.boot-template-card:hover{border-color:var(--brand)}\n.boot-template-card.selected{border:2px solid var(--brand);background:var(--panel2);padding:12px 13px}\n.boot-template-card strong{font-size:14px}\n.boot-template-card>span{font-size:12px;color:var(--muted)}\n.boot-template-card .template-paid{color:var(--warn);font-weight:600}\n.boot-template-card .template-free{color:var(--ok)}\n.boot-custom-shape{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n@media(max-width:640px){.boot-template-grid{grid-template-columns:1fr}}\n\n.boot-disk-presets{margin:6px 0 12px}.boot-disk-presets>.small{margin-bottom:6px}\n\n.side .brand{position:relative;padding-right:38px}\n.side-collapse-btn{position:absolute;right:2px;top:6px;width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text);font-size:21px;line-height:1;cursor:pointer;display:grid;place-items:center;z-index:3}\n.layout.sidebar-collapsed .side .brand{padding-right:4px}\n.layout.sidebar-collapsed .side-collapse-btn{right:0;top:40px;width:32px;height:28px}\n\n.side .nav-group-icon svg{width:22px;height:22px;display:block;fill:currentColor}\n\n/* ===== \u7EDF\u4E00\u56FE\u6807 + \u6536\u8D77\u6001\u5BF9\u9F50\uFF08\u8986\u76D6\u4E0A\u65B9\u65E7\u89C4\u5219\uFF09 ===== */\n.nav-icon,.nav-group-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:0;line-height:0}\n.nav-icon{width:22px;height:22px}.nav-group-icon{width:24px;height:24px;flex-basis:24px}\n.nav-icon svg.ic,.nav-group-icon svg.ic{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}\n.layout.sidebar-collapsed .side .nav-groups{width:100%;max-width:100%;align-self:stretch;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px}\n.layout.sidebar-collapsed .side .nav-section{width:100%;margin:0;display:flex;flex-direction:column;align-items:center}\n.layout.sidebar-collapsed .side .grp{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;gap:0;justify-content:center;border-radius:10px}\n.layout.sidebar-collapsed .side .nav-group-left{width:auto;justify-content:center;gap:0}\n.layout.sidebar-collapsed .side .brand{flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:2px 0 12px}\n.layout.sidebar-collapsed .side-collapse-btn{position:static;right:auto;top:auto;width:36px;height:28px;margin:0 auto}\n.layout.sidebar-collapsed .side .nav-items{width:44px;justify-items:center}\n.layout.sidebar-collapsed .side .nav-items a{width:44px;min-width:44px;height:40px;padding:0;justify-content:center}\n.layout.sidebar-collapsed .side .nav-items a .nav-icon{width:22px}\n\n/* \u5B50\u83DC\u5355\u56FE\u6807\u6BD4\u4E3B\u83DC\u5355\u56FE\u6807\u5C0F\u4E00\u6863\uFF0820px \u2192 17px\uFF0C\u7EA6 0.85 \u500D\uFF09 */\n.nav-items a .nav-icon svg.ic{width:17px;height:17px}\n\n/* Task running status emphasis */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:68px;height:24px;padding:0 10px;line-height:24px;text-align:center;vertical-align:middle}\n\n/* Enlarge green valid-status pills */\n.badge.ok{font-size:13px;padding:3px 12px;line-height:1.35}\n\n/* \u8D26\u53F7\u8BE6\u60C5\uFF1A\u5185\u5BB9\u5BBD\u5EA6\u81EA\u9002\u5E94\uFF0C\u5B57\u6BB5\u548C\u503C\u7EDF\u4E00\u5DE6\u5BF9\u9F50 */\n.dlg.compact{width:fit-content;max-width:calc(100vw - 28px)}\n.dlg.compact .bd{width:fit-content;max-width:calc(100vw - 60px);box-sizing:border-box}\n.account-detail-content{width:fit-content;max-width:min(520px,calc(100vw - 64px));}\n\n/* \u8D26\u53F7\u8BE6\u60C5\u5F39\u7A97\uFF08\u53C2\u7167 oci-helper-serverless \u7684\u5E03\u5C40\uFF09 */\n.dlg.detail{width:min(600px,calc(100vw - 28px))}\n.acct-detail{padding:2px 6px 0}\n.acct-detail .kv-hero{margin:22px 0 14px;padding-left:22px}\n.acct-detail .kv-hero-val{font-size:18px;font-weight:700;margin-top:6px}\n.acct-detail .kv-row{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:start;padding:15px 0;border-bottom:1px solid var(--line);text-align:left}\n.acct-detail .kv-row:last-child{border-bottom:0}\n.acct-detail .kv-k{color:var(--muted)}\n.acct-detail .kv-v{min-width:0;overflow-wrap:anywhere}\n\n/* \u4EFB\u52A1\u72B6\u6001\u80F6\u56CA\uFF1A\u5BBD\u5EA6\u6BD4\u539F\u6765\u77ED 15%\uFF0868px \u2192 58px\uFF09\uFF0C\u6587\u5B57\u5782\u76F4\u5C45\u4E2D */\n.badge.task-running-badge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:58px;min-width:58px;height:24px;padding:0 0 2px;line-height:1;font-size:12px;text-align:center;vertical-align:middle}\n\n\n/* ===== \u79FB\u52A8\u7AEF\u9002\u914D\uFF1A\u8868\u683C\u884C\u5361\u7247\u5316\uFF0C\u907F\u514D\u6A2A\u5411\u6EDA\u52A8 ===== */\n@media (max-width: 760px) {\n  html, body { min-width: 320px; width: 100%; overflow-x: hidden; }\n  .layout, .layout.sidebar-collapsed { display: block; min-height: 100dvh; }\n  .main { width: 100%; min-width: 0; }\n  .top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 7px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; }\n  .top .menu-btn { display: inline-flex; flex: 0 0 auto; }\n  .top .sidebar-toggle { display: none !important; }\n  .top select { flex: 1 1 140px; width: auto; min-width: 0; max-width: none; }\n  .top .sp { display: none; }\n  .top > .btn { flex: 0 0 auto; padding: 6px 9px; }\n  .page { width: 100%; max-width: 100%; min-width: 0; padding: 10px; overflow-x: clip; }\n  h1 { gap: 7px; font-size: 18px; }\n  h1 .btn { font-size: 12px; padding: 6px 9px; }\n  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }\n  .card { min-width: 0; padding: 11px; margin-bottom: 10px; }\n  .stat { font-size: 22px; }\n  .row { min-width: 0; }\n  .twrap { overflow: visible; border: 0; border-radius: 0; }\n  .twrap > table { display: block; width: 100%; min-width: 0; border-collapse: separate; border-spacing: 0 9px; }\n  .twrap > table > thead { display: none; }\n  .twrap > table > tbody { display: grid; gap: 9px; width: 100%; }\n  .twrap > table > tbody > tr { display: block; min-width: 0; width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); box-shadow: var(--shadow); }\n  .twrap > table > tbody > tr > td { display: grid; grid-template-columns: minmax(78px, 30%) minmax(0, 1fr); gap: 8px; align-items: start; min-width: 0; width: 100%; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; word-break: break-word; }\n  .twrap > table > tbody > tr > td:last-child { border-bottom: 0; }\n  .twrap > table > tbody > tr > td::before { content: attr(data-label); color: var(--muted); font-size: 12px; line-height: 1.5; font-weight: 500; }\n  .twrap td .mono { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }\n  .twrap td .row { flex-wrap: wrap !important; white-space: normal !important; gap: 6px !important; min-width: 0 !important; }\n  .twrap td .btn { white-space: normal; max-width: 100%; }\n  .twrap td [style*="white-space:nowrap"] { white-space: normal !important; }\n  .ovl { place-items: end center; padding: 0; }\n  .dlg, .dlg.wide, .dlg.full, .dlg.detail, .dlg.compact { width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 16px 16px 0 0; margin: 0; }\n  .dlg header { padding: 12px 14px; }\n  .dlg .bd { min-width: 0; max-width: 100%; padding: 12px 14px; overflow-x: hidden; }\n  .dlg footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }\n  .dlg footer .btn { flex: 1 1 auto; justify-content: center; }\n  .fgrid { grid-template-columns: minmax(0, 1fr); }\n  .fgrid .full { grid-column: auto; }\n  .acct-detail { padding: 0; }\n  .acct-detail .kv-hero { margin: 14px 0 12px; padding-left: 0; }\n  .acct-detail .kv-row { grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 11px 0; }\n  .launch-dialog { width: 100%; max-height: 94dvh; }\n  .launch-dialog .bd { padding: 9px; }\n  .launch-section { padding: 10px; }\n  .boot-template-grid { grid-template-columns: minmax(0, 1fr); }\n  .term, .logbox, .vnc { max-width: 100%; }\n  #toasts { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }\n  .toast { max-width: 100%; }\n}\n@media (max-width: 380px) {\n  .grid { grid-template-columns: minmax(0, 1fr); }\n  .twrap > table > tbody > tr > td { grid-template-columns: minmax(68px, 28%) minmax(0, 1fr); gap: 6px; }\n}\n/* ===== \u6D41\u91CF / \u8D39\u7528\u9875\u9762 ===== */\n.filters{padding:14px 16px}\n.filter-row{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-start}\n.filter-row label.f{margin:0 0 10px;min-width:128px;flex:1 1 128px;max-width:220px}\n.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:99px;padding:3px 11px;font-size:12px;cursor:pointer}\n.chip:hover{background:var(--panel2)}.chip.off{opacity:.4}.chip.static{cursor:default}\n.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}.chip .dot{margin-right:0}\n.stat-card .stat{font-size:24px}\n.chart{width:100%}\n.legend{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 8px}\n.chart-stage{position:relative}\n.chart-svg{display:block;width:100%;height:auto}\n.chart-svg .grid-line{stroke:var(--line);stroke-width:1}\n.chart-svg .axis-text{fill:var(--muted);font-size:11px}\n.chart-svg .guide{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}\n.chart-tip{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:7px 10px;font-size:12px;line-height:1.6;pointer-events:none;white-space:nowrap}\n.chart-tip .tip-t{font-weight:600;margin-bottom:2px}\n.share{display:flex;align-items:center;gap:8px;min-width:150px}\n.bar{flex:1;min-width:80px;height:8px;background:var(--panel2);border-radius:99px;overflow:hidden}\n.bar i{display:block;height:100%;background:var(--brand);border-radius:99px}\n.progress{height:12px;background:var(--panel2);border-radius:99px;overflow:hidden;margin-top:10px}\n.progress i{display:block;height:100%;border-radius:99px;background:var(--ok)}\n.progress.warn i{background:var(--warn)}.progress.err i{background:var(--err)}\n.hbars{display:grid;gap:9px;padding:6px 2px}\n.hbar{display:grid;grid-template-columns:minmax(90px,200px) 1fr 120px;gap:10px;align-items:center}\n.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .hv{text-align:right;font-variant-numeric:tabular-nums}\n.hbar .bar{height:12px}\n.filter-row label.f.wide{min-width:178px;flex:1 1 178px}\n\n/* \u767B\u5F55\u65B9\u5F0F\u9875\u7B7E\uFF08root \u5BC6\u7801 / SSH \u5BC6\u94A5\uFF09 */\n.seg{display:inline-flex;gap:3px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px}\n.seg button{border:0;background:transparent;padding:5px 14px;border-radius:8px;cursor:pointer;color:var(--muted);white-space:nowrap}\n.seg button.on{background:color-mix(in srgb,var(--info) 18%,var(--panel));color:var(--info);font-weight:600}\n.login-head{display:flex;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}\n.login-head>span{font-size:12px;color:var(--muted)}\n.login-row{display:flex;gap:8px}.login-row input{flex:1;min-width:0}.login-gen{flex:0 0 auto;justify-content:center}\n/* \u76F4\u63A5\u5F00\u673A\uFF1A\u67B6\u6784\u9009\u62E9\u4E0E\u63D0\u793A */\n.arch-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}\n.arch-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--panel);cursor:pointer;color:var(--text)}\n.arch-card span{font-size:12px;color:var(--muted)}\n.arch-card.on{border:2px solid var(--info);background:color-mix(in srgb,var(--info) 10%,var(--panel));padding:11px}\n.arch-card:disabled{opacity:.45;cursor:not-allowed}\n.card.soft{background:var(--panel2);box-shadow:none}\n.notice{background:color-mix(in srgb,var(--info) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--info) 35%,var(--line));border-radius:10px;padding:10px 12px;font-size:13px;margin-top:12px}\n/* \u4EEA\u8868\u76D8 */\n.stat-card.alert{border-color:color-mix(in srgb,var(--err) 55%,var(--line))}\n.stat-card.alert .stat{color:var(--err)}\n.stat-sub{margin-top:2px}\n.alert-card{border-color:color-mix(in srgb,var(--warn) 60%,var(--line));background:color-mix(in srgb,var(--warn) 8%,var(--panel))}\n/* \u8BBE\u7F6E\u9875\u5B9A\u4F4D\u9AD8\u4EAE */\n.card.flash{outline:2px solid var(--brand);outline-offset:2px}\n@media(max-width:640px){.arch-grid{grid-template-columns:1fr}.login-row{flex-direction:column}.login-gen{width:100%}}\n\n/* ===== \u4EFB\u52A1\u7BA1\u7406\u9875\uFF08\u5361\u7247\u7F51\u683C\uFF09 ===== */\n.page-sub{color:var(--muted);font-size:13px;margin:-8px 0 12px}\n.task-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px}\n.task-acc{display:inline-flex;gap:8px;align-items:center}\n.task-acc-sel{width:auto;min-width:210px;max-width:320px}\n.task-tabs{margin-bottom:8px}\n.task-tabs .tab-ic{display:inline-flex;vertical-align:-2px;margin-right:5px}\n.btn .btn-ic{display:inline-flex;vertical-align:-2px;margin-right:5px}\n.task-status{margin-bottom:10px}\n.task-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}\n.task-grid>.empty,.task-grid>.card.empty{grid-column:1/-1}\n.task-card{display:flex;flex-direction:column;gap:9px;margin-bottom:0;min-width:0;padding:16px}\n.task-card-head{display:flex;align-items:flex-start;gap:10px}\n.task-title{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}\n.task-card-head .task-status-badge{flex:none;margin-top:1px}\n.task-name{font-weight:600;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}\n.task-created{font-size:11.5px;color:var(--muted);white-space:nowrap;line-height:1.35}\n.task-status-badge{min-width:64px;text-align:center}\n.task-meta{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.task-progress-wrap{display:flex;flex-direction:column;gap:5px}\n.task-progress-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;color:var(--muted)}\n.task-pct{font-weight:600;color:var(--text);font-size:12.5px}\n.task-progress{height:6px;background:var(--panel2);border-radius:99px;overflow:hidden}\n.task-progress i{display:block;height:100%;background:var(--brand);border-radius:99px;transition:width .3s ease}\n.task-progress.ok i{background:var(--ok)}.task-progress.warn i{background:var(--warn)}.task-progress.err i{background:var(--err)}\n.task-chips{display:flex;flex-wrap:wrap;gap:6px}\n.task-chip{display:inline-flex;align-items:center;height:24px;border:1px solid var(--line);background:var(--panel2);color:var(--muted);border-radius:99px;padding:0 10px;font-size:12px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}\n.task-msg{font-size:12px;line-height:1.5;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;min-height:36px}\n.task-msg.err{color:var(--err);background:color-mix(in srgb,var(--err) 8%,transparent);border-radius:8px;padding:6px 9px;min-height:0}\n.task-next{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}\n.task-next-label{flex:none}\n.task-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:auto;padding-top:10px;border-top:1px solid var(--line)}\n.task-actions .task-del{margin-left:auto;padding:4px 8px;line-height:0}\n.task-highlight{outline:2px solid var(--brand);outline-offset:2px}\n.task-pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}\n@media(max-width:860px){\n .task-grid{grid-template-columns:minmax(0,1fr)}\n .task-acc{flex:1 1 100%}\n .task-acc-sel{flex:1;min-width:0;max-width:none}\n .task-pager{justify-content:center}\n}\n.cidr-picker{display:grid;gap:8px}\n.cidr-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:26px}\n.cidr-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:99px;padding:2px 6px 2px 10px;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}\n.cidr-chip button{border:0;background:none;color:var(--muted);cursor:pointer;padding:0 2px;font-size:14px;line-height:1}\n.cidr-chip button:hover{color:var(--err)}\n.cidr-picker .row input{flex:1;min-width:0}\n\n/* SSH \u7EC8\u7AEF\u5F39\u7A97\uFF1A\u5916\u5C42\u4E0D\u6EDA\u52A8\uFF08\u53D1\u9001\u680F\u56FA\u5B9A\uFF09\uFF0C\u6EDA\u52A8\u53EA\u5728\u9ED1\u8272\u7EC8\u7AEF\u6846\u5185 */\n.dlg .bd:has(.term){overflow:hidden}\n.dlg .bd:has(.term) .term{height:min(68vh,calc(92dvh - 205px))}\n.term .xterm-viewport{scrollbar-width:none;overscroll-behavior:contain}.term .xterm-viewport::-webkit-scrollbar{display:none}\n', "type": "text/css; charset=utf-8" } };
-var enc4 = new TextEncoder();
+var enc5 = new TextEncoder();
 var ttl = 28800;
 var json = /* @__PURE__ */ __name((v, s = 200, h = {}) => {
   const headers = new Headers({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -25383,13 +25535,13 @@ var json = /* @__PURE__ */ __name((v, s = 200, h = {}) => {
   return new Response(JSON.stringify(v), { status: s, headers });
 }, "json");
 var hex = /* @__PURE__ */ __name((b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(""), "hex");
-var b64 = /* @__PURE__ */ __name((b) => {
+var b642 = /* @__PURE__ */ __name((b) => {
   let x = "";
   for (const n of b) x += String.fromCharCode(n);
   return btoa(x);
 }, "b64");
 var unb64 = /* @__PURE__ */ __name((s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), "unb64");
-var hash = /* @__PURE__ */ __name(async (s) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc4.encode(s)))), "hash");
+var hash = /* @__PURE__ */ __name(async (s) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc5.encode(s)))), "hash");
 var token = /* @__PURE__ */ __name((n = 32) => {
   const b = new Uint8Array(n);
   crypto.getRandomValues(b);
@@ -25455,14 +25607,14 @@ function sessionSecretMaterial(e, fingerprint) {
 }
 __name(sessionSecretMaterial, "sessionSecretMaterial");
 async function key(e, secret = e.KEY_ENCRYPTION_SECRET) {
-  const m = await crypto.subtle.importKey("raw", enc4.encode(secret), "HKDF", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: enc4.encode("Ounerk-v1"), info: enc4.encode("OCI-private-config") }, m, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const m = await crypto.subtle.importKey("raw", enc5.encode(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: enc5.encode("Ounerk-v1"), info: enc5.encode("OCI-private-config") }, m, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 __name(key, "key");
 async function saveEncrypted(c, e) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(e), enc4.encode(JSON.stringify(c)));
-  await e.DB.prepare("INSERT INTO app_config(id,ciphertext,iv,updated_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at=excluded.updated_at").bind(b64(new Uint8Array(ct)), b64(iv), Math.floor(Date.now() / 1e3)).run();
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(e), enc5.encode(JSON.stringify(c)));
+  await e.DB.prepare("INSERT INTO app_config(id,ciphertext,iv,updated_at) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext,iv=excluded.iv,updated_at=excluded.updated_at").bind(b642(new Uint8Array(ct)), b642(iv), Math.floor(Date.now() / 1e3)).run();
 }
 __name(saveEncrypted, "saveEncrypted");
 async function loadConfig(e) {
@@ -25541,14 +25693,14 @@ async function oci2(c, method, path, body, service = "iaas") {
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers = { date };
   if (body !== void 0) {
-    const bytes = enc4.encode(body);
-    const sum = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    const bytes = enc5.encode(body);
+    const sum = b642(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
     headers["content-type"] = "application/json";
     headers["x-content-sha256"] = sum;
     lines.push("content-type: application/json", "content-length: " + bytes.length, "x-content-sha256: " + sum);
   }
   const k = await crypto.subtle.importKey("pkcs8", pem(c.privateKey), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  const sig = b64(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", k, enc4.encode(lines.join("\n")))));
+  const sig = b642(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", k, enc5.encode(lines.join("\n")))));
   const signed = body !== void 0 ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint + '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + sig + '"';
   const r = await fetch("https://" + host + path, { method, headers, body });
@@ -25575,6 +25727,7 @@ async function handler(req, e) {
   if (!e.DB) return json({ error: "D1 \u6570\u636E\u5E93\u672A\u7ED1\u5B9A\u3002\u8BF7\u5728 Cloudflare \u4E2D\u4E3A Worker \u7ED1\u5B9A\u540D\u4E3A DB \u7684 D1 \u6570\u636E\u5E93\u540E\u91CD\u8BD5\u3002" }, 503);
   if (!e.KEY_ENCRYPTION_SECRET) return json({ error: "KEY_ENCRYPTION_SECRET \u672A\u8BBE\u7F6E\u3002\u8BF7\u5728 Cloudflare \u63A7\u5236\u53F0 \u2192 Workers \u2192 ounerk \u2192 Settings \u2192 Variables and Secrets \u4E2D\u4EE5 Secret \u7C7B\u578B\u6DFB\u52A0 KEY_ENCRYPTION_SECRET\uFF08\u4EFB\u610F\u968F\u673A\u5B57\u7B26\u4E32\uFF0C\u5EFA\u8BAE\u8DB3\u591F\u957F\uFF09\u540E\u91CD\u65B0\u90E8\u7F72\uFF1B\u8BE5\u5BC6\u94A5\u7528\u4E8E\u52A0\u5BC6\u5DF2\u5F55\u5165\u7684\u654F\u611F\u914D\u7F6E\uFF0C\u8BBE\u7F6E\u540E\u8BF7\u52FF\u968F\u610F\u66F4\u6539\u3002" }, 503);
   await ensureSchema(e.DB);
+  await ensureKeyRotation(e);
   const pw = await resolvePanelPassword(e);
   if (req.method === "POST" && u.pathname === "/api/auth/login") {
     const ip = await hash(sessionSecretMaterial(e, pw.fingerprint) + ":" + (req.headers.get("CF-Connecting-IP") || "unknown")), now = Math.floor(Date.now() / 1e3);
@@ -25806,6 +25959,7 @@ var index_default = { fetch(req, env) {
       console.error("[Ounerk] KEY_ENCRYPTION_SECRET \u672A\u8BBE\u7F6E\uFF0C\u8DF3\u8FC7\u5B9A\u65F6\u4EFB\u52A1\u3002\u8BF7\u5728 Cloudflare \u4E2D\u8BBE\u7F6E\u8BE5 Secret\u3002");
       return;
     }
+    await ensureKeyRotation(env);
     await scheduledOciTasks(env);
     await cleanupVncSessions(env).catch(() => {
     });
