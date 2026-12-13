@@ -312,15 +312,15 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
  * 抢机自适应间隔（租户级，按 429 反馈调整）：
  * - 从「手动设置的间隔」开始，最低就是手动设置（不低于 30 秒）；
  * - 撞 429：加 LAUNCH_UP_STEP_SEC（4）秒，最高 LAUNCH_MAX_PACING_SEC（99）秒；
- * - 连续 LAUNCH_DOWN_AFTER（3）轮没有 429：减 LAUNCH_DOWN_STEP_SEC（2）秒，最低回到手动设置；
+ * - 连续 LAUNCH_DOWN_AFTER（10）轮没有 429：减 LAUNCH_DOWN_STEP_SEC（1）秒（仿真：设 55 秒时 3 轮减 2 秒会有 13% 的 429，10 轮减 1 秒约 2.5%），最低回到手动设置；
  * - 有效间隔 = max(手动间隔, 学到的间隔)；手动设得比 99 更大时以手动为准。
  * 实测（SANJOSE-1，3.5 天 2426 轮）：实际间隔 ≥95 秒 649 轮 0 个 429；90–95 秒 111 轮 3 个；85–90 秒 77 轮 31 个。
  */
 export const LAUNCH_MAX_PACING_SEC = 99;
 export const LAUNCH_MIN_INTERVAL_SEC = 30;
 export const LAUNCH_UP_STEP_SEC = 4;
-export const LAUNCH_DOWN_STEP_SEC = 2;
-export const LAUNCH_DOWN_AFTER = 3;
+export const LAUNCH_DOWN_STEP_SEC = 1;
+export const LAUNCH_DOWN_AFTER = 10;
 export interface LaunchPacingState { p: number; streak: number }
 export const EMPTY_LAUNCH_PACING: LaunchPacingState = { p: 0, streak: 0 };
 export function nextLaunchPacingState(st: LaunchPacingState, throttled: boolean, userInterval: number): LaunchPacingState {
