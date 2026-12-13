@@ -20537,8 +20537,8 @@ var hexid = /* @__PURE__ */ __name((n = 16) => {
   return Array.from(a, (x) => x.toString(16).padStart(2, "0")).join("");
 }, "hexid");
 var nowSec = /* @__PURE__ */ __name(() => Math.floor(Date.now() / 1e3), "nowSec");
-async function fkey(env) {
-  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+async function fkey(env, secret = env.KEY_ENCRYPTION_SECRET) {
+  const master = await crypto.subtle.importKey("raw", te.encode(secret), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({
     name: "HKDF",
     hash: "SHA-256",
@@ -20553,12 +20553,24 @@ async function seal(env, value) {
   return { ciphertext: b64e(new Uint8Array(data)), iv: b64e(iv) };
 }
 __name(seal, "seal");
-async function unseal(env, ciphertext, iv) {
+async function unseal(env, ciphertext, iv, onPreviousKey) {
   let data;
   try {
     data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env), b64d(ciphertext));
   } catch {
-    throw new Error("\u654F\u611F\u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1AKEY_ENCRYPTION_SECRET \u53EF\u80FD\u5DF2\u53D8\u66F4\uFF0C\u5DF2\u5F55\u5165\u7684\u654F\u611F\u914D\u7F6E\u9700\u91CD\u65B0\u6DFB\u52A0\u3002");
+    const previous = env.KEY_ENCRYPTION_SECRET_PREVIOUS;
+    if (!previous || previous === env.KEY_ENCRYPTION_SECRET) throw new Error("\u654F\u611F\u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
+    try {
+      data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env, previous), b64d(ciphertext));
+    } catch {
+      throw new Error("\u654F\u611F\u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
+    }
+    const value = td.decode(data);
+    if (onPreviousKey) {
+      const encrypted = await seal(env, value);
+      await onPreviousKey(JSON.stringify(encrypted));
+    }
+    return value;
   }
   return td.decode(data);
 }
@@ -20683,7 +20695,10 @@ async function readAccount(env, id) {
     fingerprint: r.fingerprint,
     region: r.region,
     compartmentOCID: r.compartment_ocid,
-    privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv)
+    privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
+      const x = JSON.parse(encoded);
+      await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?").bind(x.ciphertext, x.iv, nowSec(), r.id).run();
+    })
   };
 }
 __name(readAccount, "readAccount");
@@ -20700,23 +20715,28 @@ async function identityWriteAccount(env, c) {
   return c;
 }
 __name(identityWriteAccount, "identityWriteAccount");
+async function legacyConfigKey(env) {
+  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config") }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+}
+__name(legacyConfigKey, "legacyConfigKey");
 async function migrateLegacyAccount(env) {
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM oci_accounts").first();
   if (Number(count?.n || 0) > 0) return;
   const old = await env.DB.prepare("SELECT ciphertext,iv FROM app_config WHERE id=1").first();
   if (!old) return;
-  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
-  const legacyKey = await crypto.subtle.deriveKey({
-    name: "HKDF",
-    hash: "SHA-256",
-    salt: te.encode("Ounerk-v1"),
-    info: te.encode("OCI-private-config")
-  }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   let plain;
   try {
-    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, legacyKey, b64d(old.ciphertext));
+    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, await legacyConfigKey(env), b64d(old.ciphertext));
   } catch {
-    throw new Error("\u65E7\u7248 OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1AKEY_ENCRYPTION_SECRET \u53EF\u80FD\u5DF2\u53D8\u66F4\uFF0C\u5DF2\u5F55\u5165\u7684\u654F\u611F\u914D\u7F6E\u9700\u91CD\u65B0\u6DFB\u52A0\u3002");
+    if (!env.KEY_ENCRYPTION_SECRET_PREVIOUS || env.KEY_ENCRYPTION_SECRET_PREVIOUS === env.KEY_ENCRYPTION_SECRET) throw new Error("\u65E7\u7248 OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
+    try {
+      const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET_PREVIOUS), "HKDF", false, ["deriveKey"]);
+      const previousKey = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config") }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, previousKey, b64d(old.ciphertext));
+    } catch {
+      throw new Error("\u65E7\u7248 OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
+    }
   }
   const c = JSON.parse(td.decode(plain));
   const encrypted = await seal(env, c.privateKey);
@@ -21108,7 +21128,10 @@ async function writeTaskLog(env, taskId, accountId, level, message, detail) {
 __name(writeTaskLog, "writeTaskLog");
 async function secretGet(env, key2) {
   const r = await env.DB.prepare("SELECT ciphertext,iv FROM system_secrets WHERE key=?").bind(key2).first();
-  return r ? unseal(env, r.ciphertext, r.iv) : null;
+  return r ? unseal(env, r.ciphertext, r.iv, async (encoded) => {
+    const x = JSON.parse(encoded);
+    await env.DB.prepare("UPDATE system_secrets SET ciphertext=?,iv=?,updated_at=? WHERE key=?").bind(x.ciphertext, x.iv, nowSec(), key2).run();
+  }) : null;
 }
 __name(secretGet, "secretGet");
 async function secretPut(env, key2, value) {
@@ -25431,8 +25454,8 @@ function sessionSecretMaterial(e, fingerprint) {
   return e.SESSION_SECRET ? e.SESSION_SECRET : fingerprint;
 }
 __name(sessionSecretMaterial, "sessionSecretMaterial");
-async function key(e) {
-  const m = await crypto.subtle.importKey("raw", enc4.encode(e.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+async function key(e, secret = e.KEY_ENCRYPTION_SECRET) {
+  const m = await crypto.subtle.importKey("raw", enc4.encode(secret), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: enc4.encode("Ounerk-v1"), info: enc4.encode("OCI-private-config") }, m, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 __name(key, "key");
@@ -25448,8 +25471,16 @@ async function loadConfig(e) {
   let p2;
   try {
     p2 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(r.iv) }, await key(e), unb64(r.ciphertext));
-  } catch {
-    throw new Error("OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1AKEY_ENCRYPTION_SECRET \u53EF\u80FD\u5DF2\u53D8\u66F4\uFF0C\u5DF2\u5F55\u5165\u7684\u654F\u611F\u914D\u7F6E\u9700\u91CD\u65B0\u6DFB\u52A0\u3002");
+  } catch (currentError) {
+    if (!e.KEY_ENCRYPTION_SECRET_PREVIOUS || e.KEY_ENCRYPTION_SECRET_PREVIOUS === e.KEY_ENCRYPTION_SECRET) throw new Error("OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
+    try {
+      p2 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(r.iv) }, await key(e, e.KEY_ENCRYPTION_SECRET_PREVIOUS), unb64(r.ciphertext));
+    } catch {
+      throw new Error("OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
+    }
+    const recovered = JSON.parse(new TextDecoder().decode(p2));
+    await saveEncrypted(recovered, e);
+    return recovered;
   }
   return JSON.parse(new TextDecoder().decode(p2));
 }
