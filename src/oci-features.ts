@@ -309,52 +309,39 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
   return 600 + randInt(121);
 }
 /**
- * 抢机间隔「先找稳定点、再锁定运行」（租户级）：
- * 1) 测试阶段：从手动设置的间隔 U 开始跑；连续 LAUNCH_STABLE_ROUNDS（10）轮没有 429 → 锁定当前间隔，之后不再上下试探；
- * 2) 撞 429（测试阶段）：加 LAUNCH_UP_STEP_SEC（3）秒，最高 LAUNCH_MAX_PACING_SEC（110），重新数 10 轮；
- * 3) 锁定后：最近 20 轮里 429 达到 2 次（说明限流变严了）→ 加时间并回到测试阶段；偶发 1 次 429 不动；
- * 4) 手动间隔调低时重新从新值开始找；手动间隔比 110 更大时以手动为准。
- * 实测（SANJOSE-1，3.5 天 2426 轮）：实际间隔 ≥95 秒 649 轮 0 个 429；90–95 秒 111 轮 3 个；85–90 秒 77 轮 31 个（40%）。
+ * 抢机自适应间隔（租户级，按 429 反馈调整）：
+ * - 从「手动设置的间隔」开始，最低就是手动设置（不低于 30 秒）；
+ * - 撞 429：加 LAUNCH_UP_STEP_SEC（4）秒，最高 LAUNCH_MAX_PACING_SEC（99）秒；
+ * - 连续 LAUNCH_DOWN_AFTER（3）轮没有 429：减 LAUNCH_DOWN_STEP_SEC（2）秒，最低回到手动设置；
+ * - 有效间隔 = max(手动间隔, 学到的间隔)；手动设得比 99 更大时以手动为准。
+ * 实测（SANJOSE-1，3.5 天 2426 轮）：实际间隔 ≥95 秒 649 轮 0 个 429；90–95 秒 111 轮 3 个；85–90 秒 77 轮 31 个。
  */
-export const LAUNCH_MAX_PACING_SEC = 110;
+export const LAUNCH_MAX_PACING_SEC = 99;
 export const LAUNCH_MIN_INTERVAL_SEC = 30;
-export const LAUNCH_STABLE_ROUNDS = 10;
-export const LAUNCH_UP_STEP_SEC = 3;
-export const LAUNCH_RELOCK_WINDOW = 20;
-export const LAUNCH_RELOCK_429 = 2;
-export interface LaunchPacingState { p: number; streak: number; locked: boolean; hist: string; u: number }
-export const EMPTY_LAUNCH_PACING: LaunchPacingState = { p: 0, streak: 0, locked: false, hist: "", u: 0 };
-export function nextLaunchPacingState(st: LaunchPacingState, throttled: boolean, _gapSec: number, userInterval: number): LaunchPacingState {
+export const LAUNCH_UP_STEP_SEC = 4;
+export const LAUNCH_DOWN_STEP_SEC = 2;
+export const LAUNCH_DOWN_AFTER = 3;
+export interface LaunchPacingState { p: number; streak: number }
+export const EMPTY_LAUNCH_PACING: LaunchPacingState = { p: 0, streak: 0 };
+export function nextLaunchPacingState(st: LaunchPacingState, throttled: boolean, userInterval: number): LaunchPacingState {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
-  let { p, streak, locked, hist } = st;
-  const u = st.u > 0 ? Math.min(st.u, user) : user;
-  p = Math.max(p, user);
-  if (st.u > 0 && user < st.u) { p = user; streak = 0; locked = false; hist = ""; } // 手动间隔调低：重新找
-  const raise = () => Math.min(LAUNCH_MAX_PACING_SEC, p + LAUNCH_UP_STEP_SEC); // 小步加：大步（实测间隔+8）仿真里会把锁定点推到 100 秒以上，白白少探 5%
-  if (throttled) {
-    hist = (hist + "1").slice(-LAUNCH_RELOCK_WINDOW);
-    if (p >= LAUNCH_MAX_PACING_SEC) return { p, streak: 0, locked: true, hist, u }; // 已到上限，只能稳住
-    if (!locked) return { p: raise(), streak: 0, locked: false, hist: "", u };
-    if (hist.split("1").length - 1 >= LAUNCH_RELOCK_429) return { p: raise(), streak: 0, locked: false, hist: "", u };
-    return { p, streak, locked, hist, u }; // 锁定后偶发 1 次 429：不动
-  }
-  hist = (hist + "0").slice(-LAUNCH_RELOCK_WINDOW);
-  if (locked) return { p, streak, locked, hist, u };
-  streak += 1;
-  return { p, streak, locked: streak >= LAUNCH_STABLE_ROUNDS, hist, u };
+  if (throttled) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(st.p, user) + LAUNCH_UP_STEP_SEC), streak: 0 };
+  const streak = st.streak + 1;
+  if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak };
+  return { p: Math.max(user, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0 };
 }
 export function effectiveLaunchInterval(userInterval: number, pacing: number): number {
   return Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, Math.min(LAUNCH_MAX_PACING_SEC, pacing));
 }
-export function launchPacingTag(st: LaunchPacingState): string {
-  return st.locked ? "间隔已稳定锁定" : "间隔测试中 " + st.streak + "/" + LAUNCH_STABLE_ROUNDS;
+export function launchPacingTag(st: LaunchPacingState, userInterval: number): string {
+  return "自适应间隔 " + effectiveLaunchInterval(userInterval, st.p) + " 秒";
 }
-const pacingKey = (c: AccountConfig) => "tenant:" + c.tenancyOCID + ":launch_pacing_v3";
+const pacingKey = (c: AccountConfig) => "tenant:" + c.tenancyOCID + ":launch_pacing_v4";
 async function launchPacingState(env: FeatureEnv, c: AccountConfig): Promise<LaunchPacingState> {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, locked: !!v.locked, hist: String(v.hist || "").replace(/[^01]/g, "").slice(-LAUNCH_RELOCK_WINDOW), u: Number(v.u) || 0 };
-  } catch { /* 坏缓存则重新开始 */ }
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0 };
+  } catch { /* 坏缓存则从手动间隔重新开始 */ }
   return { ...EMPTY_LAUNCH_PACING };
 }
 async function launchPacingSec(env: FeatureEnv, c: AccountConfig): Promise<number> {
@@ -362,7 +349,7 @@ async function launchPacingSec(env: FeatureEnv, c: AccountConfig): Promise<numbe
 }
 async function updateLaunchPacing(env: FeatureEnv, c: AccountConfig, throttled: boolean, gapSec: number, userInterval: number) {
   const cur = await launchPacingState(env, c);
-  const next = nextLaunchPacingState(cur, throttled, gapSec, userInterval);
+  const next = nextLaunchPacingState(cur, throttled, userInterval);
   await launchCacheSet(env, pacingKey(c), JSON.stringify(next), 24 * 3600);
 }
 /* ------------------------------------------------------------ 开机闸门与单次尝试 */
@@ -1968,7 +1955,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       let pacingTag = "";
       if (task.task_type === "launch" && (capacity || throttled)) {
         const acct = await readAccount(env, task.account_id).catch(() => null);
-        if (acct) { const pst = await launchPacingState(env, acct); pacingTag = launchPacingTag(pst); pacingActive = pst.p > interval; interval = effectiveLaunchInterval(interval, pst.p); }
+        if (acct) { const pst = await launchPacingState(env, acct); pacingTag = launchPacingTag(pst, interval); pacingActive = pst.p > interval; interval = effectiveLaunchInterval(interval, pst.p); }
       }
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
       // 容量不足与 429 都按有效间隔抖动重试；自适应间隔生效时抖动收窄到 ±5%，
