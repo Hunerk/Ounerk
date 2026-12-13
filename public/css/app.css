@@ -58,8 +58,8 @@ label.f .req{color:var(--err);font-style:normal}
 .tabs button{border:0;background:none;padding:8px 12px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
 .tabs button.on{color:var(--brand);border-color:var(--brand);font-weight:600}
 .term{background:#060a12;border-radius:10px;padding:6px;height:60vh;min-height:300px}
-.logbox{background:#060a12;color:#e2e8f0;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}
-.logbox .e{color:#fda4af}.logbox .w{color:#fcd34d}.logbox .s{color:#6ee7b7}
+.logbox{background:#0b0e14;color:#d6deeb;border-radius:10px;padding:10px;height:56vh;overflow:auto;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace}
+.logbox .e{color:#ff7b72}.logbox .w{color:#e3b341}.logbox .s{color:#56d364}
 .vnc{background:#000;height:calc(100dvh - 196px);min-height:420px;border-radius:10px;overflow:hidden}
 .sendbar{margin-left:auto;display:flex;gap:8px;align-items:flex-start;flex:1 1 440px;max-width:680px}
 .sendbar .send-ta{flex:1;min-width:220px;min-height:44px;height:44px;resize:vertical}
