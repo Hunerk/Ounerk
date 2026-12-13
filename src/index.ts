@@ -180,7 +180,7 @@ async function handler(req:Request,e:Env):Promise<Response>{
     let b:{instanceId?:string;action?:string};try{b=await req.json() as {instanceId?:string;action?:string}}catch{return json({error:"请求格式错误。"},400);}
     if(!b.instanceId||!["START","STOP","SOFTRESET"].includes(b.action||""))return json({error:"不支持的操作。"},400);
     const p="/20160918/instances/"+encodeURIComponent(b.instanceId)+"?action="+b.action;
-    const x=await oci(c,"POST",p,"{}");if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);return json({ok:true});
+    const x=await oci(c,"POST",p);if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);return json({ok:true});
    }
    const p="/20160918/instances?compartmentId="+encodeURIComponent(c.compartmentOCID)+"&limit=100";
    const x=await oci(c,"GET",p);if(!x.r.ok)return json({error:"OCI "+x.r.status+": "+x.text.slice(0,500)},502);
