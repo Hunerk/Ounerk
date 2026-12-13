@@ -355,7 +355,7 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
  * 抢机自适应间隔（租户级，按 429 反馈调整）：
  * - 从「手动设置的间隔」开始，最低就是手动设置（不低于 30 秒）；
  * - 撞 429：加 LAUNCH_UP_STEP_SEC（2）秒，最高 LAUNCH_MAX_PACING_SEC（99）秒；
- * - 连续 LAUNCH_DOWN_AFTER（10）轮没有 429：减 LAUNCH_DOWN_STEP_SEC（1）秒（仿真：设 55 秒时 3 轮减 2 秒会有 13% 的 429，10 轮减 1 秒约 2.5%），最低回到手动设置；
+ * - 连续 LAUNCH_DOWN_AFTER（6）轮没有 429：减 LAUNCH_DOWN_STEP_SEC（1）秒（仿真：设 55 秒时 3 轮减 2 秒会有 13% 的 429，10 轮减 1 秒约 2.5%），最低回到手动设置；
  * - 有效间隔 = max(手动间隔, 学到的间隔)；手动设得比 99 更大时以手动为准。
  * 实测（SANJOSE-1，3.5 天 2426 轮）：实际间隔 ≥95 秒 649 轮 0 个 429；90–95 秒 111 轮 3 个；85–90 秒 77 轮 31 个。
  */
@@ -363,7 +363,7 @@ export const LAUNCH_MAX_PACING_SEC = 99;
 export const LAUNCH_MIN_INTERVAL_SEC = 30;
 export const LAUNCH_UP_STEP_SEC = 2;
 export const LAUNCH_DOWN_STEP_SEC = 1;
-export const LAUNCH_DOWN_AFTER = 10;
+export const LAUNCH_DOWN_AFTER = 6;
 export interface LaunchPacingState { p: number; streak: number }
 export const EMPTY_LAUNCH_PACING: LaunchPacingState = { p: 0, streak: 0 };
 export function nextLaunchPacingState(st: LaunchPacingState, throttled: boolean, userInterval: number): LaunchPacingState {
@@ -1338,19 +1338,34 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         }
       }
       if (action === "quotas" && req.method === "GET") {
-        const services = await listAll(c, "/20190729/services?compartmentId=" + encodeURIComponent(c.tenancyOCID), "limits");
-        const result: any[] = [];
-        const quotaErrors: string[] = [];
-        for (const s of services.slice(0, 30)) {
-          const service = encodeURIComponent(s.name || "");
-          const [defs, vals] = await Promise.all([
-            listAll(c, "/20190729/limitDefinitions?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch((e) => { quotaErrors.push(s.name + " 定义：" + errText(e)); return []; }),
-            listAll(c, "/20190729/limitValues?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch((e) => { quotaErrors.push(s.name + " 值：" + errText(e)); return []; })
-          ]);
-          const map = new Map(defs.map((d: any) => [d.name, d]));
-          for (const v of vals) result.push({ service: s.name, name: v.name, description: (map.get(v.name) as any)?.description || "", value: v.value, availabilityDomain: v.availabilityDomain || "" });
+        // 参照 oci-start：按服务查询，限额值 + 已用 / 可用（resourceAvailability），分页只对当前页逐条取可用量。
+        const sp = u.searchParams;
+        const service = (sp.get("service") || "compute").replace(/[^a-z0-9-]/gi, "");
+        const page = Math.max(0, Math.floor(Number(sp.get("page")) || 0));
+        const pageSize = [10, 20, 50].includes(Number(sp.get("pageSize"))) ? Number(sp.get("pageSize")) : 20;
+        const tid = encodeURIComponent(c.tenancyOCID);
+        const [defs, vals] = await Promise.all([
+          listAll(c, "/20190729/limitDefinitions?compartmentId=" + tid + "&serviceName=" + service, "limits").catch(() => [] as any[]),
+          listAll(c, "/20190729/limitValues?compartmentId=" + tid + "&serviceName=" + service, "limits")
+        ]);
+        const defMap = new Map(defs.map((d: any) => [d.name, d]));
+        vals.sort((x: any, y: any) => String(x.name).localeCompare(String(y.name)) || String(x.availabilityDomain || "").localeCompare(String(y.availabilityDomain || "")));
+        const slice = vals.slice(page * pageSize, page * pageSize + pageSize);
+        const items: any[] = [];
+        for (let i = 0; i < slice.length; i += 6) {
+          items.push(...await Promise.all(slice.slice(i, i + 6).map(async (v: any) => {
+            const total = Number(v.value ?? 0);
+            const d: any = defMap.get(v.name) || {};
+            let used: number | null = null, available: number | null = null;
+            try {
+              const q = "/20190729/services/" + encodeURIComponent(service) + "/limits/" + encodeURIComponent(v.name) + "/resourceAvailability?compartmentId=" + tid + (v.availabilityDomain ? "&availabilityDomain=" + encodeURIComponent(v.availabilityDomain) : "");
+              const r = await signedRequest(c, "GET", q, undefined, "limits");
+              if (r.response.ok) { const j = JSON.parse(r.text); used = j.used ?? null; available = j.available ?? (used != null ? Math.max(0, total - Number(used)) : null); }
+            } catch { /* 个别限额不支持可用量查询，仅显示限额值 */ }
+            return { name: v.name, description: d.description || "", scopeType: v.scopeType || d.scopeType || "", availabilityDomain: v.availabilityDomain || "", total, used, available };
+          })));
         }
-        return fjson({ items: result, services, errors: quotaErrors, truncatedServices: Math.max(0, services.length - 30) });
+        return fjson({ service, region: c.region, page, pageSize, count: vals.length, hasNextPage: (page + 1) * pageSize < vals.length, items });
       }
       if (action === "tenant" && req.method === "GET") {
         const [tenant, regions, users] = await Promise.all([

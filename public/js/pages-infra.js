@@ -150,18 +150,71 @@ export async function objects(box) {
   await loadBuckets();
 }
 
-/* ============================================================== 配额 */
+/* ============================================================== 配额（参照 oci-start：服务筛选 + 总量/已用/可用 + 用量条 + 分页） */
+const QUOTA_SERVICES = [
+  ["计算与存储", [["compute", "计算（Compute）"], ["block-storage", "块存储"], ["object-storage", "对象存储"]]],
+  ["数据库", [["mysql", "MySQL"], ["database", "数据库（DBCS）"], ["autonomous-database", "自治数据库"], ["nosql", "NoSQL"]]]
+];
+const QUOTA_TYPES = [
+  [/-a[12]-/, "Ampere ARM"], [/-e5-/, "AMD E5"], [/-e4-/, "AMD E4"], [/-e3-/, "AMD E3"], [/-e2-|e2-1-micro/, "AMD E2"], [/gpu/, "GPU"], [/hpc/, "HPC"],
+  [/optimized3/, "Intel 高频"], [/x9-/, "Intel X9"], [/-x8-/, "Intel X8"], [/-x7-/, "Intel X7"], [/standard3/, "Intel"], [/standard2/, "Intel（旧）"],
+  [/dense-?io/, "Dense IO"], [/autonomous-|-adb-|^adb-/, "自治数据库"], [/mysql/, "MySQL"], [/nosql/, "NoSQL"], [/exadata/, "Exadata"], [/db-system|db-vcpu|db-node/, "DBCS"]
+];
+const quotaType = (name) => {
+  const n = String(name || "").toLowerCase();
+  const hit = QUOTA_TYPES.find(([re]) => re.test(n))?.[1] || "";
+  const bm = n.startsWith("bm-") || n.includes("-bm-");
+  return bm ? "裸金属" + (hit ? " · " + hit : "") : hit;
+};
+
 export async function quotas(box) {
   if (!requireAccount(box)) return;
-  mount(box, h("div", { class: "empty" }, h("span", { class: "spin" })));
-  const d = await api(acc() + "/quotas");
-  const q = h("input", { placeholder: "搜索服务 / 名称（如 standard-a1-core）" }); const out = h("div");
-  const draw = () => { const k = q.value.trim().toLowerCase(); const rows = d.items.filter((r) => !k || (r.service + r.name + r.description).toLowerCase().includes(k));
-    mount(out, h("p", { class: "small muted" }, "共 " + rows.length + " 条" + (rows.length > 300 ? "，仅显示前 300 条，请用搜索缩小范围" : "")
-      + (d.truncatedServices ? "；服务过多，仅查询前 30 个服务（另有 " + d.truncatedServices + " 个未查）" : "")
-      + (d.errors?.length ? "；部分服务查询失败：" + d.errors.join("；") : "")),
-      table([{ title: "服务", key: "service" }, { title: "限额名", render: (r) => h("span", { class: "mono" }, r.name) }, { title: "说明", key: "description" }, { title: "可用域", render: (r) => (r.availabilityDomain || "-").split(":").pop() }, { title: "值", key: "value" }], rows.slice(0, 300))); };
-  q.oninput = draw; mount(box, h("h1", null, "配额 / 服务限额"), h("div", { class: "card" }, q), out); draw();
+  const st = { service: "compute", page: 0, pageSize: 20, data: null, loading: false, error: "" };
+  const svcSel = h("select", null, QUOTA_SERVICES.map(([g, opts]) => h("optgroup", { label: g }, opts.map(([v, l]) => h("option", { value: v }, l)))));
+  const sizeSel = h("select", null, [10, 20, 50].map((n) => h("option", { value: n, selected: n === st.pageSize }, n + " 条/页")));
+  const out = h("div");
+  const usagePct = (r) => (r.total > 0 && r.used != null ? Math.min(100, Math.max(0, Math.round((r.used / r.total) * 100))) : null);
+  const usageCls = (p) => (p >= 90 ? "err" : p >= 60 ? "warn" : "ok");
+  const draw = () => {
+    if (st.loading) return mount(out, h("div", { class: "empty" }, h("span", { class: "spin" }), " 正在查询限额与可用量…"));
+    if (st.error) return mount(out, h("div", { class: "card" }, h("b", null, "查询失败"), h("p", { class: "small", style: "word-break:break-all" }, st.error)));
+    const d = st.data;
+    if (!d) return mount(out, h("div", { class: "card empty" }, "选择服务类型后点击「查询」"));
+    const hasType = d.items.some((r) => quotaType(r.name));
+    const hasAd = d.items.some((r) => r.availabilityDomain);
+    const svcLabel = QUOTA_SERVICES.flatMap(([, o]) => o).find(([v]) => v === d.service)?.[1] || d.service;
+    const cols = [
+      { title: "限额名称", render: (r) => h("div", null, h("span", { class: "mono" }, r.name), r.description ? h("div", { class: "small muted" }, r.description) : null) },
+      hasType ? { title: "实例类型", render: (r) => quotaType(r.name) || "—" } : null,
+      hasAd ? { title: "可用域", render: (r) => (r.availabilityDomain || "—").split(":").pop() } : null,
+      { title: "总量", render: (r) => String(r.total ?? 0) },
+      { title: "已用", render: (r) => (r.used == null ? "—" : String(r.used)) },
+      { title: "可用", render: (r) => r.available == null ? "—" : h("b", { style: "color:var(--" + (Number(r.available) <= 0 ? "err" : "ok") + ")" }, String(r.available)) },
+      { title: "用量", render: (r) => { const p = usagePct(r); return p == null ? h("span", { class: "muted small" }, "—") : h("div", { class: "share" }, h("div", { class: "progress " + usageCls(p), style: "flex:1;margin:0;height:8px;min-width:80px" }, h("i", { style: "width:" + p + "%" })), h("span", { class: "small" }, p + "%")); } }
+    ].filter(Boolean);
+    mount(out, h("p", { class: "small muted", style: "margin:2px 2px 8px" }, "区域 " + d.region + " · " + svcLabel + " · 共 " + d.count + " 项，当前第 " + (d.page + 1) + " 页（" + d.items.length + " 条）"),
+      table(cols, d.items, { empty: "该服务下没有限额数据" }),
+      h("div", { class: "task-pager" },
+        h("button", { class: "btn sm", disabled: d.page <= 0, onclick: () => query(d.page - 1) }, "上一页"),
+        h("span", { class: "small muted" }, "第 " + (d.page + 1) + " / " + Math.max(1, Math.ceil(d.count / d.pageSize)) + " 页"),
+        h("button", { class: "btn sm", disabled: !d.hasNextPage, onclick: () => query(d.page + 1) }, "下一页")));
+  };
+  const query = async (page = 0) => {
+    if (st.loading) return;
+    st.service = svcSel.value; st.pageSize = Number(sizeSel.value) || 20; st.loading = true; st.error = ""; draw();
+    try { st.data = await api(acc() + "/quotas?" + new URLSearchParams({ service: st.service, page: String(page), pageSize: String(st.pageSize) })); }
+    catch (e) { st.error = e?.message || String(e); st.data = null; }
+    st.loading = false; draw();
+  };
+  svcSel.onchange = () => { st.data = null; st.error = ""; draw(); };
+  sizeSel.onchange = () => query(0);
+  mount(box, h("h1", null, "配额 / 服务限额", h("span", { class: "small muted", style: "font-weight:400" }, "限额总量 · 已用 · 可用")),
+    h("div", { class: "card filters" }, h("div", { class: "filter-row" },
+      h("label", { class: "f wide" }, h("span", null, "服务类型"), svcSel),
+      h("label", { class: "f" }, h("span", null, "每页数量"), sizeSel),
+      h("button", { class: "btn pri", style: "align-self:flex-end;margin-bottom:10px", onclick: () => query(0) }, "查询"))),
+    out);
+  query(0);
 }
 
 /* ============================================================== 租户 / IAM */
