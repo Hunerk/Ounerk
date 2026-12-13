@@ -1129,17 +1129,70 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         ]);
         return fjson({ volumes, bootVolumes: boots, attachments });
       }
+      if (action === "reserved-ip-cidrs" && req.method === "GET") {
+        const ranges = await fetch("https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json", {
+          headers: { accept: "application/json" }
+        });
+        if (!ranges.ok) return fjson({ error: "读取 OCI 官方公网网段失败：HTTP " + ranges.status }, 502);
+        const data = await ranges.json() as any;
+        const items = parseOciCidrs(data, c.region)
+          .filter(x => x.cidr.includes("."))
+          .map(x => ({ cidr: x.cidr }));
+        if (!items.length) return fjson({ error: "OCI 官方网段列表中没有当前区域 " + c.region + " 的可用 IPv4 网段" }, 404);
+        return fjson({ region: c.region, updatedAt: data.last_updated_timestamp || null, items });
+      }
       if (action === "reserved-ips" && req.method === "GET") {
         return fjson({ items: await listAll(c, "/20160918/publicIps?scope=REGION&compartmentId=" + encodeURIComponent(c.compartmentOCID)) });
       }
       if (action === "reserved-ips" && req.method === "POST") {
         const b = await req.json() as any;
-        const x = await signedRequest(c, "POST", "/20160918/publicIps", JSON.stringify({
-          compartmentId: c.compartmentOCID, lifetime: "RESERVED", displayName: String(b.displayName || "Ounerk-reserved")
-        }));
-        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
-        const item = JSON.parse(x.text); await audit(env, "RESERVED_IP_CREATE", item.id, { ip: item.ipAddress });
-        return fjson({ item }, 201);
+        const targetCidr = String(b.targetCidr || "").trim();
+        const displayName = String(b.displayName || "Ounerk-reserved").slice(0, 100);
+        if (!targetCidr) {
+          const x = await signedRequest(c, "POST", "/20160918/publicIps", JSON.stringify({
+            compartmentId: c.compartmentOCID, lifetime: "RESERVED", displayName
+          }));
+          if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+          const item = JSON.parse(x.text);
+          await audit(env, "RESERVED_IP_CREATE", item.id, { ip: item.ipAddress });
+          return fjson({ item, attempts: 1, matched: true }, 201);
+        }
+        const [base, bitsRaw] = targetCidr.split("/");
+        const bits = Number(bitsRaw);
+        if (ipv4ToInt(base || "") === null || !Number.isInteger(bits) || bits < 0 || bits > 32 || !/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(targetCidr))
+          return fjson({ error: "目标网段格式无效，请选择 OCI 提供的 IPv4 CIDR" }, 400);
+        const maxAttempts = Math.max(1, Math.min(50, Math.floor(Number(b.maxAttempts) || 20)));
+        let lastIp = "";
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          const made = await signedRequest(c, "POST", "/20160918/publicIps", JSON.stringify({
+            compartmentId: c.compartmentOCID, lifetime: "RESERVED", displayName
+          }));
+          if (!made.response.ok) {
+            if ((made.response.status === 409 || made.response.status === 429) && attempt < maxAttempts) {
+              await sleepMs(3000);
+              continue;
+            }
+            return fjson({ error: "OCI 创建预留 IP 失败（第 " + attempt + " 次）：" + made.response.status + " " + made.text.slice(0, 400) }, 502);
+          }
+          const item = JSON.parse(made.text);
+          lastIp = String(item.ipAddress || "");
+          if (inCidrs(lastIp, [targetCidr])) {
+            await audit(env, "RESERVED_IP_CREATE", item.id, { ip: lastIp, targetCidr, attempts: attempt });
+            return fjson({ item, targetCidr, attempts: attempt, matched: true }, 201);
+          }
+          // 只清理由本次请求刚创建、仍未绑定的 RESERVED IP；绝不触碰已有预留 IP。
+          if (item.id && String(item.lifetime).toUpperCase() === "RESERVED" && !item.privateIpId) {
+            const removed = await signedRequest(c, "DELETE", "/20160918/publicIps/" + encodeURIComponent(item.id));
+            if (!removed.response.ok && removed.response.status !== 404) {
+              return fjson({ error: "第 " + attempt + " 次分配到 " + lastIp + "（不在 " + targetCidr + "），但自动清理失败：" + removed.response.status + " " + removed.text.slice(0, 300) + "；请在预留 IP 列表确认并清理该 IP" }, 502);
+            }
+            await audit(env, "RESERVED_IP_CIDR_REJECT", item.id, { ip: lastIp, targetCidr, attempt, deleted: true });
+          } else {
+            return fjson({ error: "OCI 返回的 IP 状态异常，未自动删除以避免误删：" + lastIp }, 502);
+          }
+          if (attempt < maxAttempts) await sleepMs(1500);
+        }
+        return fjson({ error: "已尝试 " + maxAttempts + " 次，仍未分配到目标网段 " + targetCidr + "；不匹配的本次新建 IP 均已自动删除。最后一次分配：" + (lastIp || "未知") }, 409);
       }
       const rip = action.match(/^reserved-ips\/(ocid1\.publicip\.[^/]+)$/);
       if (rip && req.method === "DELETE") {
