@@ -309,43 +309,39 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
   return 600 + randInt(121);
 }
 /**
- * 限流自适应间隔（租户级，按 429 反馈学习）：
- * 2026-12-12 实测日志（SANJOSE-1，102 轮）：每小时真正探到容量的次数——间隔约 120 秒时 28 次，
- * 间隔压到 80–98 秒时 33 次（外加 9 次 429 白撞）。令牌约 108 秒补一个，再压短不会多探，只多 429；
- * 所有 429 都出现在实际间隔 77–95 秒的轮次，间隔 ≥100 秒时几乎没有。
- * 策略：起点 110 秒（LAUNCH_SEED_SEC）；撞 429 → 抬到 max(当前+4, 实测间隔+8)，上限 130；
- * 连续 12 轮没有 429 才下探 1 秒（约每 25 分钟一次），下探不低于「用户设置间隔」，
- * 也不低于「近 12 小时内撞过 429 的最大实测间隔 +8」。
- * 有效间隔 = max(用户间隔, 学到的间隔)，并夹在 [30, 130] 秒内。
+ * 限流自适应间隔（租户级，按 429 反馈调整）：
+ * - 最低下探到「手动设置的间隔」（任务 interval_sec，不低于 30 秒），不再有额外的固定下限；
+ * - 撞 429：在当前有效间隔上加 LAUNCH_UP_STEP_SEC 秒（也不低于「本次实测间隔+8」），最高 LAUNCH_MAX_PACING_SEC（110）秒；
+ * - 连续 LAUNCH_PROBE_STREAK（3）轮没有 429：减 LAUNCH_DOWN_STEP_SEC 秒，直到手动设置的间隔；
+ * - 有效间隔 = max(手动间隔, 学到的间隔)。用户手动设得比 110 更大时以用户为准，不会被截断。
+ * 参考实测（SANJOSE-1）：实际间隔 ≥90 秒时 100+ 轮 0 个 429，<90 秒时约 55% 轮次 429。
  */
-export const LAUNCH_SEED_SEC = 92;
-// 实测安全线：两次请求实际间隔 ≥90 秒共 100+ 轮 0 个 429；<90 秒 22 轮里 12 个 429（55%）。低于它只会白撞限流。
-export const LAUNCH_SAFE_FLOOR_SEC = 90;
-export const LAUNCH_MAX_PACING_SEC = 130;
+export const LAUNCH_SEED_SEC = 0;
+export const LAUNCH_MAX_PACING_SEC = 110;
 export const LAUNCH_MIN_INTERVAL_SEC = 30;
-export const LAUNCH_PROBE_STREAK = 12;
-export const LAUNCH_FLOOR_TTL_SEC = 12 * 3600;
+export const LAUNCH_PROBE_STREAK = 3;
+export const LAUNCH_UP_STEP_SEC = 4;
+export const LAUNCH_DOWN_STEP_SEC = 2;
 export interface LaunchPacingState { p: number; streak: number; floor: number; floorAt: number }
 export function nextLaunchPacingState(st: LaunchPacingState, throttled: boolean, gapSec: number, userInterval: number, now: number): LaunchPacingState {
-  const floorAlive = st.floor > 0 && now - st.floorAt < LAUNCH_FLOOR_TTL_SEC;
-  const floor = floorAlive ? st.floor : 0;
+  const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
   if (throttled) {
     const learned = gapSec > 0 ? gapSec + 8 : 0;
-    return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(st.p + 4, learned)), streak: 0, floor: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(floor, learned)), floorAt: now };
+    const p = Math.min(LAUNCH_MAX_PACING_SEC, Math.max(Math.max(st.p, user) + LAUNCH_UP_STEP_SEC, learned));
+    return { p, streak: 0, floor: 0, floorAt: now };
   }
   const streak = st.streak + 1;
-  if (streak < LAUNCH_PROBE_STREAK) return { p: st.p, streak, floor, floorAt: st.floorAt };
-  const lowest = Math.max(LAUNCH_SAFE_FLOOR_SEC, userInterval, floor);
-  return { p: Math.max(lowest, st.p - 1), streak: 0, floor, floorAt: st.floorAt };
+  if (streak < LAUNCH_PROBE_STREAK) return { p: st.p, streak, floor: 0, floorAt: 0 };
+  return { p: Math.max(user, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0, floor: 0, floorAt: 0 };
 }
 export function effectiveLaunchInterval(userInterval: number, pacing: number): number {
-  return Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, pacing, LAUNCH_SAFE_FLOOR_SEC));
+  return Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, Math.min(LAUNCH_MAX_PACING_SEC, pacing));
 }
 const pacingKey = (c: AccountConfig) => "tenant:" + c.tenancyOCID + ":launch_pacing_state";
 async function launchPacingState(env: FeatureEnv, c: AccountConfig): Promise<LaunchPacingState> {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_SAFE_FLOOR_SEC, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, floorAt: Number(v.floorAt) || 0 };
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, floorAt: Number(v.floorAt) || 0 };
   } catch { /* 坏缓存则用起点 */ }
   return { p: LAUNCH_SEED_SEC, streak: 0, floor: 0, floorAt: 0 };
 }
@@ -374,7 +370,7 @@ async function launchNextAt(env: FeatureEnv, c: AccountConfig | null, delaySec: 
   const now = nowSec();
   const sent = c ? await lastLaunchAt(env, c) : 0;
   const from = sent && now - sent < 30 ? sent : now;
-  return Math.min(now + LAUNCH_MAX_PACING_SEC, Math.max(from + delaySec, now + 5));
+  return Math.max(from + delaySec, now + 5);
 }
 function gatedError(waitSec: number) {
   const err = new Error("距上次开机请求不足 45 秒，请 " + waitSec + " 秒后再试");
@@ -1967,7 +1963,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 其他失败 10–12 分钟；换 IP 未命中 CIDR 等标记 retryAtInterval 的失败也按任务间隔重试。
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
       const isLaunchRetry = task.task_type === "launch" && (capacity || throttled);
-      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, isLaunchRetry || pacingActive ? 0.02 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? LAUNCH_MAX_PACING_SEC : 0);
+      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, isLaunchRetry || pacingActive ? 0.02 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? Math.max(LAUNCH_MAX_PACING_SEC, interval) : 0);
       // 容量详情与重试秒数合并成一条日志；限流/其他错误若此前已有故障域容量失败，前置详情保留上下文。任务 last_error 仍保留完整详情。
       const logMessage = capacity && capacityDetails.length
         ? composeCapacityRetryLog(capacityDetails, backoff)
