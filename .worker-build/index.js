@@ -20866,36 +20866,54 @@ function retryDelaySec(kind, interval, throttleStreak = 1, jitterRatio = 0.1, fl
   return 600 + randInt(121);
 }
 __name(retryDelaySec, "retryDelaySec");
-var LAUNCH_SEED_SEC = 0;
 var LAUNCH_MAX_PACING_SEC = 110;
 var LAUNCH_MIN_INTERVAL_SEC = 30;
-var LAUNCH_PROBE_STREAK = 3;
-var LAUNCH_UP_STEP_SEC = 4;
-var LAUNCH_DOWN_STEP_SEC = 2;
-function nextLaunchPacingState(st, throttled, gapSec, userInterval, now) {
+var LAUNCH_STABLE_ROUNDS = 10;
+var LAUNCH_UP_STEP_SEC = 3;
+var LAUNCH_RELOCK_WINDOW = 20;
+var LAUNCH_RELOCK_429 = 2;
+var EMPTY_LAUNCH_PACING = { p: 0, streak: 0, locked: false, hist: "", u: 0 };
+function nextLaunchPacingState(st, throttled, _gapSec, userInterval) {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
-  if (throttled) {
-    const learned = gapSec > 0 ? gapSec + 8 : 0;
-    const p2 = Math.min(LAUNCH_MAX_PACING_SEC, Math.max(Math.max(st.p, user) + LAUNCH_UP_STEP_SEC, learned));
-    return { p: p2, streak: 0, floor: 0, floorAt: now };
+  let { p: p2, streak, locked, hist } = st;
+  const u = st.u > 0 ? Math.min(st.u, user) : user;
+  p2 = Math.max(p2, user);
+  if (st.u > 0 && user < st.u) {
+    p2 = user;
+    streak = 0;
+    locked = false;
+    hist = "";
   }
-  const streak = st.streak + 1;
-  if (streak < LAUNCH_PROBE_STREAK) return { p: st.p, streak, floor: 0, floorAt: 0 };
-  return { p: Math.max(user, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0, floor: 0, floorAt: 0 };
+  const raise = /* @__PURE__ */ __name(() => Math.min(LAUNCH_MAX_PACING_SEC, p2 + LAUNCH_UP_STEP_SEC), "raise");
+  if (throttled) {
+    hist = (hist + "1").slice(-LAUNCH_RELOCK_WINDOW);
+    if (p2 >= LAUNCH_MAX_PACING_SEC) return { p: p2, streak: 0, locked: true, hist, u };
+    if (!locked) return { p: raise(), streak: 0, locked: false, hist: "", u };
+    if (hist.split("1").length - 1 >= LAUNCH_RELOCK_429) return { p: raise(), streak: 0, locked: false, hist: "", u };
+    return { p: p2, streak, locked, hist, u };
+  }
+  hist = (hist + "0").slice(-LAUNCH_RELOCK_WINDOW);
+  if (locked) return { p: p2, streak, locked, hist, u };
+  streak += 1;
+  return { p: p2, streak, locked: streak >= LAUNCH_STABLE_ROUNDS, hist, u };
 }
 __name(nextLaunchPacingState, "nextLaunchPacingState");
 function effectiveLaunchInterval(userInterval, pacing) {
   return Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, Math.min(LAUNCH_MAX_PACING_SEC, pacing));
 }
 __name(effectiveLaunchInterval, "effectiveLaunchInterval");
-var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":launch_pacing_state", "pacingKey");
+function launchPacingTag(st) {
+  return st.locked ? "\u95F4\u9694\u5DF2\u7A33\u5B9A\u9501\u5B9A" : "\u95F4\u9694\u6D4B\u8BD5\u4E2D " + st.streak + "/" + LAUNCH_STABLE_ROUNDS;
+}
+__name(launchPacingTag, "launchPacingTag");
+var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":launch_pacing_v3", "pacingKey");
 async function launchPacingState(env, c) {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, floorAt: Number(v.floorAt) || 0 };
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, locked: !!v.locked, hist: String(v.hist || "").replace(/[^01]/g, "").slice(-LAUNCH_RELOCK_WINDOW), u: Number(v.u) || 0 };
   } catch {
   }
-  return { p: LAUNCH_SEED_SEC, streak: 0, floor: 0, floorAt: 0 };
+  return { ...EMPTY_LAUNCH_PACING };
 }
 __name(launchPacingState, "launchPacingState");
 async function launchPacingSec(env, c) {
@@ -20904,7 +20922,7 @@ async function launchPacingSec(env, c) {
 __name(launchPacingSec, "launchPacingSec");
 async function updateLaunchPacing(env, c, throttled, gapSec, userInterval) {
   const cur = await launchPacingState(env, c);
-  const next = nextLaunchPacingState(cur, throttled, gapSec, userInterval, nowSec());
+  const next = nextLaunchPacingState(cur, throttled, gapSec, userInterval);
   await launchCacheSet(env, pacingKey(c), JSON.stringify(next), 24 * 3600);
 }
 __name(updateLaunchPacing, "updateLaunchPacing");
@@ -22592,12 +22610,14 @@ async function scheduledOciTasks(env) {
       const attempts = Number(task.attempt_count || 0) + (throttled && task.task_type === "launch" ? 0 : 1);
       let interval = Math.max(30, Number(task.interval_sec || 60));
       let pacingActive = false;
+      let pacingTag = "";
       if (task.task_type === "launch" && (capacity || throttled)) {
         const acct = await readAccount(env, task.account_id).catch(() => null);
         if (acct) {
-          const pacing = await launchPacingSec(env, acct);
-          pacingActive = pacing > interval;
-          interval = effectiveLaunchInterval(interval, pacing);
+          const pst = await launchPacingState(env, acct);
+          pacingTag = launchPacingTag(pst);
+          pacingActive = pst.p > interval;
+          interval = effectiveLaunchInterval(interval, pst.p);
         }
       }
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
@@ -22605,7 +22625,7 @@ async function scheduledOciTasks(env) {
       const isLaunchRetry = task.task_type === "launch" && (capacity || throttled);
       const backoff = retryDelaySec(capacity || e?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, isLaunchRetry || pacingActive ? 0.02 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? Math.max(LAUNCH_MAX_PACING_SEC, interval) : 0);
       const logMessage = capacity && capacityDetails.length ? composeCapacityRetryLog(capacityDetails, backoff) : capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : (capacityDetails.length ? capacityDetails.join("\uFF1B") + "\uFF1B" : "") + message + (throttled ? "\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" + (streak > 1 ? "\uFF08\u8FDE\u7EED\u9650\u6D41\u7B2C " + streak + " \u6B21\uFF09" : "") : "");
-      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
+      await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage + (pacingTag ? "\uFF08" + pacingTag + "\uFF09" : ""));
       let nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
       if (isLaunchRetry) nextAt = await launchNextAt(env, await readAccount(env, task.account_id).catch(() => null), backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nextAt, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", streak, nowSec(), task.id).run();
