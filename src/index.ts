@@ -4,6 +4,7 @@ import { handleAnalytics } from "./analytics";
 import { handleSsh, SshTunnel } from "./ssh";
 import { handleVnc, VncTunnel, cleanupVncSessions } from "./vnc";
 import { ensureSchema } from "./schema";
+import { ensureKeyRotation } from "./key-rotation";
 export { SshTunnel, VncTunnel };
 interface Env {
   DB: D1Database;
@@ -11,6 +12,7 @@ interface Env {
   SESSION_SECRET: string;
   KEY_ENCRYPTION_SECRET: string;
   KEY_ENCRYPTION_SECRET_PREVIOUS?: string;
+  KEY_ENCRYPTION_BACKUP_SECRET: string;
   ASSETS: Fetcher;
   SSH_TUNNEL: DurableObjectNamespace;
   VNC_TUNNEL: DurableObjectNamespace;
@@ -122,6 +124,7 @@ async function handler(req:Request,e:Env):Promise<Response>{
  if(!e.DB)return json({error:"D1 数据库未绑定。请在 Cloudflare 中为 Worker 绑定名为 DB 的 D1 数据库后重试。"},503);
  if(!e.KEY_ENCRYPTION_SECRET)return json({error:"KEY_ENCRYPTION_SECRET 未设置。请在 Cloudflare 控制台 → Workers → ounerk → Settings → Variables and Secrets 中以 Secret 类型添加 KEY_ENCRYPTION_SECRET（任意随机字符串，建议足够长）后重新部署；该密钥用于加密已录入的敏感配置，设置后请勿随意更改。"},503);
  await ensureSchema(e.DB);
+ await ensureKeyRotation(e);
  const pw=await resolvePanelPassword(e);
  if(req.method==="POST"&&u.pathname==="/api/auth/login"){
   const ip=await hash(sessionSecretMaterial(e,pw.fingerprint)+":"+(req.headers.get("CF-Connecting-IP")||"unknown")),now=Math.floor(Date.now()/1000);
@@ -262,4 +265,4 @@ async function handler(req:Request,e:Env):Promise<Response>{
  }
  return json({error:"接口不存在。"},404);
 }
-export default {fetch(req:Request,env:Env){return handler(req,env).catch((err)=>{console.error("Ounerk request failure",err);return json({error:err instanceof Error?err.message:"服务器内部错误，请检查 Worker 日志。"},500);});},scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{await ensureSchema(env.DB);if(!env.KEY_ENCRYPTION_SECRET){console.error("[Ounerk] KEY_ENCRYPTION_SECRET 未设置，跳过定时任务。请在 Cloudflare 中设置该 Secret。");return;}await scheduledOciTasks(env);await cleanupVncSessions(env).catch(()=>{});for(let i=0;i<10;i++){await new Promise(r=>setTimeout(r,5000));await scheduledOciTasks(env);}})());}};
+export default {fetch(req:Request,env:Env){return handler(req,env).catch((err)=>{console.error("Ounerk request failure",err);return json({error:err instanceof Error?err.message:"服务器内部错误，请检查 Worker 日志。"},500);});},scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{await ensureSchema(env.DB);if(!env.KEY_ENCRYPTION_SECRET){console.error("[Ounerk] KEY_ENCRYPTION_SECRET 未设置，跳过定时任务。请在 Cloudflare 中设置该 Secret。");return;}await ensureKeyRotation(env);await scheduledOciTasks(env);await cleanupVncSessions(env).catch(()=>{});for(let i=0;i<10;i++){await new Promise(r=>setTimeout(r,5000));await scheduledOciTasks(env);}})());}};
