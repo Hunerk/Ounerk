@@ -25836,7 +25836,7 @@ async function handler(req, e) {
         }
         if (!b.instanceId || !["START", "STOP", "SOFTRESET"].includes(b.action || "")) return json({ error: "\u4E0D\u652F\u6301\u7684\u64CD\u4F5C\u3002" }, 400);
         const p3 = "/20160918/instances/" + encodeURIComponent(b.instanceId) + "?action=" + b.action;
-        const x2 = await oci2(c, "POST", p3, "{}");
+        const x2 = await oci2(c, "POST", p3);
         if (!x2.r.ok) return json({ error: "OCI " + x2.r.status + ": " + x2.text.slice(0, 500) }, 502);
         return json({ ok: true });
       }
