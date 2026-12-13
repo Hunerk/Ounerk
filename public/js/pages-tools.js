@@ -95,7 +95,7 @@ function openTerminal(title, buildPath) {
     h("div", { class: "row" }, quick("Esc", "\x1b"), quick("Tab", "\t"), quick("Ctrl+C", "\x03"), quick("Ctrl+D", "\x04"), quick("Ctrl+L", "\x0c")),
     pasteSendBar(sendText, cancelRef));
   modal({ title, size: "full", body: h("div", null, bar, el), onClose: closeAll });
-  term = new window.Terminal({ cursorBlink: true, fontSize: 16, scrollback: 5000, fontFamily: "ui-monospace,Menlo,Consolas,monospace", theme: { background: "#0b0e14" } });
+  term = new window.Terminal({ cursorBlink: true, fontSize: 16, scrollback: 5000, fontFamily: "ui-monospace,Menlo,Consolas,monospace", theme: { background: "#060a12" } });
   const fit = new window.FitAddon.FitAddon(); term.loadAddon(fit); term.open(el);
   try { fit.fit(); } catch { /* */ }
   const enc = new TextEncoder();
