@@ -973,7 +973,7 @@ export async function tasks(box) {
     const isLaunch = r.task_type === "launch";
     const total = Math.max(0, Number(r.target_count) || 0), done = Math.max(0, Number(r.success_count) || 0);
     const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
-    const progKind = (r.status === "completed" || r.status === "running") ? "ok" : r.status === "failed" ? "err" : r.status === "paused" ? "warn" : "";
+    const progKind = (r.status === "completed" || (total > 0 && done >= total)) ? "ok" : r.status === "failed" ? "err" : r.status === "paused" ? "warn" : "";
     const instanceLabel = s.instanceName || (s.instanceId ? short(s.instanceId, 10) : "");
     const metaParts = [acc?.name || short(r.account_id), acc ? (regionLabel(acc.home_region || acc.region) || acc.region) : "", isLaunch ? (s.shape || "") : (instanceLabel || TYPE[r.task_type] || r.task_type)].filter(Boolean);
     const specText = () => {
