@@ -25121,7 +25121,7 @@ export async function tasks(box) {
     resize: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v12M7 16l-3-3M7 16l3-3M17 20V8M17 8l-3 3M17 8l3 3"/></svg>',
   };
   const TABS = [["launch", "\u62A2\u673A\u4EFB\u52A1"], ["change", "\u6362IP\u4EFB\u52A1"], ["resize", "\u914D\u7F6E\u5347\u964D"]];
-  const STATUS = { running: ["\u8FD0\u884C\u4E2D", "info"], paused: ["\u5DF2\u6682\u505C", "warn"], completed: ["\u5DF2\u5B8C\u6210", "ok"], failed: ["\u5DF2\u5931\u8D25", "err"] };
+  const STATUS = { running: ["\u8FD0\u884C\u4E2D", "ok"], paused: ["\u5DF2\u6682\u505C", "warn"], completed: ["\u5DF2\u5B8C\u6210", "ok"], failed: ["\u5DF2\u5931\u8D25", "err"] };
   const TRASH_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7m4 4v6m4-6v6"/></svg>';
   const targetId = new URLSearchParams(location.hash.split("?")[1] || "").get("taskId");
   let alive = true, loading = false, initialized = false, loadError = "";
@@ -25218,7 +25218,7 @@ export async function tasks(box) {
     const isLaunch = r.task_type === "launch";
     const total = Math.max(0, Number(r.target_count) || 0), done = Math.max(0, Number(r.success_count) || 0);
     const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
-    const progKind = r.status === "completed" ? "ok" : r.status === "failed" ? "err" : r.status === "paused" ? "warn" : "";
+    const progKind = (r.status === "completed" || r.status === "running") ? "ok" : r.status === "failed" ? "err" : r.status === "paused" ? "warn" : "";
     const instanceLabel = s.instanceName || (s.instanceId ? short(s.instanceId, 10) : "");
     const metaParts = [acc?.name || short(r.account_id), acc ? (regionLabel(acc.home_region || acc.region) || acc.region) : "", isLaunch ? (s.shape || "") : (instanceLabel || TYPE[r.task_type] || r.task_type)].filter(Boolean);
     const specText = () => {
