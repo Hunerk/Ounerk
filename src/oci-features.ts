@@ -519,15 +519,16 @@ export async function resolveFreshImage(env: FeatureEnv, c: AccountConfig, p: an
 /**
  * 盲探轮换选择：不查容量报告（报告只是查询时刻快照、不预留容量，实测报告无容量后
  * 约一分钟盲探即成功，查报告反而漏容量），每轮直接发一次开机请求。
- * 故障域按 1→2→3 逐轮轮换；规格阶梯开启时规格每走完一圈故障域换一档（大→小），
+ * 故障域按 1→2→3 逐轮轮换；规格阶梯开启时规格每轮交替（大→小→大…）。
  * 保证每个「故障域×规格」组合都会试到。payload 指定故障域时只试该域，规格仍轮换。
  */
 export function blindRotation(attemptCount: number, ladder: LadderSpec[], fixedFd?: string) {
   const n = Math.max(1, ladder.length);
   const k = Math.max(0, Math.floor(attemptCount));
-  // 故障域每轮换一个（1→2→3→1…）；规格每走完一圈三个故障域才换下一档，
-  // 这样每 3×n 轮仍覆盖全部「故障域×规格」组合，且相邻两轮不会重复同一个故障域。
-  const specIndex = fixedFd ? k % n : Math.floor(k / 3) % n;
+  // 故障域与规格每轮同时轮换：故障域 1→2→3→1…，规格 大→小→大…（k % n）。
+  // 例（2C12G + 1C6G，共 2 档）：1:FD1/2C12G 2:FD2/1C6G 3:FD3/2C12G 4:FD1/1C6G 5:FD2/2C12G 6:FD3/1C6G，6 轮覆盖全部 6 种组合。
+  // 档数是 3 的倍数时（如 4C24G→2C12G→1C6G），k % 3 与 k % n 会同步，只能试到 3 种组合，所以每走完一圈故障域把规格错开一位。
+  const specIndex = fixedFd ? k % n : (n % 3 === 0 ? (k + Math.floor(k / 3)) % n : k % n);
   const faultDomain = fixedFd || (FAULT_DOMAINS[k % 3] as string);
   const picked = ladder[specIndex];
   const spec = picked && !picked.omitConfig ? { ocpus: picked.ocpus, memoryInGBs: picked.memoryInGBs } : undefined;
