@@ -1274,7 +1274,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         if (sub === "action" && req.method === "POST") {
           const b = await req.json() as any;
           if (!["START", "STOP", "SOFTRESET", "RESET"].includes(b.action)) return fjson({ error: "不支持的实例操作" }, 400);
-          const x = await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(instanceId) + "?action=" + b.action);
+          const x = await signedRequest(c, "POST", "/20160918/instances/" + encodeURIComponent(instanceId) + "?action=" + b.action, "");
           if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
           await audit(env, "INSTANCE_" + b.action, instanceId, {});
           return fjson({ ok: true }, 202);
