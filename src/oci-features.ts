@@ -4,6 +4,7 @@ import { buildLaunchBody, sealLaunchPayload } from "./launch";
 export type FeatureEnv = {
   DB: D1Database;
   KEY_ENCRYPTION_SECRET: string;
+  KEY_ENCRYPTION_SECRET_PREVIOUS?: string;
 };
 
 export type AccountConfig = {
@@ -25,8 +26,8 @@ export const hexid = (n = 16) => {
   return Array.from(a, x => x.toString(16).padStart(2, "0")).join("");
 };
 export const nowSec = () => Math.floor(Date.now() / 1000);
-async function fkey(env: FeatureEnv) {
-  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+async function fkey(env: FeatureEnv, secret = env.KEY_ENCRYPTION_SECRET) {
+  const master = await crypto.subtle.importKey("raw", te.encode(secret), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({
     name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-feature-store")
   }, master, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
@@ -36,12 +37,24 @@ export async function seal(env: FeatureEnv, value: string) {
   const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await fkey(env), te.encode(value));
   return { ciphertext: b64e(new Uint8Array(data)), iv: b64e(iv) };
 }
-export async function unseal(env: FeatureEnv, ciphertext: string, iv: string) {
+export async function unseal(env: FeatureEnv, ciphertext: string, iv: string, onPreviousKey?: (value: string) => Promise<void>) {
   let data: ArrayBuffer;
   try {
     data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env), b64d(ciphertext));
   } catch {
-    throw new Error("敏感配置解密失败：KEY_ENCRYPTION_SECRET 可能已变更，已录入的敏感配置需重新添加。");
+    const previous = env.KEY_ENCRYPTION_SECRET_PREVIOUS;
+    if (!previous || previous === env.KEY_ENCRYPTION_SECRET) throw new Error("敏感配置解密失败：当前密钥和备用旧密钥均无法解密。");
+    try {
+      data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(iv) }, await fkey(env, previous), b64d(ciphertext));
+    } catch {
+      throw new Error("敏感配置解密失败：当前密钥和备用旧密钥均无法解密。");
+    }
+    const value = td.decode(data);
+    if (onPreviousKey) {
+      const encrypted = await seal(env, value);
+      await onPreviousKey(JSON.stringify(encrypted));
+    }
+    return value;
   }
   return td.decode(data);
 }
@@ -130,7 +143,11 @@ export async function readAccount(env: FeatureEnv, id: string): Promise<AccountC
   return {
     id: r.id, name: r.name, tenancyOCID: r.tenancy_ocid, userOCID: r.user_ocid,
     fingerprint: r.fingerprint, region: r.region, compartmentOCID: r.compartment_ocid,
-    privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv)
+    privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
+      const x = JSON.parse(encoded) as { ciphertext: string; iv: string };
+      await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?")
+        .bind(x.ciphertext, x.iv, nowSec(), r.id).run();
+    })
   };
 }
 /**
@@ -148,20 +165,25 @@ export async function identityWriteAccount(env: FeatureEnv, c: AccountConfig): P
   } catch { /* 查不到主区域时回退账号 region，保持原行为 */ }
   return c;
 }
+async function legacyConfigKey(env: FeatureEnv) {
+  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config") }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+}
 async function migrateLegacyAccount(env: FeatureEnv) {
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM oci_accounts").first<any>();
   if (Number(count?.n || 0) > 0) return;
   const old = await env.DB.prepare("SELECT ciphertext,iv FROM app_config WHERE id=1").first<any>();
   if (!old) return;
-  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
-  const legacyKey = await crypto.subtle.deriveKey({
-    name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config")
-  }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   let plain: ArrayBuffer;
   try {
-    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, legacyKey, b64d(old.ciphertext));
+    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, await legacyConfigKey(env), b64d(old.ciphertext));
   } catch {
-    throw new Error("旧版 OCI 配置解密失败：KEY_ENCRYPTION_SECRET 可能已变更，已录入的敏感配置需重新添加。");
+    if (!env.KEY_ENCRYPTION_SECRET_PREVIOUS || env.KEY_ENCRYPTION_SECRET_PREVIOUS === env.KEY_ENCRYPTION_SECRET) throw new Error("旧版 OCI 配置解密失败：当前密钥和备用旧密钥均无法解密。");
+    try {
+      const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET_PREVIOUS), "HKDF", false, ["deriveKey"]);
+      const previousKey = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config") }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, previousKey, b64d(old.ciphertext));
+    } catch { throw new Error("旧版 OCI 配置解密失败：当前密钥和备用旧密钥均无法解密。"); }
   }
   const c = JSON.parse(td.decode(plain));
   const encrypted = await seal(env, c.privateKey);
@@ -573,7 +595,11 @@ export async function writeTaskLog(env: FeatureEnv, taskId: string | null, accou
 }
 export async function secretGet(env: FeatureEnv, key: string) {
   const r = await env.DB.prepare("SELECT ciphertext,iv FROM system_secrets WHERE key=?").bind(key).first<any>();
-  return r ? unseal(env, r.ciphertext, r.iv) : null;
+  return r ? unseal(env, r.ciphertext, r.iv, async (encoded) => {
+    const x = JSON.parse(encoded) as { ciphertext: string; iv: string };
+    await env.DB.prepare("UPDATE system_secrets SET ciphertext=?,iv=?,updated_at=? WHERE key=?")
+      .bind(x.ciphertext, x.iv, nowSec(), key).run();
+  }) : null;
 }
 export async function secretPut(env: FeatureEnv, key: string, value: string) {
   const x = await seal(env, value);
