@@ -6,6 +6,17 @@ const ALL_ADS = "__ALL__";
 /** 可用域显示短名：去掉租户前缀（dCsL:US-SANJOSE-1-AD-1 → US-SANJOSE-1-AD-1），提交仍用全名。 */
 const adShort = (name) => String(name || "").split(":").pop() || String(name || "");
 const PW_RE = /^[A-Za-z0-9!@#%^*_+=.,:-]{6,64}$/;
+/** 重试间隔输入：固定秒数（90）或区间（69-99，每轮随机取值）。 */
+const parseIntervalInput = (raw) => {
+  const s = String(raw ?? "").trim().replace(/[～~–—－]/g, "-").replace(/\s+/g, "");
+  const m = /^(\d{1,4})(?:-(\d{1,4}))?$/.exec(s);
+  if (!m) throw new Error("重试间隔格式应为固定秒数（如 90）或区间（如 69-99）");
+  const min = Number(m[1]), max = m[2] != null ? Number(m[2]) : min;
+  if (min < 30) throw new Error("重试间隔不能少于 30 秒");
+  if (max < min) throw new Error("重试间隔区间的最大值不能小于最小值");
+  if (max > 3600) throw new Error("重试间隔不能超过 3600 秒");
+  return { min, max, spec: min === max ? String(min) : min + "-" + max };
+};
 
 /* 登录配置（root 密码 / SSH 密钥页签切换），开机对话框与快速开机共用。keepPassword：编辑任务时留空表示不修改已保存的 root 密码。 */
 function loginConfig(prefill = {}, { pwHint = "通过 cloud-init 设置，并写入实例标签 root-password；长度 6-64", keepPassword = false } = {}) {
@@ -108,7 +119,7 @@ export async function dashboard(box) {
     h("h2", null, "运行中的抢机任务"),
     table([{ title: "任务", render: (r) => h("div", null, h("b", null, r.name), h("div", { class: "small muted" }, names[r.account_id] || short(r.account_id))) },
       { title: "进度", render: (r) => r.success_count + " / " + r.target_count + "（尝试 " + r.attempt_count + "）" },
-      { title: "间隔", render: (r) => r.interval_sec + "s" },
+      { title: "间隔", render: (r) => (r.intervalSpec || r.interval_sec) + "s" },
       { title: "下次执行", render: (r) => fmtTime(r.next_run_at) },
       { title: "最近消息", render: (r) => h("span", { class: "small", title: r.last_error || "" }, short(r.last_message || "-", 40)) },
       { title: "", render: (r) => h("a", { class: "btn sm", href: "#/tasks?taskId=" + encodeURIComponent(r.id) }, "查看") }], runningLaunch, { empty: "暂无运行中的抢机任务，点击上方「新建抢机任务」开始。" }),
@@ -501,7 +512,7 @@ export async function launchDialog(prefill = {}) {
   S.subnet = sel(subnets.map((s) => [s.id, s.displayName + " (" + s.cidrBlock + ")"]), prefill.subnetId);
   const login = loginConfig({ ...prefill, nameForKey: S.name.value }, { keepPassword: editing && !!prefill.hasRootPassword });
   S.ipv6 = h("input", { type: "checkbox" }); S.pub = h("input", { type: "checkbox" }); S.pub.checked = prefill.assignPublicIp !== false; S.ipv6.checked = !!prefill.assignIpv6;
-  S.interval = inp(prefill.intervalSec || 60, "number"); S.count = inp(prefill.targetCount || 1, "number");
+  S.interval = inp(prefill.intervalRange || prefill.intervalSec || 60, "text", "固定 90，或区间 69-99"); S.interval.setAttribute("inputmode", "text"); S.count = inp(prefill.targetCount || 1, "number");
   S.ladder = h("input", { type: "checkbox" }); S.ladder.checked = prefill.specLadder !== false;
   const flexRows = h("div", { class: "fgrid full" });
   const taskRows = h("div", { class: "fgrid full" });
@@ -594,7 +605,7 @@ export async function launchDialog(prefill = {}) {
   const body = h("div", { class: "launch-form" },
     section("任务设置", "选择立即创建或持续重试", h("div", { class: "fgrid" },
       lab("执行模式", S.mode, "full"), lab("任务 / 实例名称", S.name), lab("可用域", S.ad),
-      taskFields = h("div", { class: "fgrid full" }, lab("重试间隔（秒，≥30）", S.interval), lab("需要开出的数量", S.count))),
+      taskFields = h("div", { class: "fgrid full" }, h("label", { class: "f" }, h("span", null, "重试间隔（秒，≥30）"), S.interval, h("span", { class: "small muted" }, "固定值如 90，或区间如 69-99（每轮在区间内随机取值）")), lab("需要开出的数量", S.count))),
       h("div", { class: "small muted", style: "margin-top:4px" }, "可用域显示已去掉租户前缀；选择「全部可用域（轮询）」时，抢机任务会按顺序轮询该区域所有可用域，容量不足自动换下一个。")),
     section("选择实例模板", "可按需自定义 CPU、内存与引导卷容量，再设置系统镜像、数量和开机时间。", h("div", null,
       templateCards, h("div", { class:"fgrid boot-custom-shape" }, lab("Shape（可手动选择）", S.shape), h("div", { class:"full boot-disk-presets" }, h("div", { class:"small muted" }, "引导卷容量（GB） · 免费账号 200 GB 参考额度"), bootQuota ? h("div", { class:"small muted" }, "云端实时已用 "+bootQuota.usedStorageGb+" GB · 参考剩余 "+bootQuota.remainingFreeGb+" GB / 200 GB") : h("div", { class:"small muted" }, "暂时无法读取云端引导卷用量"), h("div", { class:"launch-presets" }, ...[47,50,100,150,200].map(v=>h("button",{type:"button",class:"btn sm",onclick:()=>{S.boot.value=v;renderTemplateCards();}},v+" GB"))), lab("自定义容量",S.boot)), flexRows))),
@@ -626,11 +637,12 @@ export async function launchDialog(prefill = {}) {
           payload.ocpus = Number(S.ocpus.value); payload.memoryInGBs = Number(S.mem.value);
           if (!(payload.ocpus > 0) || !(payload.memoryInGBs > 0)) throw new Error("Flex 规格的 OCPU 与内存必须大于 0");
         }
-        const createRetryTask = async () => api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
+        const readInterval = () => { try { return parseIntervalInput(S.interval.value); } catch (e) { if (S.mode.value === "task" || editing) throw e; return { min: 60, max: 60, spec: "60" }; } };
+        const createRetryTask = async () => { const iv = readInterval(); return api("/api/tasks", "POST", { accountId: store.accountId, taskType: "launch", name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: iv.min, intervalSpec: iv.spec }); };
         if (editing) {
           if (!Number.isInteger(Number(S.count.value)) || Number(S.count.value) < 1 || Number(S.count.value) > 100) throw new Error("目标数量需为 1–100");
-          if (!Number.isInteger(Number(S.interval.value)) || Number(S.interval.value) < 30) throw new Error("重试间隔不能少于 30 秒");
-          await api("/api/tasks/" + prefill.editTaskId, "PATCH", { name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: Math.max(30, Number(S.interval.value) || 60) });
+          parseIntervalInput(S.interval.value);
+          { const iv = parseIntervalInput(S.interval.value); await api("/api/tasks/" + prefill.editTaskId, "PATCH", { name: "抢机 " + payload.displayName, payload, targetCount: Number(S.count.value) || 1, intervalSec: iv.min, intervalSpec: iv.spec }); }
           toast("抢机任务已更新，下一轮按新配置执行", "ok");
         } else if (S.mode.value === "now") {
           try {
@@ -643,7 +655,7 @@ export async function launchDialog(prefill = {}) {
           }
         } else {
           if (!Number.isInteger(Number(S.count.value)) || Number(S.count.value) < 1 || Number(S.count.value) > 100) throw new Error("目标数量需为 1–100");
-          if (!Number.isInteger(Number(S.interval.value)) || Number(S.interval.value) < 30) throw new Error("重试间隔不能少于 30 秒");
+          parseIntervalInput(S.interval.value);
           await createRetryTask();
           toast("抢机任务已创建：容量不足时会自动重试，可在任务页查看日志", "ok");
         }
@@ -983,7 +995,7 @@ export async function tasks(box) {
       if (s.bootVolumeSizeInGBs != null) chips.push(h("span", { class: "task-chip" }, "磁盘 " + s.bootVolumeSizeInGBs + "G"));
       chips.push(h("span", { class: "task-chip" }, "可用域 " + (!s.availabilityDomain || s.availabilityDomain === ALL_ADS ? "全部（轮询）" : adShort(s.availabilityDomain))));
     }
-    chips.push(h("span", { class: "task-chip" }, "间隔 " + r.interval_sec + "s"));
+    chips.push(h("span", { class: "task-chip" }, "间隔 " + (r.intervalSpec || r.interval_sec) + "s"));
     chips.push(h("span", { class: "task-chip" }, "尝试 " + (r.attempt_count || 0) + " 次"));
     chips.push(h("span", { class: "task-chip" }, isLaunch ? (s.loginMethod === "root" ? "root 密码" : s.loginMethod === "ssh" ? "SSH 密钥" : "登录方式未记录") : (TYPE[r.task_type] || r.task_type)));
     if (isLaunch && s.specLadder) chips.push(h("span", { class: "task-chip" }, "规格阶梯"));

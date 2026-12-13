@@ -167,6 +167,9 @@ export async function quotas(box) {
 /* ============================================================== 租户 / IAM */
 export async function tenant(box) {
   if (!requireAccount(box)) return;
+  let reveal = false; // 租户名称 / OCID 默认隐藏，点「显示」后才可见
+  const maskName = (s) => (s ? "•".repeat(Math.min(10, Math.max(6, String(s).length))) : "-");
+  const maskOcid = (s) => { s = String(s || ""); const i = s.indexOf(".."); return i > 0 ? s.slice(0, i + 2) + "••••••••••" : (s ? "••••••••••" : "-"); };
   const load = async () => {
     const d = await api(acc() + "/tenant");
     mount(box, h("h1", null, "租户 / IAM", h("button", { class: "btn pri", onclick: act(async () => {
@@ -184,7 +187,19 @@ export async function tenant(box) {
       } });
     }) }, "＋ 用户")),
       d.errors?.length ? h("div", { class: "note-box", style: "background:color-mix(in srgb,var(--err) 12%,transparent);color:var(--err)" }, "部分租户信息加载失败：" + d.errors.join("；")) : null,
-      h("div", { class: "card" }, h("b", null, d.tenancy?.name || "Tenancy"), h("div", { class: "mono" }, d.tenancy?.id), h("div", { class: "small muted" }, "主区域：" + (d.tenancy?.homeRegionKey || "-") + "（IAM 写操作自动走主区域）")),
+      (() => {
+        const nameEl = h("b", null), idEl = h("div", { class: "mono" });
+        const btn = h("button", { class: "btn sm", type: "button" });
+        const paint = () => {
+          nameEl.textContent = reveal ? (d.tenancy?.name || "Tenancy") : maskName(d.tenancy?.name || "Tenancy");
+          idEl.textContent = reveal ? (d.tenancy?.id || "-") : maskOcid(d.tenancy?.id);
+          btn.textContent = reveal ? "🙈 隐藏" : "👁 显示";
+          btn.title = reveal ? "隐藏租户名称与 OCID" : "显示租户名称与 OCID";
+        };
+        btn.onclick = () => { reveal = !reveal; paint(); };
+        paint();
+        return h("div", { class: "card" }, h("div", { class: "row sp" }, nameEl, btn), idEl, h("div", { class: "small muted" }, "主区域：" + (d.tenancy?.homeRegionKey || "-") + "（IAM 写操作自动走主区域）"));
+      })(),
       h("h2", null, "已订阅区域"), table([{ title: "Region", key: "regionName" }, { title: "Key", key: "regionKey" }, { title: "状态", render: (r) => stateBadge(r.status) }, { title: "主区域", render: (r) => r.isHomeRegion ? badge("Home", "info") : "" }], d.regions),
       h("h2", null, "用户"),
       table([{ title: "名称", render: (u) => h("div", null, h("b", null, u.name), h("div", { class: "small muted" }, u.email || ""), u.description ? h("div", { class: "small muted" }, u.description) : null) }, { title: "状态", render: (u) => stateBadge(u.lifecycleState) }, { title: "MFA", render: (u) => u.isMfaActivated ? badge("已启用", "ok") : badge("未启用") },

@@ -312,6 +312,27 @@ export function randSuffix(len = 4): string {
   for (let i = 0; i < len; i++) s += chars[randInt(chars.length)];
   return s;
 }
+/** 重试间隔输入：固定秒数（如 "90"）或区间（如 "69-99"，每轮随机取值）。非法返回 null。 */
+export function parseIntervalSpec(raw: any): { min: number; max: number; spec: string } | null {
+  const s = String(raw ?? "").trim().replace(/[～~–—－]/g, "-").replace(/\s+/g, "");
+  const m = /^(\d{1,4})(?:-(\d{1,4}))?$/.exec(s);
+  if (!m) return null;
+  const min = Number(m[1]), max = m[2] != null ? Number(m[2]) : min;
+  if (min < 30 || max > 3600 || min > max) return null;
+  return { min, max, spec: min === max ? String(min) : min + "-" + max };
+}
+function taskIntervalRange(task: any): { min: number; max: number } | null {
+  try {
+    const r = parseIntervalSpec(JSON.parse(task?.payload_json || "{}").intervalRange);
+    return r && r.max > r.min ? { min: r.min, max: r.max } : null;
+  } catch { return null; }
+}
+/** 本轮使用的基础间隔：设了区间就在 [min,max] 内随机取整，否则用固定间隔。 */
+export function pickTaskInterval(task: any): number {
+  const r = taskIntervalRange(task);
+  if (r) return r.min + randInt(r.max - r.min + 1);
+  return Math.max(30, Number(task?.interval_sec) || 60);
+}
 export const isThrottledError = (message: string) => /TooManyRequests|\b429\b|rate[\s_-]?limit|throttl/i.test(message);
 /**
  * 重试间隔（带随机抖动，避免请求节奏过于机械被限流识别）：
@@ -333,14 +354,14 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
 /**
  * 抢机自适应间隔（租户级，按 429 反馈调整）：
  * - 从「手动设置的间隔」开始，最低就是手动设置（不低于 30 秒）；
- * - 撞 429：加 LAUNCH_UP_STEP_SEC（4）秒，最高 LAUNCH_MAX_PACING_SEC（99）秒；
+ * - 撞 429：加 LAUNCH_UP_STEP_SEC（2）秒，最高 LAUNCH_MAX_PACING_SEC（99）秒；
  * - 连续 LAUNCH_DOWN_AFTER（10）轮没有 429：减 LAUNCH_DOWN_STEP_SEC（1）秒（仿真：设 55 秒时 3 轮减 2 秒会有 13% 的 429，10 轮减 1 秒约 2.5%），最低回到手动设置；
  * - 有效间隔 = max(手动间隔, 学到的间隔)；手动设得比 99 更大时以手动为准。
  * 实测（SANJOSE-1，3.5 天 2426 轮）：实际间隔 ≥95 秒 649 轮 0 个 429；90–95 秒 111 轮 3 个；85–90 秒 77 轮 31 个。
  */
 export const LAUNCH_MAX_PACING_SEC = 99;
 export const LAUNCH_MIN_INTERVAL_SEC = 30;
-export const LAUNCH_UP_STEP_SEC = 4;
+export const LAUNCH_UP_STEP_SEC = 2;
 export const LAUNCH_DOWN_STEP_SEC = 1;
 export const LAUNCH_DOWN_AFTER = 10;
 export interface LaunchPacingState { p: number; streak: number }
@@ -1317,14 +1338,14 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         }
       }
       if (action === "quotas" && req.method === "GET") {
-        const services = await listAll(c, "/20181025/services?compartmentId=" + encodeURIComponent(c.tenancyOCID), "limits");
+        const services = await listAll(c, "/20190729/services?compartmentId=" + encodeURIComponent(c.tenancyOCID), "limits");
         const result: any[] = [];
         const quotaErrors: string[] = [];
         for (const s of services.slice(0, 30)) {
           const service = encodeURIComponent(s.name || "");
           const [defs, vals] = await Promise.all([
-            listAll(c, "/20181025/limitDefinitions?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch((e) => { quotaErrors.push(s.name + " 定义：" + errText(e)); return []; }),
-            listAll(c, "/20181025/limitValues?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch((e) => { quotaErrors.push(s.name + " 值：" + errText(e)); return []; })
+            listAll(c, "/20190729/limitDefinitions?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch((e) => { quotaErrors.push(s.name + " 定义：" + errText(e)); return []; }),
+            listAll(c, "/20190729/limitValues?compartmentId=" + encodeURIComponent(c.tenancyOCID) + "&serviceName=" + service, "limits").catch((e) => { quotaErrors.push(s.name + " 值：" + errText(e)); return []; })
           ]);
           const map = new Map(defs.map((d: any) => [d.name, d]));
           for (const v of vals) result.push({ service: s.name, name: v.name, description: (map.get(v.name) as any)?.description || "", value: v.value, availabilityDomain: v.availabilityDomain || "" });
@@ -1632,7 +1653,9 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       };
       const items = (r.results || []).map((task: any) => {
         const { payload_json, ...rest } = task;
-        return { ...rest, summary: summarize(task) };
+        let intervalSpec: string | null = null;
+        try { const r = parseIntervalSpec(JSON.parse(payload_json || "{}").intervalRange); if (r && r.max > r.min) intervalSpec = r.spec; } catch { /* ignore */ }
+        return { ...rest, intervalSpec, summary: summarize(task) };
       });
       return fjson({ items });
     }
@@ -1643,8 +1666,14 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       if (!["launch", "change-ip", "resize", "change-ipv6"].includes(b.taskType)) return fjson({ error: "不支持的任务类型" }, 400);
       const taskPayload = { ...(b.payload || {}) };
       if (taskPayload.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(String(taskPayload.dayGap))) return fjson({ error:"每日开机时段格式无效，应为 1-8 或留空" },400);
+      let interval = Math.max(30, Math.min(3600, Number(b.intervalSec) || 60));
+      if (b.intervalSpec != null && String(b.intervalSpec).trim() !== "") {
+        const sp = parseIntervalSpec(b.intervalSpec);
+        if (!sp) return fjson({ error: "重试间隔格式无效：请填固定秒数（如 90）或区间（如 69-99），最小 30 秒、最大 3600 秒" }, 400);
+        interval = sp.min;
+        if (sp.max > sp.min) taskPayload.intervalRange = sp.spec; else delete taskPayload.intervalRange;
+      }
       const payload = JSON.stringify(await sealLaunchPayload(env, taskPayload));
-      const interval = Math.max(30, Math.min(3600, Number(b.intervalSec) || 60));
       await env.DB.prepare("INSERT INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,interval_sec,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .bind(id, accountId, b.taskType, "running", String(b.name || b.taskType), payload, Math.min(100, Math.max(1, Number(b.targetCount) || 1)), interval, nowSec(), nowSec(), nowSec()).run();
       await writeTaskLog(env, id, accountId, "info", "任务已创建");
@@ -1678,12 +1707,20 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         const task = await env.DB.prepare("SELECT * FROM tasks WHERE id=?").bind(id as string).first<any>();
         if (!task) return fjson({ error: "任务不存在" }, 404);
         let payloadJson: string | null = null;
-        if (b.payload && typeof b.payload === "object") {
+        let specInterval: number | null = null, rangeSpec = "", specTouched = false;
+        if (b.intervalSpec != null && String(b.intervalSpec).trim() !== "") {
+          const sp = parseIntervalSpec(b.intervalSpec);
+          if (!sp) return fjson({ error: "重试间隔格式无效：请填固定秒数（如 90）或区间（如 69-99），最小 30 秒、最大 3600 秒" }, 400);
+          specInterval = sp.min; rangeSpec = sp.max > sp.min ? sp.spec : ""; specTouched = true;
+        }
+        if ((b.payload && typeof b.payload === "object") || specTouched) {
+          const bp: any = (b.payload && typeof b.payload === "object") ? b.payload : {};
           let old: any = {};
           try { old = JSON.parse(task.payload_json || "{}"); } catch { /* ignore */ }
-          const merged: any = { ...old, ...b.payload };
-          if (b.payload.clearRootPassword || (b.payload.sshPublicKey && !b.payload.rootPassword && !b.payload.keepRootPassword)) delete merged.rootPasswordEnc;
-          if (b.payload.rootPassword) delete merged.sshPublicKey;
+          const merged: any = { ...old, ...bp };
+          if (specTouched) { if (rangeSpec) merged.intervalRange = rangeSpec; else delete merged.intervalRange; }
+          if (bp.clearRootPassword || (bp.sshPublicKey && !bp.rootPassword && !bp.keepRootPassword)) delete merged.rootPasswordEnc;
+          if (bp.rootPassword) delete merged.sshPublicKey;
           delete merged.clearRootPassword; delete merged.keepRootPassword;
           if (merged.dayGap && !/^(?:[0-9]|1[0-9]|2[0-3])-(?:[1-9]|1[0-9]|2[0-4])$/.test(String(merged.dayGap))) return fjson({ error: "每日开机时段格式无效，应为 1-8 或留空" }, 400);
           payloadJson = JSON.stringify(await sealLaunchPayload(env, merged));
@@ -1693,7 +1730,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         // 限流护栏：限流恢复期内编辑任务不再把执行时间拉到当前，保留原退避时间。
         const inThrottleRecovery = Number(task.throttle_streak || 0) > 0 && Number(task.next_run_at || 0) > nowSec();
         await env.DB.prepare("UPDATE tasks SET status=COALESCE(?,status),interval_sec=COALESCE(?,interval_sec),name=COALESCE(?,name),target_count=COALESCE(?,target_count),payload_json=COALESCE(?,payload_json),next_run_at=CASE WHEN ? IS NOT NULL AND COALESCE(?,status)='running' THEN ? ELSE next_run_at END,updated_at=? WHERE id=?")
-          .bind(b.status || (reopen ? "running" : null), b.intervalSec ? Math.max(30, Math.min(3600, Number(b.intervalSec))) : null, b.name ? String(b.name) : null, targetCount, payloadJson, inThrottleRecovery ? null : payloadJson, b.status || (reopen ? "running" : null), nowSec(), nowSec(), id as string).run();
+          .bind(b.status || (reopen ? "running" : null), specInterval ?? (b.intervalSec ? Math.max(30, Math.min(3600, Number(b.intervalSec))) : null), b.name ? String(b.name) : null, targetCount, payloadJson, inThrottleRecovery ? null : payloadJson, b.status || (reopen ? "running" : null), nowSec(), nowSec(), id as string).run();
         if (payloadJson) await writeTaskLog(env, id as string, task.account_id, "info", "任务已编辑，下一轮按新配置执行");
         return fjson({ ok: true });
       }
@@ -1958,7 +1995,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       } else {
         // 固定速率排程：下次执行 = 本轮计划时间 + 间隔，不随执行耗时漂移。
         const pacing = task.task_type === "launch" ? await launchPacingSec(env, c) : 0;
-        const effSuccess = task.task_type === "launch" ? effectiveLaunchInterval(Number(task.interval_sec || 60), pacing) : Math.max(Number(task.interval_sec || 60), pacing);
+        const baseSuccess = pickTaskInterval(task);
+        const effSuccess = task.task_type === "launch" ? effectiveLaunchInterval(baseSuccess, pacing) : Math.max(baseSuccess, pacing);
         let nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + effSuccess);
         if (task.task_type === "launch") nextAt = await launchNextAt(env, c, effSuccess); // 从请求发出时刻起算
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?")
@@ -1977,7 +2015,8 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       const throttled = !!(e as any)?.throttled || isThrottledError(message);
       // 429 轮次根本没探到容量：不计尝试次数、不推进故障域/规格轮换，下一轮重试同一组合。
       const attempts = Number(task.attempt_count || 0) + (throttled && task.task_type === "launch" ? 0 : 1);
-      let interval = Math.max(30, Number(task.interval_sec || 60));
+      let interval = pickTaskInterval(task);
+      const hasRange = !!taskIntervalRange(task);
       let pacingActive = false;
       let pacingTag = "";
       if (task.task_type === "launch" && (capacity || throttled)) {
@@ -1990,7 +2029,7 @@ export async function scheduledOciTasks(env: FeatureEnv) {
       // 其他失败 10–12 分钟；换 IP 未命中 CIDR 等标记 retryAtInterval 的失败也按任务间隔重试。
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
       const isLaunchRetry = task.task_type === "launch" && (capacity || throttled);
-      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, isLaunchRetry || pacingActive ? 0.02 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? Math.max(LAUNCH_MAX_PACING_SEC, interval) : 0);
+      const backoff = retryDelaySec(capacity || (e as any)?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, hasRange ? 0 : isLaunchRetry || pacingActive ? 0.02 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? Math.max(LAUNCH_MAX_PACING_SEC, interval) : 0);
       // 容量详情与重试秒数合并成一条日志；限流/其他错误若此前已有故障域容量失败，前置详情保留上下文。任务 last_error 仍保留完整详情。
       const logMessage = capacity && capacityDetails.length
         ? composeCapacityRetryLog(capacityDetails, backoff)
