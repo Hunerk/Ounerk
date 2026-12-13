@@ -20866,7 +20866,8 @@ function retryDelaySec(kind, interval, throttleStreak = 1, jitterRatio = 0.1, fl
   return 600 + randInt(121);
 }
 __name(retryDelaySec, "retryDelaySec");
-var LAUNCH_SEED_SEC = 110;
+var LAUNCH_SEED_SEC = 92;
+var LAUNCH_SAFE_FLOOR_SEC = 90;
 var LAUNCH_MAX_PACING_SEC = 130;
 var LAUNCH_MIN_INTERVAL_SEC = 30;
 var LAUNCH_PROBE_STREAK = 12;
@@ -20880,19 +20881,19 @@ function nextLaunchPacingState(st, throttled, gapSec, userInterval, now) {
   }
   const streak = st.streak + 1;
   if (streak < LAUNCH_PROBE_STREAK) return { p: st.p, streak, floor, floorAt: st.floorAt };
-  const lowest = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, floor);
+  const lowest = Math.max(LAUNCH_SAFE_FLOOR_SEC, userInterval, floor);
   return { p: Math.max(lowest, st.p - 1), streak: 0, floor, floorAt: st.floorAt };
 }
 __name(nextLaunchPacingState, "nextLaunchPacingState");
 function effectiveLaunchInterval(userInterval, pacing) {
-  return Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, pacing));
+  return Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, pacing, LAUNCH_SAFE_FLOOR_SEC));
 }
 __name(effectiveLaunchInterval, "effectiveLaunchInterval");
 var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":launch_pacing_state", "pacingKey");
 async function launchPacingState(env, c) {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_MIN_INTERVAL_SEC, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, floorAt: Number(v.floorAt) || 0 };
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(LAUNCH_SAFE_FLOOR_SEC, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, floorAt: Number(v.floorAt) || 0 };
   } catch {
   }
   return { p: LAUNCH_SEED_SEC, streak: 0, floor: 0, floorAt: 0 };
@@ -20921,6 +20922,13 @@ async function markLaunchSent(env, c) {
   await launchCacheSet(env, "tenant:" + c.tenancyOCID + ":last_launch_at", String(nowSec()), 3600);
 }
 __name(markLaunchSent, "markLaunchSent");
+async function launchNextAt(env, c, delaySec) {
+  const now = nowSec();
+  const sent = c ? await lastLaunchAt(env, c) : 0;
+  const from = sent && now - sent < 30 ? sent : now;
+  return Math.min(now + LAUNCH_MAX_PACING_SEC, Math.max(from + delaySec, now + 5));
+}
+__name(launchNextAt, "launchNextAt");
 function gatedError(waitSec) {
   const err = new Error("\u8DDD\u4E0A\u6B21\u5F00\u673A\u8BF7\u6C42\u4E0D\u8DB3 45 \u79D2\uFF0C\u8BF7 " + waitSec + " \u79D2\u540E\u518D\u8BD5");
   err.gated = true;
@@ -22569,7 +22577,7 @@ async function scheduledOciTasks(env) {
         const pacing = task.task_type === "launch" ? await launchPacingSec(env, c) : 0;
         const effSuccess = task.task_type === "launch" ? effectiveLaunchInterval(Number(task.interval_sec || 60), pacing) : Math.max(Number(task.interval_sec || 60), pacing);
         let nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + effSuccess);
-        if (task.task_type === "launch") nextAt = Math.min(nowSec() + LAUNCH_MAX_PACING_SEC, Math.max(nextAt, nowSec() + effSuccess));
+        if (task.task_type === "launch") nextAt = await launchNextAt(env, c, effSuccess);
         await env.DB.prepare("UPDATE tasks SET success_count=?,attempt_count=attempt_count+1,next_run_at=?,locked_until=NULL,last_message=?,last_error=NULL,throttle_streak=0,updated_at=? WHERE id=?").bind(count, nextAt, "\u672C\u8F6E\u6210\u529F", nowSec(), task.id).run();
       }
     } catch (e) {
@@ -22596,11 +22604,11 @@ async function scheduledOciTasks(env) {
       const permanent = /NotAuthorized|NotAuthenticated|InvalidParameter|LimitExceeded|QuotaExceeded|InvalidKey|CannotParse|\b400\b.*Invalid/i.test(message) && !capacity && !throttled;
       const streak = throttled ? Number(task.throttle_streak || 0) + 1 : 0;
       const isLaunchRetry = task.task_type === "launch" && (capacity || throttled);
-      const backoff = retryDelaySec(capacity || e?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, isLaunchRetry || pacingActive ? 0.04 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? LAUNCH_MAX_PACING_SEC : 0);
+      const backoff = retryDelaySec(capacity || e?.retryAtInterval ? "capacity" : throttled ? "throttled" : "other", interval, streak, isLaunchRetry || pacingActive ? 0.02 : 0.1, isLaunchRetry ? LAUNCH_MIN_INTERVAL_SEC : 0, isLaunchRetry ? LAUNCH_MAX_PACING_SEC : 0);
       const logMessage = capacity && capacityDetails.length ? composeCapacityRetryLog(capacityDetails, backoff) : capacity && e?.capacityDetailLogged ? "\u672C\u8F6E\u5C1D\u8BD5\u7684\u53EF\u7528\u57DF\u5747\u5BB9\u91CF\u4E0D\u8DB3\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" : (capacityDetails.length ? capacityDetails.join("\uFF1B") + "\uFF1B" : "") + message + (throttled ? "\uFF0C" + backoff + " \u79D2\u540E\u81EA\u52A8\u91CD\u8BD5" + (streak > 1 ? "\uFF08\u8FDE\u7EED\u9650\u6D41\u7B2C " + streak + " \u6B21\uFF09" : "") : "");
       await writeTaskLog(env, task.id, task.account_id, capacity ? "warn" : "error", logMessage);
       let nextAt = Math.max(nowSec() + 15, Number(task.next_run_at || nowSec()) + backoff);
-      if (isLaunchRetry) nextAt = Math.min(nowSec() + LAUNCH_MAX_PACING_SEC, Math.max(nextAt, nowSec() + backoff));
+      if (isLaunchRetry) nextAt = await launchNextAt(env, await readAccount(env, task.account_id).catch(() => null), backoff);
       await env.DB.prepare("UPDATE tasks SET status=?,attempt_count=?,next_run_at=?,locked_until=NULL,last_error=?,last_message=?,throttle_streak=?,updated_at=? WHERE id=?").bind(permanent ? "failed" : "running", attempts, nextAt, message, capacity ? "\u5BB9\u91CF\u4E0D\u8DB3\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5" : throttled ? "OCI \u9650\u6D41\uFF08429\uFF09\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5" : "\u6267\u884C\u5931\u8D25\uFF0C" + backoff + " \u79D2\u540E\u91CD\u8BD5", streak, nowSec(), task.id).run();
       if (permanent) await notifyTelegram(env, "Ounerk \u4EFB\u52A1\u5931\u8D25\uFF1A" + message).catch(() => false);
     }
@@ -25769,8 +25777,8 @@ var index_default = { fetch(req, env) {
     await scheduledOciTasks(env);
     await cleanupVncSessions(env).catch(() => {
     });
-    for (let i = 0; i < 3; i++) {
-      await new Promise((r) => setTimeout(r, 15e3));
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 5e3));
       await scheduledOciTasks(env);
     }
   })());
