@@ -20914,14 +20914,25 @@ var LAUNCH_MAX_PACING_SEC = 99;
 var LAUNCH_MIN_INTERVAL_SEC = 30;
 var LAUNCH_UP_STEP_SEC = 2;
 var LAUNCH_DOWN_STEP_SEC = 1;
-var LAUNCH_DOWN_AFTER = 6;
-var EMPTY_LAUNCH_PACING = { p: 0, streak: 0 };
+var LAUNCH_DOWN_AFTER = 10;
+var EMPTY_LAUNCH_PACING = { p: 0, streak: 0, floor: 0, clean: 0 };
 function nextLaunchPacingState(st, throttled, userInterval) {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
-  if (throttled) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(st.p, user) + LAUNCH_UP_STEP_SEC), streak: 0 };
+  const floor0 = st.floor && st.floor > user ? st.floor : st.p > user ? st.p : user;
+  if (throttled) {
+    const eff = Math.max(st.p, user);
+    const floor2 = Math.min(91, Math.max(floor0, eff + LAUNCH_UP_STEP_SEC));
+    return { p: Math.min(LAUNCH_MAX_PACING_SEC, eff + LAUNCH_UP_STEP_SEC), streak: 0, floor: floor2, clean: 0 };
+  }
+  let floor = floor0;
+  let clean = (st.clean || 0) + 1;
+  if (clean >= 150 && floor > user) {
+    floor -= 1;
+    clean = 0;
+  }
   const streak = st.streak + 1;
-  if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak };
-  return { p: Math.max(user, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0 };
+  if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak, floor, clean };
+  return { p: Math.max(user, floor, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0, floor, clean };
 }
 __name(nextLaunchPacingState, "nextLaunchPacingState");
 function effectiveLaunchInterval(userInterval, pacing) {
