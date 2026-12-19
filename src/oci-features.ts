@@ -355,7 +355,7 @@ export function retryDelaySec(kind: "capacity" | "throttled" | "other", interval
  * 抢机自适应间隔（租户级，按 429 反馈调整）：
  * - 从「手动设置的间隔」开始，最低就是手动设置（不低于 30 秒）；
  * - 撞 429：加 LAUNCH_UP_STEP_SEC（2）秒，最高 LAUNCH_MAX_PACING_SEC（99）秒；
- * - 连续 LAUNCH_DOWN_AFTER（6）轮没有 429：减 LAUNCH_DOWN_STEP_SEC（1）秒（仿真：设 55 秒时 3 轮减 2 秒会有 13% 的 429，10 轮减 1 秒约 2.5%），最低回到手动设置；
+ * - 连续 LAUNCH_DOWN_AFTER（10）轮没有 429：减 LAUNCH_DOWN_STEP_SEC（1）秒，但不低于记住的 429 安全下限 floor（撞 429 时 floor 抬到当时有效间隔+2，每 150 轮无 429 才降 1 秒），最低回到手动设置；
  * - 有效间隔 = max(手动间隔, 学到的间隔)；手动设得比 99 更大时以手动为准。
  * 实测（SANJOSE-1，3.5 天 2426 轮）：实际间隔 ≥95 秒 649 轮 0 个 429；90–95 秒 111 轮 3 个；85–90 秒 77 轮 31 个。
  */
@@ -363,15 +363,24 @@ export const LAUNCH_MAX_PACING_SEC = 99;
 export const LAUNCH_MIN_INTERVAL_SEC = 30;
 export const LAUNCH_UP_STEP_SEC = 2;
 export const LAUNCH_DOWN_STEP_SEC = 1;
-export const LAUNCH_DOWN_AFTER = 6;
-export interface LaunchPacingState { p: number; streak: number }
-export const EMPTY_LAUNCH_PACING: LaunchPacingState = { p: 0, streak: 0 };
+export const LAUNCH_DOWN_AFTER = 10;
+export interface LaunchPacingState { p: number; streak: number; floor?: number; clean?: number }
+export const EMPTY_LAUNCH_PACING: LaunchPacingState = { p: 0, streak: 0, floor: 0, clean: 0 };
+/** 记住撞 429 的安全下限：下探不再越过 floor，避免每 6 轮探回危险区反复撞 429（实测 85–90 秒间隔 429 占 66%，≥95 秒为 0）。floor 上限 91 秒、每 150 轮无 429 才降 1 秒，缓慢适应 OCI 限流变化。 */
 export function nextLaunchPacingState(st: LaunchPacingState, throttled: boolean, userInterval: number): LaunchPacingState {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
-  if (throttled) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(st.p, user) + LAUNCH_UP_STEP_SEC), streak: 0 };
+  const floor0 = st.floor && st.floor > user ? st.floor : (st.p > user ? st.p : user);
+  if (throttled) {
+    const eff = Math.max(st.p, user);
+    const floor = Math.min(91, Math.max(floor0, eff + LAUNCH_UP_STEP_SEC));
+    return { p: Math.min(LAUNCH_MAX_PACING_SEC, eff + LAUNCH_UP_STEP_SEC), streak: 0, floor, clean: 0 };
+  }
+  let floor = floor0;
+  let clean = (st.clean || 0) + 1;
+  if (clean >= 150 && floor > user) { floor -= 1; clean = 0; }
   const streak = st.streak + 1;
-  if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak };
-  return { p: Math.max(user, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0 };
+  if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak, floor, clean };
+  return { p: Math.max(user, floor, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0, floor, clean };
 }
 export function effectiveLaunchInterval(userInterval: number, pacing: number): number {
   return Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval, Math.min(LAUNCH_MAX_PACING_SEC, pacing));
