@@ -20912,7 +20912,7 @@ function retryDelaySec(kind, interval, throttleStreak = 1, jitterRatio = 0.1, fl
 __name(retryDelaySec, "retryDelaySec");
 var LAUNCH_MAX_PACING_SEC = 99;
 var LAUNCH_MIN_INTERVAL_SEC = 30;
-var LAUNCH_UP_STEP_SEC = 2;
+var LAUNCH_UP_STEP_SEC = 1;
 var LAUNCH_DOWN_STEP_SEC = 1;
 var LAUNCH_DOWN_AFTER = 10;
 var EMPTY_LAUNCH_PACING = { p: 0, streak: 0, floor: 0, clean: 0 };
@@ -20926,7 +20926,7 @@ function nextLaunchPacingState(st, throttled, userInterval) {
   }
   let floor = floor0;
   let clean = (st.clean || 0) + 1;
-  if (clean >= 150 && floor > user) {
+  if (clean >= 55 && floor > user) {
     floor -= 1;
     clean = 0;
   }
