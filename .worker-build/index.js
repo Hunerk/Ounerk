@@ -20947,7 +20947,7 @@ var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":laun
 async function launchPacingState(env, c) {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0 };
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, clean: Number(v.clean) || 0 };
   } catch {
   }
   return { ...EMPTY_LAUNCH_PACING };
