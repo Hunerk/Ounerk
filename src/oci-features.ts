@@ -392,7 +392,7 @@ const pacingKey = (c: AccountConfig) => "tenant:" + c.tenancyOCID + ":launch_pac
 async function launchPacingState(env: FeatureEnv, c: AccountConfig): Promise<LaunchPacingState> {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0 };
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, clean: Number(v.clean) || 0 };
   } catch { /* 坏缓存则从手动间隔重新开始 */ }
   return { ...EMPTY_LAUNCH_PACING };
 }
