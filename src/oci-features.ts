@@ -1052,8 +1052,19 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         // 测活只验证 OCI API 签名与当前区域的 Compute API 可用性。
         // 套餐/账号资料识别是多次串行 OSP/Identity 请求，单独由 detect-plan 处理，
         // 不应阻塞用户点击“测试”后的认证结果。
-        const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
-        if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + x.text.slice(0, 500) }, 502);
+        let x: Awaited<ReturnType<typeof signedRequest>>;
+        try {
+          x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
+        } catch (e) {
+          const checkedAt = nowSec(), message = errText(e);
+          await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt, checkedAt, id).run();
+          return fjson({ error: message }, 502);
+        }
+        if (!x.response.ok) {
+          const checkedAt = nowSec(), message = "OCI " + x.response.status + ": " + x.text.slice(0, 500);
+          await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message, checkedAt, checkedAt, id).run();
+          return fjson({ error: message }, 502);
+        }
         const checkedAt = nowSec();
         await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(checkedAt, checkedAt, id).run();
         return fjson({ ok: true, message: "OCI API 签名认证成功", checkedAt });

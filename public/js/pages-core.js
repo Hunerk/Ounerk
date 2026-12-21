@@ -1,7 +1,7 @@
 import { api, h, mount, store, toast, fail, act, modal, confirmBox, formDialog, table, tabs, badge, stateBadge, fmtTime, fmtBytes, short, copyable, download, requireAccount, acc } from "./core.js";
 
 const reloadAccounts = () => window.__reloadAccounts?.();
-const ociStatusBadge = (status) => status === "valid" ? badge("有效", "ok") : stateBadge(status);
+const ociStatusBadge = (status) => status === "valid" ? badge("有效", "ok") : status === "invalid" ? badge("失效", "err") : stateBadge(status);
 const ALL_ADS = "__ALL__";
 /** 可用域显示短名：去掉租户前缀（dCsL:US-SANJOSE-1-AD-1 → US-SANJOSE-1-AD-1），提交仍用全名。 */
 const adShort = (name) => String(name || "").split(":").pop() || String(name || "");
