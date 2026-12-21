@@ -20915,14 +20915,16 @@ var LAUNCH_MIN_INTERVAL_SEC = 30;
 var LAUNCH_UP_STEP_SEC = 1;
 var LAUNCH_DOWN_STEP_SEC = 1;
 var LAUNCH_DOWN_AFTER = 10;
-var EMPTY_LAUNCH_PACING = { p: 0, streak: 0, floor: 0, clean: 0 };
+var EMPTY_LAUNCH_PACING = { p: 0, streak: 0, floor: 0, clean: 0, hist: "" };
 function nextLaunchPacingState(st, throttled, userInterval) {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
   const floor0 = st.floor && st.floor > user ? st.floor : st.p > user ? st.p : user;
+  const hist = ((st.hist || "") + (throttled ? "1" : "0")).slice(-5);
   if (throttled) {
+    if ((hist.match(/1/g) || []).length < 2) return { p: st.p, streak: 0, floor: floor0, clean: 0, hist };
     const eff = Math.max(st.p, user);
     const floor2 = Math.min(91, Math.max(floor0, eff + LAUNCH_UP_STEP_SEC));
-    return { p: Math.min(LAUNCH_MAX_PACING_SEC, eff + LAUNCH_UP_STEP_SEC), streak: 0, floor: floor2, clean: 0 };
+    return { p: Math.min(LAUNCH_MAX_PACING_SEC, eff + LAUNCH_UP_STEP_SEC), streak: 0, floor: floor2, clean: 0, hist: "" };
   }
   let floor = floor0;
   let clean = (st.clean || 0) + 1;
@@ -20931,8 +20933,8 @@ function nextLaunchPacingState(st, throttled, userInterval) {
     clean = 0;
   }
   const streak = st.streak + 1;
-  if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak, floor, clean };
-  return { p: Math.max(user, floor, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0, floor, clean };
+  if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak, floor, clean, hist };
+  return { p: Math.max(user, floor, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0, floor, clean, hist };
 }
 __name(nextLaunchPacingState, "nextLaunchPacingState");
 function effectiveLaunchInterval(userInterval, pacing) {
@@ -20947,7 +20949,7 @@ var pacingKey = /* @__PURE__ */ __name((c) => "tenant:" + c.tenancyOCID + ":laun
 async function launchPacingState(env, c) {
   try {
     const v = JSON.parse(await launchCacheGet(env, pacingKey(c)) || "null");
-    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, clean: Number(v.clean) || 0 };
+    if (v && Number.isFinite(v.p)) return { p: Math.min(LAUNCH_MAX_PACING_SEC, Math.max(0, v.p)), streak: Number(v.streak) || 0, floor: Number(v.floor) || 0, clean: Number(v.clean) || 0, hist: String(v.hist || "") };
   } catch {
   }
   return { ...EMPTY_LAUNCH_PACING };
