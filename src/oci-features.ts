@@ -1,6 +1,7 @@
 import { monthOutboundBytes } from "./analytics";
 import { detectAndStore } from "./subscription";
 import { buildLaunchBody, sealLaunchPayload } from "./launch";
+import { parseProxyUrl, proxyFetch } from "./proxy";
 export type FeatureEnv = {
   DB: D1Database;
   KEY_ENCRYPTION_SECRET: string;
@@ -10,6 +11,8 @@ export type FeatureEnv = {
 export type AccountConfig = {
   id: string; name: string; tenancyOCID: string; userOCID: string;
   fingerprint: string; region: string; compartmentOCID: string; privateKey: string;
+  /** 每账号出站代理（http/https/socks5，含认证）；为空直连。 */
+  proxyUrl?: string;
 };
 
 const te = new TextEncoder();
@@ -111,6 +114,10 @@ export async function signedRequest(c: AccountConfig, method: string, path: stri
   const signed = body !== undefined ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint +
     '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  if (c.proxyUrl) {
+    const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== undefined ? te.encode(body) : undefined);
+    return { response: r, text: r.text };
+  }
   const response = await fetch("https://" + host + path, { method, headers, body });
   const text = await response.text();
   return { response, text };
@@ -133,9 +140,28 @@ export async function signedBinaryRequest(c: AccountConfig, method: string, path
   const signed = body !== undefined ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint +
     '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  if (c.proxyUrl) {
+    const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body);
+    return { response: r, bytes: r.bytes };
+  }
   const response = await fetch("https://" + host + path, { method, headers, body: body as unknown as BodyInit });
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { response, bytes };
+}
+/** proxy_url 列存加密后的 JSON（代理可能含密码）；旧明文值兼容直读。 */
+async function readProxyUrl(env: FeatureEnv, stored: string | null): Promise<string | undefined> {
+  if (!stored) return undefined;
+  try {
+    const x = JSON.parse(stored) as { ciphertext: string; iv: string };
+    if (x.ciphertext && x.iv) return await unseal(env, x.ciphertext, x.iv);
+  } catch { /* 非 JSON 按旧明文处理 */ }
+  return stored;
+}
+async function sealProxyUrl(env: FeatureEnv, raw: string): Promise<string | null> {
+  const v = raw.trim();
+  if (!v) return null;
+  parseProxyUrl(v); // 校验格式，错误直接抛给用户
+  return JSON.stringify(await seal(env, v));
 }
 export async function readAccount(env: FeatureEnv, id: string): Promise<AccountConfig | null> {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first<any>();
@@ -143,6 +169,7 @@ export async function readAccount(env: FeatureEnv, id: string): Promise<AccountC
   return {
     id: r.id, name: r.name, tenancyOCID: r.tenancy_ocid, userOCID: r.user_ocid,
     fingerprint: r.fingerprint, region: r.region, compartmentOCID: r.compartment_ocid,
+    proxyUrl: await readProxyUrl(env, r.proxy_url),
     privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
       const x = JSON.parse(encoded) as { ciphertext: string; iv: string };
       await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?")
@@ -192,7 +219,7 @@ async function migrateLegacyAccount(env: FeatureEnv) {
     .bind(id, "默认 OCI 账号", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
 }
 async function accountRows(env: FeatureEnv) {
-  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.subscription_plan_number,m.email_address,m.registration_address,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
+  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,(a.proxy_url IS NOT NULL AND a.proxy_url<>'') AS has_proxy,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.subscription_plan_number,m.email_address,m.registration_address,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
   return r.results || [];
 }
 export async function listAll(c: AccountConfig, path: string, service = "iaas") {
@@ -989,9 +1016,10 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       catch (e) { return fjson({ error: e instanceof Error ? e.message : "RSA 私钥解析失败，请检查 PEM 格式及密钥完整性。" }, 400); }
       const id = hexid();
       const encrypted = await seal(env, privateKey);
+      const proxyStored = b.proxyUrl ? await sealProxyUrl(env, String(b.proxyUrl)) : null;
       const now = nowSec();
-      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID || b.tenancyOCID, encrypted.ciphertext, encrypted.iv, now, now).run();
+      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,proxy_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID || b.tenancyOCID, encrypted.ciphertext, encrypted.iv, proxyStored, now, now).run();
       await audit(env, "OCI_ACCOUNT_CREATE", id, { name, region });
       return fjson({ ok: true, id }, 201);
     }
@@ -1013,6 +1041,11 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         const b = await req.json() as any;
         await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),tenancy_ocid=COALESCE(?,tenancy_ocid),user_ocid=COALESCE(?,user_ocid),fingerprint=COALESCE(?,fingerprint),updated_at=? WHERE id=?")
           .bind(b.name || null, b.region || null, b.compartmentOCID || null, b.tenancyOCID || null, b.userOCID || null, b.fingerprint || null, nowSec(), id).run();
+        if (b.proxyUrl !== undefined && String(b.proxyUrl).trim() !== "") {
+          const proxyStored = String(b.proxyUrl).trim() === "-" ? null : await sealProxyUrl(env, String(b.proxyUrl));
+          await env.DB.prepare("UPDATE oci_accounts SET proxy_url=?,updated_at=? WHERE id=?")
+            .bind(proxyStored, nowSec(), id).run();
+        }
         if (b.privateKey) {
           const x = await seal(env, String(b.privateKey));
           await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?")
