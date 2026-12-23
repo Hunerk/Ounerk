@@ -20918,23 +20918,24 @@ var LAUNCH_DOWN_AFTER = 10;
 var EMPTY_LAUNCH_PACING = { p: 0, streak: 0, floor: 0, clean: 0, hist: "" };
 function nextLaunchPacingState(st, throttled, userInterval) {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
-  const floor0 = st.floor && st.floor > user ? st.floor : st.p > user ? st.p : user;
+  const minFloor = Math.max(user, 88);
+  const floor0 = Math.max(minFloor, st.floor && st.floor > user ? st.floor : st.p > user ? st.p : user);
   const hist = ((st.hist || "") + (throttled ? "1" : "0")).slice(-5);
   if (throttled) {
-    if ((hist.match(/1/g) || []).length < 2) return { p: st.p, streak: 0, floor: floor0, clean: 0, hist };
-    const eff = Math.max(st.p, user);
+    if ((hist.match(/1/g) || []).length < 2) return { p: Math.max(st.p, minFloor), streak: 0, floor: floor0, clean: 0, hist };
+    const eff = Math.max(st.p, minFloor);
     const floor2 = Math.min(91, Math.max(floor0, eff + LAUNCH_UP_STEP_SEC));
     return { p: Math.min(LAUNCH_MAX_PACING_SEC, eff + LAUNCH_UP_STEP_SEC), streak: 0, floor: floor2, clean: 0, hist: "" };
   }
   let floor = floor0;
   let clean = (st.clean || 0) + 1;
-  if (clean >= 55 && floor > user) {
+  if (clean >= 55 && floor > minFloor) {
     floor -= 1;
     clean = 0;
   }
   const streak = st.streak + 1;
   if (streak < LAUNCH_DOWN_AFTER) return { p: st.p, streak, floor, clean, hist };
-  return { p: Math.max(user, floor, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0, floor, clean, hist };
+  return { p: Math.max(minFloor, floor, st.p - LAUNCH_DOWN_STEP_SEC), streak: 0, floor, clean, hist };
 }
 __name(nextLaunchPacingState, "nextLaunchPacingState");
 function effectiveLaunchInterval(userInterval, pacing) {
