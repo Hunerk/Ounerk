@@ -20519,9 +20519,193 @@ async function buildLaunchBody(env, c, p2, fallbackName) {
 }
 __name(buildLaunchBody, "buildLaunchBody");
 
-// src/oci-features.ts
+// src/proxy.ts
+import { connect } from "cloudflare:sockets";
 var te = new TextEncoder();
 var td = new TextDecoder();
+function parseProxyUrl(raw) {
+  let u;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    throw new Error("\u4EE3\u7406\u5730\u5740\u683C\u5F0F\u4E0D\u6B63\u786E\uFF0C\u793A\u4F8B\uFF1Asocks5://user:pass@host:1080 \u6216 http://host:8080");
+  }
+  if (!["http:", "https:", "socks5:", "socks5h:"].includes(u.protocol))
+    throw new Error("\u4EE3\u7406\u53EA\u652F\u6301 http / https / socks5 / socks5h");
+  if (!u.hostname) throw new Error("\u4EE3\u7406\u5730\u5740\u7F3A\u5C11\u4E3B\u673A\u540D");
+  return u;
+}
+__name(parseProxyUrl, "parseProxyUrl");
+var BufferedReader = class {
+  constructor(reader) {
+    this.reader = reader;
+  }
+  reader;
+  static {
+    __name(this, "BufferedReader");
+  }
+  buf = new Uint8Array(0);
+  done = false;
+  async fill(min) {
+    while (this.buf.length < min && !this.done) {
+      const { value, done } = await this.reader.read();
+      if (done) {
+        this.done = true;
+        break;
+      }
+      if (value?.length) {
+        const next = new Uint8Array(this.buf.length + value.length);
+        next.set(this.buf);
+        next.set(value, this.buf.length);
+        this.buf = next;
+      }
+    }
+    return this.buf.length >= min;
+  }
+  async readExact(n) {
+    if (!await this.fill(n)) throw new Error("\u4EE3\u7406\u8FDE\u63A5\u63D0\u524D\u5173\u95ED");
+    const out = this.buf.slice(0, n);
+    this.buf = this.buf.slice(n);
+    return out;
+  }
+  /** 读到分隔符（含）为止，返回分隔符之前的内容。 */
+  async readUntil(sep, limit = 65536) {
+    for (; ; ) {
+      outer: for (let i = 0; i + sep.length <= this.buf.length; i++) {
+        for (let j = 0; j < sep.length; j++) if (this.buf[i + j] !== sep[j]) continue outer;
+        const out = this.buf.slice(0, i);
+        this.buf = this.buf.slice(i + sep.length);
+        return out;
+      }
+      if (this.buf.length > limit) throw new Error("\u4EE3\u7406\u54CD\u5E94\u5934\u8FC7\u5927");
+      if (!await this.fill(this.buf.length + 1)) throw new Error("\u4EE3\u7406\u8FDE\u63A5\u63D0\u524D\u5173\u95ED");
+    }
+  }
+  async readRest() {
+    while (!this.done) await this.fill(this.buf.length + 1);
+    const out = this.buf;
+    this.buf = new Uint8Array(0);
+    return out;
+  }
+};
+async function httpConnect(br, writer, u, host, port) {
+  const target = host + ":" + port;
+  let req = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\nProxy-Connection: keep-alive\r\n";
+  if (u.username) req += "Proxy-Authorization: Basic " + btoa(decodeURIComponent(u.username) + ":" + decodeURIComponent(u.password)) + "\r\n";
+  req += "\r\n";
+  await writer.write(te.encode(req));
+  const head = td.decode(await br.readUntil(te.encode("\r\n\r\n")));
+  const status = Number(head.split(" ")[1] || 0);
+  if (status !== 200) throw new Error("HTTP \u4EE3\u7406 CONNECT \u5931\u8D25\uFF08" + status + "\uFF09\uFF1A" + head.split("\r\n")[0]);
+}
+__name(httpConnect, "httpConnect");
+async function socks5Connect(br, writer, u, host, port) {
+  const hasAuth = !!u.username;
+  await writer.write(Uint8Array.from(hasAuth ? [5, 2, 0, 2] : [5, 1, 0]));
+  const greet = await br.readExact(2);
+  if (greet[0] !== 5 || greet[1] === 255) throw new Error("SOCKS5 \u4EE3\u7406\u63E1\u624B\u5931\u8D25");
+  if (greet[1] === 2) {
+    const user = te.encode(decodeURIComponent(u.username));
+    const pass = te.encode(decodeURIComponent(u.password));
+    await writer.write(Uint8Array.from([1, user.length, ...user, pass.length, ...pass]));
+    const auth = await br.readExact(2);
+    if (auth[1] !== 0) throw new Error("SOCKS5 \u4EE3\u7406\u8BA4\u8BC1\u5931\u8D25\uFF08\u7528\u6237\u540D/\u5BC6\u7801\u4E0D\u6B63\u786E\uFF09");
+  }
+  const hostBytes = te.encode(host);
+  await writer.write(Uint8Array.from([5, 1, 0, 3, hostBytes.length, ...hostBytes, port >> 8, port & 255]));
+  const head = await br.readExact(4);
+  if (head[1] !== 0) throw new Error("SOCKS5 \u4EE3\u7406\u8FDE\u63A5\u76EE\u6807\u5931\u8D25\uFF08\u4EE3\u7801 " + head[1] + "\uFF09");
+  const atyp = head[3];
+  if (atyp === 1) await br.readExact(4);
+  else if (atyp === 3) {
+    const len = (await br.readExact(1))[0];
+    await br.readExact(len);
+  } else if (atyp === 4) await br.readExact(16);
+  await br.readExact(2);
+}
+__name(socks5Connect, "socks5Connect");
+async function proxyFetch(proxyUrl, host, path, method, headers, body) {
+  const u = parseProxyUrl(proxyUrl);
+  const isSocks = u.protocol.startsWith("socks5");
+  const proxyPort = Number(u.port) || (isSocks ? 1080 : u.protocol === "https:" ? 443 : 80);
+  const sock = connect(
+    { hostname: u.hostname, port: proxyPort },
+    { secureTransport: u.protocol === "https:" ? "on" : "starttls", allowHalfOpen: false }
+  );
+  const timer = setTimeout(() => {
+    void sock.close().catch(() => {
+    });
+  }, 6e4);
+  try {
+    await sock.opened;
+    let reader = sock.readable.getReader();
+    let writer = sock.writable.getWriter();
+    let br = new BufferedReader(reader);
+    if (isSocks) await socks5Connect(br, writer, u, host, 443);
+    else await httpConnect(br, writer, u, host, 443);
+    reader.releaseLock();
+    writer.releaseLock();
+    const tls = sock.startTls();
+    reader = tls.readable.getReader();
+    writer = tls.writable.getWriter();
+    br = new BufferedReader(reader);
+    const lines = [method + " " + path + " HTTP/1.1", "host: " + host, "connection: close", "accept-encoding: identity"];
+    for (const [k, v] of Object.entries(headers)) lines.push(k + ": " + v);
+    if (body !== void 0) lines.push("content-length: " + body.length);
+    await writer.write(te.encode(lines.join("\r\n") + "\r\n\r\n"));
+    if (body?.length) await writer.write(body);
+    const headText = td.decode(await br.readUntil(te.encode("\r\n\r\n"), 262144));
+    const [statusLine, ...headerLines] = headText.split("\r\n");
+    const status = Number((statusLine || "").split(" ")[1] || 0);
+    const map = /* @__PURE__ */ new Map();
+    for (const line of headerLines) {
+      const i = line.indexOf(":");
+      if (i > 0) map.set(line.slice(0, i).trim().toLowerCase(), line.slice(i + 1).trim());
+    }
+    let bytes;
+    if ((map.get("transfer-encoding") || "").toLowerCase().includes("chunked")) {
+      const chunks = [];
+      for (; ; ) {
+        const sizeLine = td.decode(await br.readUntil(te.encode("\r\n"), 1024));
+        const size = parseInt(sizeLine.split(";")[0], 16);
+        if (!size) {
+          await br.readUntil(te.encode("\r\n"), 8192).catch(() => new Uint8Array(0));
+          break;
+        }
+        chunks.push(await br.readExact(size));
+        await br.readExact(2);
+      }
+      bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+      let off = 0;
+      for (const c of chunks) {
+        bytes.set(c, off);
+        off += c.length;
+      }
+    } else if (map.has("content-length")) {
+      bytes = await br.readExact(Number(map.get("content-length")) || 0);
+    } else {
+      bytes = await br.readRest();
+    }
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: /* @__PURE__ */ __name((name) => map.get(name.toLowerCase()) ?? null, "get") },
+      text: td.decode(bytes),
+      bytes
+    };
+  } finally {
+    clearTimeout(timer);
+    try {
+      await sock.close();
+    } catch {
+    }
+  }
+}
+__name(proxyFetch, "proxyFetch");
+
+// src/oci-features.ts
+var te2 = new TextEncoder();
+var td2 = new TextDecoder();
 var fjson = /* @__PURE__ */ __name((v, status = 200) => new Response(JSON.stringify(v), {
   status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -20538,18 +20722,18 @@ var hexid = /* @__PURE__ */ __name((n = 16) => {
 }, "hexid");
 var nowSec = /* @__PURE__ */ __name(() => Math.floor(Date.now() / 1e3), "nowSec");
 async function fkey(env, secret = env.KEY_ENCRYPTION_SECRET) {
-  const master = await crypto.subtle.importKey("raw", te.encode(secret), "HKDF", false, ["deriveKey"]);
+  const master = await crypto.subtle.importKey("raw", te2.encode(secret), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey({
     name: "HKDF",
     hash: "SHA-256",
-    salt: te.encode("Ounerk-v1"),
-    info: te.encode("OCI-feature-store")
+    salt: te2.encode("Ounerk-v1"),
+    info: te2.encode("OCI-feature-store")
   }, master, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 __name(fkey, "fkey");
 async function seal(env, value) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await fkey(env), te.encode(value));
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await fkey(env), te2.encode(value));
   return { ciphertext: b64e(new Uint8Array(data)), iv: b64e(iv) };
 }
 __name(seal, "seal");
@@ -20565,14 +20749,14 @@ async function unseal(env, ciphertext, iv, onPreviousKey) {
     } catch {
       throw new Error("\u654F\u611F\u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
     }
-    const value = td.decode(data);
+    const value = td2.decode(data);
     if (onPreviousKey) {
       const encrypted = await seal(env, value);
       await onPreviousKey(JSON.stringify(encrypted));
     }
     return value;
   }
-  return td.decode(data);
+  return td2.decode(data);
 }
 __name(unseal, "unseal");
 function derLen(n) {
@@ -20636,7 +20820,7 @@ async function signedRequest(c, method, path, body, service = "iaas", hostOverri
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
   const headers = { date };
   if (body !== void 0) {
-    const bytes = te.encode(body);
+    const bytes = te2.encode(body);
     const digest = b64e(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
     headers["content-type"] = "application/json";
     headers["x-content-sha256"] = digest;
@@ -20649,9 +20833,13 @@ async function signedRequest(c, method, path, body, service = "iaas", hostOverri
     false,
     ["sign"]
   );
-  const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, te.encode(lines.join("\n")))));
+  const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, te2.encode(lines.join("\n")))));
   const signed = body !== void 0 ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint + '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  if (c.proxyUrl) {
+    const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== void 0 ? te2.encode(body) : void 0);
+    return { response: r, text: r.text };
+  }
   const response = await fetch("https://" + host + path, { method, headers, body });
   const text = await response.text();
   return { response, text };
@@ -20676,14 +20864,35 @@ async function signedBinaryRequest(c, method, path, body, service = "objectstora
     false,
     ["sign"]
   );
-  const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, te.encode(lines.join("\n")))));
+  const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, te2.encode(lines.join("\n")))));
   const signed = body !== void 0 ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint + '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  if (c.proxyUrl) {
+    const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body);
+    return { response: r, bytes: r.bytes };
+  }
   const response = await fetch("https://" + host + path, { method, headers, body });
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { response, bytes };
 }
 __name(signedBinaryRequest, "signedBinaryRequest");
+async function readProxyUrl(env, stored) {
+  if (!stored) return void 0;
+  try {
+    const x = JSON.parse(stored);
+    if (x.ciphertext && x.iv) return await unseal(env, x.ciphertext, x.iv);
+  } catch {
+  }
+  return stored;
+}
+__name(readProxyUrl, "readProxyUrl");
+async function sealProxyUrl(env, raw) {
+  const v = raw.trim();
+  if (!v) return null;
+  parseProxyUrl(v);
+  return JSON.stringify(await seal(env, v));
+}
+__name(sealProxyUrl, "sealProxyUrl");
 async function readAccount(env, id) {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first();
   if (!r) return null;
@@ -20695,6 +20904,7 @@ async function readAccount(env, id) {
     fingerprint: r.fingerprint,
     region: r.region,
     compartmentOCID: r.compartment_ocid,
+    proxyUrl: await readProxyUrl(env, r.proxy_url),
     privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
       const x = JSON.parse(encoded);
       await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?").bind(x.ciphertext, x.iv, nowSec(), r.id).run();
@@ -20716,8 +20926,8 @@ async function identityWriteAccount(env, c) {
 }
 __name(identityWriteAccount, "identityWriteAccount");
 async function legacyConfigKey(env) {
-  const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config") }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const master = await crypto.subtle.importKey("raw", te2.encode(env.KEY_ENCRYPTION_SECRET), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: te2.encode("Ounerk-v1"), info: te2.encode("OCI-private-config") }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
 }
 __name(legacyConfigKey, "legacyConfigKey");
 async function migrateLegacyAccount(env) {
@@ -20731,21 +20941,21 @@ async function migrateLegacyAccount(env) {
   } catch {
     if (!env.KEY_ENCRYPTION_SECRET_PREVIOUS || env.KEY_ENCRYPTION_SECRET_PREVIOUS === env.KEY_ENCRYPTION_SECRET) throw new Error("\u65E7\u7248 OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
     try {
-      const master = await crypto.subtle.importKey("raw", te.encode(env.KEY_ENCRYPTION_SECRET_PREVIOUS), "HKDF", false, ["deriveKey"]);
-      const previousKey = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-private-config") }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      const master = await crypto.subtle.importKey("raw", te2.encode(env.KEY_ENCRYPTION_SECRET_PREVIOUS), "HKDF", false, ["deriveKey"]);
+      const previousKey = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: te2.encode("Ounerk-v1"), info: te2.encode("OCI-private-config") }, master, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
       plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64d(old.iv) }, previousKey, b64d(old.ciphertext));
     } catch {
       throw new Error("\u65E7\u7248 OCI \u914D\u7F6E\u89E3\u5BC6\u5931\u8D25\uFF1A\u5F53\u524D\u5BC6\u94A5\u548C\u5907\u7528\u65E7\u5BC6\u94A5\u5747\u65E0\u6CD5\u89E3\u5BC6\u3002");
     }
   }
-  const c = JSON.parse(td.decode(plain));
+  const c = JSON.parse(td2.decode(plain));
   const encrypted = await seal(env, c.privateKey);
   const id = hexid(), now = nowSec();
   await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(id, "\u9ED8\u8BA4 OCI \u8D26\u53F7", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
 }
 __name(migrateLegacyAccount, "migrateLegacyAccount");
 async function accountRows(env) {
-  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.subscription_plan_number,m.email_address,m.registration_address,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
+  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,(a.proxy_url IS NOT NULL AND a.proxy_url<>'') AS has_proxy,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.subscription_plan_number,m.email_address,m.registration_address,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
   return r.results || [];
 }
 __name(accountRows, "accountRows");
@@ -21591,8 +21801,9 @@ async function handleOciFeatures(req, env) {
       }
       const id = hexid();
       const encrypted = await seal(env, privateKey);
+      const proxyStored = b.proxyUrl ? await sealProxyUrl(env, String(b.proxyUrl)) : null;
       const now = nowSec();
-      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID || b.tenancyOCID, encrypted.ciphertext, encrypted.iv, now, now).run();
+      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,proxy_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID || b.tenancyOCID, encrypted.ciphertext, encrypted.iv, proxyStored, now, now).run();
       await audit(env, "OCI_ACCOUNT_CREATE", id, { name, region });
       return fjson({ ok: true, id }, 201);
     }
@@ -21613,6 +21824,10 @@ async function handleOciFeatures(req, env) {
       if (!action && req.method === "PATCH") {
         const b = await req.json();
         await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),tenancy_ocid=COALESCE(?,tenancy_ocid),user_ocid=COALESCE(?,user_ocid),fingerprint=COALESCE(?,fingerprint),updated_at=? WHERE id=?").bind(b.name || null, b.region || null, b.compartmentOCID || null, b.tenancyOCID || null, b.userOCID || null, b.fingerprint || null, nowSec(), id).run();
+        if (b.proxyUrl !== void 0 && String(b.proxyUrl).trim() !== "") {
+          const proxyStored = String(b.proxyUrl).trim() === "-" ? null : await sealProxyUrl(env, String(b.proxyUrl));
+          await env.DB.prepare("UPDATE oci_accounts SET proxy_url=?,updated_at=? WHERE id=?").bind(proxyStored, nowSec(), id).run();
+        }
         if (b.privateKey) {
           const x = await seal(env, String(b.privateKey));
           await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?").bind(x.ciphertext, x.iv, nowSec(), id).run();
@@ -22259,7 +22474,7 @@ async function handleOciFeatures(req, env) {
       if (bytes.length > 4 * 1024 * 1024) return fjson({ error: "\u5355\u6B21\u4E0A\u4F20\u9650\u5236 4 MB\uFF0C\u8BF7\u5206\u7247\u4E0A\u4F20\u5927\u6587\u4EF6" }, 413);
       const path = "/n/" + encodeURIComponent(b.namespace) + "/b/" + encodeURIComponent(b.bucket) + "/o/" + encodeURIComponent(b.objectName);
       const x = await signedBinaryRequest(c, "PUT", path, bytes, "objectstorage", b.contentType || "application/octet-stream");
-      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td.decode(x.bytes).slice(0, 500) }, 502);
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td2.decode(x.bytes).slice(0, 500) }, 502);
       await audit(env, "OBJECT_UPLOAD", String(b.objectName), { bucket: b.bucket, size: bytes.length });
       return fjson({ ok: true, size: bytes.length }, 201);
     }
@@ -22271,7 +22486,7 @@ async function handleOciFeatures(req, env) {
       const path = "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket) + "/o/" + encodeURIComponent(name);
       const x = await signedBinaryRequest(c, "GET", path);
       if (x.bytes.length > 4 * 1024 * 1024) return fjson({ error: "\u5355\u6B21\u4E0B\u8F7D\u9650\u5236 4 MB\uFF0C\u8BF7\u4F7F\u7528\u5BF9\u8C61\u5B58\u50A8\u5BA2\u6237\u7AEF\u4E0B\u8F7D\u5927\u6587\u4EF6" }, 413);
-      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td.decode(x.bytes).slice(0, 500) }, 502);
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td2.decode(x.bytes).slice(0, 500) }, 502);
       return fjson({ objectName: name, contentType: x.response.headers.get("content-type") || "application/octet-stream", dataBase64: b64e(x.bytes) });
     }
     if (u.pathname === "/api/object-storage/object" && req.method === "DELETE") {
@@ -22281,7 +22496,7 @@ async function handleOciFeatures(req, env) {
       if (!ns || !bucket || !name) return fjson({ error: "\u7F3A\u5C11 namespace\u3001bucket \u6216 objectName" }, 400);
       const path = "/n/" + encodeURIComponent(ns) + "/b/" + encodeURIComponent(bucket) + "/o/" + encodeURIComponent(name);
       const x = await signedBinaryRequest(c, "DELETE", path);
-      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td.decode(x.bytes).slice(0, 500) }, 502);
+      if (!x.response.ok) return fjson({ error: "OCI " + x.response.status + ": " + td2.decode(x.bytes).slice(0, 500) }, 502);
       await audit(env, "OBJECT_DELETE", name, { bucket });
       return fjson({ ok: true });
     }
@@ -22790,7 +23005,7 @@ var b64e2 = /* @__PURE__ */ __name((u) => {
   return btoa(s);
 }, "b64e");
 var b64d2 = /* @__PURE__ */ __name((s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), "b64d");
-var te2 = new TextEncoder();
+var te3 = new TextEncoder();
 function pemWrap(label, der3, cols = 64) {
   const re = new RegExp("(.{" + cols + "})", "g");
   return "-----BEGIN " + label + "-----\n" + b64e2(der3).replace(re, "$1\n").replace(/\n$/, "") + "\n-----END " + label + "-----\n";
@@ -22844,13 +23059,13 @@ var eq = /* @__PURE__ */ __name((a, b) => a.length === b.length && b.every((v, i
 var OID_RSA = [42, 134, 72, 134, 247, 13, 1, 1, 1];
 var OID_ED25519 = [43, 101, 112];
 function openSshEd25519(seed, pub, comment = "ounerk") {
-  const keyType = sshString(te2.encode("ssh-ed25519"));
+  const keyType = sshString(te3.encode("ssh-ed25519"));
   const pubBlob = concat([keyType, sshString(pub)]);
   const check = crypto.getRandomValues(new Uint8Array(4));
-  let priv = concat([check, check, keyType, sshString(pub), sshString(concat([seed, pub])), sshString(te2.encode(comment))]);
+  let priv = concat([check, check, keyType, sshString(pub), sshString(concat([seed, pub])), sshString(te3.encode(comment))]);
   const pad = (8 - priv.length % 8) % 8;
   priv = concat([priv, Uint8Array.from({ length: pad }, (_, i) => i + 1)]);
-  const body = concat([te2.encode("openssh-key-v1\0"), sshString(te2.encode("none")), sshString(te2.encode("none")), sshString(new Uint8Array(0)), u32(1), sshString(pubBlob), sshString(priv)]);
+  const body = concat([te3.encode("openssh-key-v1\0"), sshString(te3.encode("none")), sshString(te3.encode("none")), sshString(new Uint8Array(0)), u32(1), sshString(pubBlob), sshString(priv)]);
   return pemWrap("OPENSSH PRIVATE KEY", body, 70);
 }
 __name(openSshEd25519, "openSshEd25519");
@@ -22875,7 +23090,7 @@ async function generateRsaKeypair() {
   const kp = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
   const pkcs82 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", kp.privateKey));
   const jwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
-  const blob = concat([sshString(te2.encode("ssh-rsa")), sshString(mpint(b64urlToBytes(jwk.e))), sshString(mpint(b64urlToBytes(jwk.n)))]);
+  const blob = concat([sshString(te3.encode("ssh-rsa")), sshString(mpint(b64urlToBytes(jwk.e))), sshString(mpint(b64urlToBytes(jwk.n)))]);
   const pem2 = await normalizePrivateKey(pemWrap("PRIVATE KEY", pkcs82));
   return { privatePem: pem2, publicOpenSsh: "ssh-rsa " + b64e2(blob) };
 }
@@ -22885,7 +23100,7 @@ async function generateEd25519Keypair() {
   const pkcs82 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", kp.privateKey));
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
   const pem2 = await normalizePrivateKey(pemWrap("PRIVATE KEY", pkcs82));
-  return { privatePem: pem2, publicOpenSsh: "ssh-ed25519 " + b64e2(concat([sshString(te2.encode("ssh-ed25519")), sshString(raw)])) };
+  return { privatePem: pem2, publicOpenSsh: "ssh-ed25519 " + b64e2(concat([sshString(te3.encode("ssh-ed25519")), sshString(raw)])) };
 }
 __name(generateEd25519Keypair, "generateEd25519Keypair");
 
@@ -23037,7 +23252,7 @@ async function handleExtras(req, env, u) {
       const row = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first();
       if (!row) return fjson({ error: "OCI \u914D\u7F6E\u4E0D\u5B58\u5728" }, 404);
       const nid = hexid(), now = nowSec();
-      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,plan_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(nid, String(b.name || row.name + "-" + region).slice(0, 80), row.tenancy_ocid, row.user_ocid, row.fingerprint, region, row.compartment_ocid, row.private_key_ciphertext, row.private_key_iv, row.plan_type, "unknown", now, now).run();
+      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,proxy_url,plan_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(nid, String(b.name || row.name + "-" + region).slice(0, 80), row.tenancy_ocid, row.user_ocid, row.fingerprint, region, row.compartment_ocid, row.private_key_ciphertext, row.private_key_iv, row.proxy_url, row.plan_type, "unknown", now, now).run();
       await audit(env, "OCI_ACCOUNT_CLONE", nid, { from: id, region });
       return fjson({ ok: true, id: nid }, 201);
     }
@@ -23144,13 +23359,13 @@ import { DurableObject } from "cloudflare:workers";
 
 // src/tunnel.ts
 var import_ssh2 = __toESM(require_lib2(), 1);
-import { connect } from "cloudflare:sockets";
+import { connect as connect2 } from "cloudflare:sockets";
 import { Duplex } from "node:stream";
 var SSH_ALGORITHMS = {
   cipher: ["aes128-gcm@openssh.com", "aes256-gcm@openssh.com", "aes128-ctr", "aes192-ctr", "aes256-ctr"]
 };
 function socketDuplex(hostname, port) {
-  const sock = connect({ hostname, port }, { secureTransport: "off", allowHalfOpen: false });
+  const sock = connect2({ hostname, port }, { secureTransport: "off", allowHalfOpen: false });
   const reader = sock.readable.getReader();
   const writer = sock.writable.getWriter();
   const d = new Duplex({
@@ -24472,6 +24687,7 @@ function accountForm(edit) {
     { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true, placeholder: "ocid1.user.oc1..aaaa" },
     { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true, placeholder: "aa:bb:cc:\u2026" },
     { name: "compartmentOCID", label: "Compartment OCID\uFF08\u53EF\u9009\uFF09", value: edit?.compartment_ocid, full: true, placeholder: "ocid1.compartment.oc1..aaaa", hint: "\u7559\u7A7A = Tenancy \u6839\u533A\u95F4" },
+    { name: "proxyUrl", label: "\u51FA\u7AD9\u4EE3\u7406\uFF08\u53EF\u9009\uFF0C\u6BCF\u8D26\u53F7\u72EC\u7ACB\uFF09", full: true, placeholder: edit?.has_proxy ? "\u5DF2\u8BBE\u7F6E\u4EE3\u7406\uFF08\u7559\u7A7A\u4E0D\u4FEE\u6539\uFF0C\u586B - \u6E05\u9664\uFF09" : "socks5://user:pass@host:1080 \u6216 http://host:8080", hint: "\u8BE5\u8D26\u53F7\u6240\u6709 OCI API \u8BF7\u6C42\u7ECF\u6B64\u4EE3\u7406\u53D1\u51FA\uFF08\u591A\u8D26\u53F7\u9632\u5173\u8054\uFF09\uFF1B\u7559\u7A7A\u76F4\u8FDE" },
     { name: "privateKey", label: edit ? "\u79C1\u94A5 PEM\uFF08\u7559\u7A7A\u5219\u4E0D\u4FEE\u6539\uFF09" : "API \u79C1\u94A5 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- \u6216 -----BEGIN PRIVATE KEY-----", full: true }
   ];
   const parseImport = (raw, inputs) => {
@@ -24562,7 +24778,7 @@ export async function accounts(box) {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
     mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD")),
       table([
-        { title: "\u540D\u79F0", render: (r) => h("b", null, r.name) }, { title: "\u6D3B\u8DC3/\u533A\u57DF", render: (r) => {
+        { title: "\u540D\u79F0", render: (r) => h("span", null, h("b", null, r.name), r.has_proxy ? h("div", { class: "small muted" }, "\u4EE3\u7406\u51FA\u7AD9") : null) }, { title: "\u6D3B\u8DC3/\u533A\u57DF", render: (r) => {
           const d = daysSince(r.plan_time_start);
           const firstLine = d !== null ? "\u5DF2\u5F00\u901A " + d + " \u5929" : "";
           const secondLine = regionLabel(r.home_region) || regionLabel(r.region);
