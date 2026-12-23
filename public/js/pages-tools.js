@@ -448,3 +448,69 @@ export async function settings(box) {
     document.getElementById("s-cloudflare.api_token")?.focus();
   }
 }
+
+/* ============================================================== 代理配置（参照 oci-start 代理配置菜单） */
+export async function proxies(box) {
+  const load = async () => {
+    const [{ items }, { items: accounts }] = await Promise.all([api("/api/proxies"), api("/api/accounts")]);
+    const endpoint = (r) => r.type.toLowerCase() + "://" + r.host + ":" + r.port;
+    const edit = async (r) => {
+      const fields = [
+        { name: "name", label: "自定义名称（可选）", value: r?.name || "", placeholder: "如 圣何塞出口" },
+        { name: "type", label: "代理类型", type: "select", options: [["HTTP", "HTTP"], ["HTTPS", "HTTPS"], ["SOCKS5", "SOCKS5"]], value: r?.type || "HTTP" },
+        { name: "host", label: "主机地址", value: r?.host || "", required: true, placeholder: "IP 或主机名", hint: "不包含协议、端口或路径" },
+        { name: "port", label: "端口", type: "number", value: r?.port ?? "", required: true, min: 1, max: 65535 },
+        { name: "username", label: "用户名（可选）", value: r?.username || "" },
+        ...(r ? [{ name: "passwordMode", label: "密码处理", type: "select", options: [["keep", "保留已保存密码"], ["replace", "填写新密码"], ["clear", "清除密码"]], value: "keep", hint: r.hasPassword ? "已保存密码不会返回编辑表单" : "当前未设置密码" }] : []),
+        { name: "password", label: r ? "新密码（密码处理选「填写新密码」时填）" : "密码（可选）", type: "password", trim: false },
+        { name: "availableStatus", label: "可用状态", type: "select", options: [["1", "可用"], ["0", "不可用"]], value: String(r?.availableStatus ?? 1), hint: "手动设置会影响代理选用；连接检测也会更新此状态" },
+        { name: "forceProxy", label: "强制代理（探测/连接失败拒绝请求，绝不直连）", type: "checkbox", value: !!r?.forceProxy, full: true, hint: "不勾选则允许直连回退：代理不可达时相关请求回退直连" },
+        { name: "bindNote", label: "绑定账号：一个账号只能绑定一条代理，勾选已有绑定的账号会将其转移到当前代理；一个都不勾 = 全局共享（未绑代理的账号随机使用）", type: "note", full: true },
+        ...accounts.map((a) => ({ name: "acc_" + a.id, label: a.name + "（" + a.region + "）", type: "checkbox", value: !!r?.accountIds?.includes(a.id), full: true }))
+      ];
+      await formDialog(r ? "编辑代理" : "新增代理", fields, { size: "wide", submit: r ? "保存修改" : "新增代理", onSubmit: async (v) => {
+        const body = { name: v.name, type: v.type, host: v.host, port: v.port, username: v.username,
+          passwordMode: r ? v.passwordMode : "replace", password: v.password,
+          availableStatus: Number(v.availableStatus), forceProxy: v.forceProxy ? 1 : 0,
+          accountIds: accounts.filter((a) => v["acc_" + a.id]).map((a) => a.id) };
+        if (r) await api("/api/proxies/" + r.id, "PATCH", body); else await api("/api/proxies", "POST", body);
+        toast("代理已保存", "ok"); load();
+      } });
+    };
+    const test = async (r) => {
+      const x = await api("/api/proxies/" + r.id + "/test", "POST");
+      toast(x.connected ? "连接成功（" + x.elapsedMs + " ms）" : "连接未成功：" + (x.error || ""), x.connected ? "ok" : "err");
+      load();
+    };
+    mount(box,
+      h("h1", null, "代理配置",
+        h("button", { class: "btn pri", onclick: act(() => edit()) }, "＋ 新增代理"),
+        h("button", { class: "btn", onclick: act(async () => {
+          const x = await api("/api/proxies/test-all", "POST");
+          toast("检测全部完成：成功 " + x.successCount + " / 共 " + x.total, x.successCount === x.total ? "ok" : "err"); load();
+        }) }, "检测全部"),
+        h("button", { class: "btn", onclick: act(load) }, "刷新")),
+      h("p", { class: "small muted" }, "共 " + items.length + " 条代理。绑定账号的请求经其代理发出；未绑定的代理进入全局共享池，未绑代理的账号随机使用。可用状态来自已保存配置，检测会更新该状态。"),
+      table([
+        { title: "名称", render: (r) => h("b", null, r.name || "—") },
+        { title: "类型", key: "type" },
+        { title: "代理地址", render: (r) => h("span", { class: "mono" }, endpoint(r)) },
+        { title: "用户名", render: (r) => r.username || "—" },
+        { title: "密码", render: (r) => r.hasPassword ? h("button", { class: "btn sm", onclick: act(async () => {
+            const x = await api("/api/proxies/" + r.id + "/password");
+            await modal({ title: "代理密码", body: h("div", null, h("p", { class: "mono" }, x.password || "未设置密码"), h("p", { class: "small muted" }, "仅临时显示，关闭后清除。")), actions: [{ label: "关闭", run: (c) => c() }] });
+          }) }, "查看") : "—" },
+        { title: "绑定账号", render: (r) => r.accountNames?.length ? r.accountNames.join("、") : badge("全局共享", "info") },
+        { title: "代理策略", render: (r) => r.forceProxy ? badge("强制代理", "warn") : "允许直连回退" },
+        { title: "可用状态", render: (r) => r.availableStatus === 1 ? badge("可用", "ok") : badge("不可用", "err") },
+        { title: "操作", render: (r) => h("div", { class: "row" },
+          h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "编辑"),
+          h("button", { class: "btn sm", onclick: act(() => test(r)) }, "检测"),
+          h("button", { class: "btn sm dan", onclick: act(async () => {
+            const hint = r.accountNames?.length ? "当前绑定 " + r.accountNames.length + " 个账号；删除后这些账号会重新使用全局共享代理策略。" : "";
+            if (await confirmBox("删除代理「" + (r.name || endpoint(r)) + "」及其账号绑定？", { hint })) { await api("/api/proxies/" + r.id, "DELETE"); toast("代理已删除", "ok"); load(); }
+          }) }, "删除")) }
+      ], items, { empty: "暂无代理。点击「新增代理」添加，绑定账号后该账号的 OCI API 请求经代理发出。" }));
+  };
+  await load();
+}

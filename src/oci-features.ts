@@ -1,7 +1,7 @@
 import { monthOutboundBytes } from "./analytics";
 import { detectAndStore } from "./subscription";
 import { buildLaunchBody, sealLaunchPayload } from "./launch";
-import { parseProxyUrl, proxyFetch } from "./proxy";
+import { parseProxyUrl, probeProxy, proxyFetch } from "./proxy";
 export type FeatureEnv = {
   DB: D1Database;
   KEY_ENCRYPTION_SECRET: string;
@@ -11,8 +11,12 @@ export type FeatureEnv = {
 export type AccountConfig = {
   id: string; name: string; tenancyOCID: string; userOCID: string;
   fingerprint: string; region: string; compartmentOCID: string; privateKey: string;
-  /** 每账号出站代理（http/https/socks5，含认证）；为空直连。 */
+  /** 出站代理（代理配置菜单选出：绑定代理或全局共享）；为空直连。 */
   proxyUrl?: string;
+  /** 强制代理：代理失败拒绝请求、绝不直连（oci-start forceProxy）。 */
+  proxyForce?: boolean;
+  /** 非强制代理失败回退直连时回写可用状态。 */
+  onProxyFail?: () => Promise<void>;
 };
 
 const te = new TextEncoder();
@@ -115,8 +119,14 @@ export async function signedRequest(c: AccountConfig, method: string, path: stri
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint +
     '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
   if (c.proxyUrl) {
-    const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== undefined ? te.encode(body) : undefined);
-    return { response: r, text: r.text };
+    try {
+      const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== undefined ? te.encode(body) : undefined);
+      return { response: r, text: r.text };
+    } catch (e) {
+      if (c.proxyForce) throw new Error("强制代理模式下拒绝请求：" + errText(e));
+      await c.onProxyFail?.().catch(() => {});
+      // 非强制：代理不可达回退直连（oci-start 允许直连回退）
+    }
   }
   const response = await fetch("https://" + host + path, { method, headers, body });
   const text = await response.text();
@@ -141,27 +151,77 @@ export async function signedBinaryRequest(c: AccountConfig, method: string, path
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint +
     '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
   if (c.proxyUrl) {
-    const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body);
-    return { response: r, bytes: r.bytes };
+    try {
+      const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body);
+      return { response: r, bytes: r.bytes };
+    } catch (e) {
+      if (c.proxyForce) throw new Error("强制代理模式下拒绝请求：" + errText(e));
+      await c.onProxyFail?.().catch(() => {});
+    }
   }
   const response = await fetch("https://" + host + path, { method, headers, body: body as unknown as BodyInit });
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { response, bytes };
 }
-/** proxy_url 列存加密后的 JSON（代理可能含密码）；旧明文值兼容直读。 */
-async function readProxyUrl(env: FeatureEnv, stored: string | null): Promise<string | undefined> {
-  if (!stored) return undefined;
-  try {
-    const x = JSON.parse(stored) as { ciphertext: string; iv: string };
-    if (x.ciphertext && x.iv) return await unseal(env, x.ciphertext, x.iv);
-  } catch { /* 非 JSON 按旧明文处理 */ }
-  return stored;
+/* ------------------------------------------------------------ 代理配置（参照 oci-start） */
+type ProxyRow = { id: string; name: string | null; type: string; host: string; port: number; username: string | null; password_enc: string | null; available_status: number; force_proxy: number; created_at: number; updated_at: number };
+async function proxyPassword(env: FeatureEnv, row: ProxyRow): Promise<string> {
+  if (!row.password_enc) return "";
+  try { const x = JSON.parse(row.password_enc); return await unseal(env, x.ciphertext, x.iv); } catch { return ""; }
 }
-async function sealProxyUrl(env: FeatureEnv, raw: string): Promise<string | null> {
-  const v = raw.trim();
-  if (!v) return null;
-  parseProxyUrl(v); // 校验格式，错误直接抛给用户
-  return JSON.stringify(await seal(env, v));
+async function proxyUrlOf(env: FeatureEnv, row: ProxyRow): Promise<string> {
+  const pw = await proxyPassword(env, row);
+  const auth = row.username ? encodeURIComponent(row.username) + (pw ? ":" + encodeURIComponent(pw) : "") + "@" : "";
+  const host = row.host.includes(":") && !row.host.startsWith("[") ? "[" + row.host + "]" : row.host;
+  return row.type.toLowerCase() + "://" + auth + host + ":" + row.port;
+}
+/** 旧版每账号 proxy_url 一次性迁移为代理记录+绑定（2026-12-23 改独立菜单）。 */
+let legacyProxyMigrated = false;
+async function migrateLegacyProxies(env: FeatureEnv) {
+  if (legacyProxyMigrated) return;
+  legacyProxyMigrated = true;
+  const rows = (await env.DB.prepare("SELECT id,name,proxy_url FROM oci_accounts WHERE proxy_url IS NOT NULL AND proxy_url<>''").all<any>()).results || [];
+  for (const r of rows) {
+    try {
+      let raw = String(r.proxy_url);
+      try { const x = JSON.parse(raw); if (x.ciphertext) raw = await unseal(env, x.ciphertext, x.iv); } catch { /* 明文 */ }
+      const u = parseProxyUrl(raw);
+      const pid = hexid(), now = nowSec();
+      const pwEnc = u.password ? JSON.stringify(await seal(env, decodeURIComponent(u.password))) : null;
+      await env.DB.prepare("INSERT INTO proxy_records(id,name,type,host,port,username,password_enc,available_status,force_proxy,created_at,updated_at) VALUES(?,?,?,?,?,?,?,1,0,?,?)")
+        .bind(pid, (r.name || "账号") + " 代理", u.protocol.replace(":", "").toUpperCase(), u.hostname, Number(u.port) || (u.protocol.startsWith("socks") ? 1080 : 80), u.username ? decodeURIComponent(u.username) : null, pwEnc, now, now).run();
+      await env.DB.prepare("INSERT INTO proxy_bindings(account_id,proxy_id) VALUES(?,?) ON CONFLICT(account_id) DO UPDATE SET proxy_id=excluded.proxy_id").bind(r.id, pid).run();
+      await env.DB.prepare("UPDATE oci_accounts SET proxy_url=NULL WHERE id=?").bind(r.id).run();
+    } catch { /* 单条迁移失败保留原值，下次冷启动再试 */ legacyProxyMigrated = false; }
+  }
+}
+/**
+ * 代理选用（oci-start TenantProxyBinder）：绑定代理优先（强制或可用才用，
+ * 非强制不可用则落全局池）；全局池强制代理优先，其次随机可用全局代理；都没有直连。
+ */
+async function selectProxy(env: FeatureEnv, accountId: string): Promise<{ url: string; force: boolean; id: string } | null> {
+  await migrateLegacyProxies(env);
+  const bound = await env.DB.prepare("SELECT p.* FROM proxy_bindings b JOIN proxy_records p ON p.id=b.proxy_id WHERE b.account_id=?").bind(accountId).first<ProxyRow>();
+  const usable = (r: ProxyRow | null) => !!r && (r.force_proxy === 1 || r.available_status === 1);
+  let row: ProxyRow | null = usable(bound) ? bound : null;
+  if (!row) {
+    row = await env.DB.prepare("SELECT p.* FROM proxy_records p WHERE p.force_proxy=1 AND NOT EXISTS (SELECT 1 FROM proxy_bindings b WHERE b.proxy_id=p.id) LIMIT 1").first<ProxyRow>()
+      || await env.DB.prepare("SELECT p.* FROM proxy_records p WHERE p.available_status=1 AND NOT EXISTS (SELECT 1 FROM proxy_bindings b WHERE b.proxy_id=p.id) ORDER BY RANDOM() LIMIT 1").first<ProxyRow>();
+  }
+  if (!row) return null;
+  return { url: await proxyUrlOf(env, row), force: row.force_proxy === 1, id: row.id };
+}
+async function proxyRows(env: FeatureEnv) {
+  await migrateLegacyProxies(env);
+  const rows = (await env.DB.prepare("SELECT * FROM proxy_records ORDER BY created_at").all<ProxyRow>()).results || [];
+  const binds = (await env.DB.prepare("SELECT b.proxy_id,b.account_id,a.name AS account_name FROM proxy_bindings b LEFT JOIN oci_accounts a ON a.id=b.account_id").all<any>()).results || [];
+  return rows.map((r) => ({
+    id: r.id, name: r.name, type: r.type, host: r.host, port: r.port, username: r.username,
+    hasPassword: !!r.password_enc, availableStatus: r.available_status, forceProxy: r.force_proxy,
+    accountIds: binds.filter((b: any) => b.proxy_id === r.id).map((b: any) => b.account_id),
+    accountNames: binds.filter((b: any) => b.proxy_id === r.id).map((b: any) => b.account_name || b.account_id),
+    createdAt: r.created_at, updatedAt: r.updated_at
+  }));
 }
 export async function readAccount(env: FeatureEnv, id: string): Promise<AccountConfig | null> {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first<any>();
@@ -169,7 +229,10 @@ export async function readAccount(env: FeatureEnv, id: string): Promise<AccountC
   return {
     id: r.id, name: r.name, tenancyOCID: r.tenancy_ocid, userOCID: r.user_ocid,
     fingerprint: r.fingerprint, region: r.region, compartmentOCID: r.compartment_ocid,
-    proxyUrl: await readProxyUrl(env, r.proxy_url),
+    ...(await (async () => {
+      const sel = await selectProxy(env, r.id).catch(() => null);
+      return sel ? { proxyUrl: sel.url, proxyForce: sel.force, onProxyFail: async () => { await env.DB.prepare("UPDATE proxy_records SET available_status=0,updated_at=? WHERE id=?").bind(nowSec(), sel.id).run(); } } : {};
+    })()),
     privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
       const x = JSON.parse(encoded) as { ciphertext: string; iv: string };
       await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?")
@@ -219,7 +282,7 @@ async function migrateLegacyAccount(env: FeatureEnv) {
     .bind(id, "默认 OCI 账号", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
 }
 async function accountRows(env: FeatureEnv) {
-  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,(a.proxy_url IS NOT NULL AND a.proxy_url<>'') AS has_proxy,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.subscription_plan_number,m.email_address,m.registration_address,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
+  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,EXISTS (SELECT 1 FROM proxy_bindings pb WHERE pb.account_id=a.id) AS has_proxy,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.subscription_plan_number,m.email_address,m.registration_address,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.updated_at DESC").all();
   return r.results || [];
 }
 export async function listAll(c: AccountConfig, path: string, service = "iaas") {
@@ -1001,9 +1064,92 @@ async function handleDns(env: FeatureEnv, req: Request, u: URL): Promise<Respons
   return fjson({ error: "DNS API 不存在" }, 404);
 }
 
+/** 保存代理（新增/编辑）：密码 keep/replace/clear，绑定账号转移语义（一个账号只能绑一条代理），未绑=全局共享。 */
+async function saveProxy(env: FeatureEnv, existing: ProxyRow | null, b: any): Promise<{ id: string } | { error: string }> {
+  const type = String(b.type || "HTTP").toUpperCase();
+  if (!["HTTP", "HTTPS", "SOCKS5", "SOCKS5H"].includes(type)) return { error: "代理类型只支持 HTTP / HTTPS / SOCKS5" };
+  const host = String(b.host || "").trim();
+  const port = Number(b.port);
+  if (!host || /\s|\/|:\/\//.test(host)) return { error: "主机地址不正确（填 IP 或主机名，不含协议/端口/路径）" };
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: "端口不正确" };
+  const id = existing?.id || hexid();
+  const now = nowSec();
+  let passwordEnc = existing?.password_enc ?? null;
+  if (b.passwordMode === "clear") passwordEnc = null;
+  else if (b.passwordMode === "replace" || !existing) passwordEnc = b.password ? JSON.stringify(await seal(env, String(b.password))) : null;
+  const values = [String(b.name || "").trim() || null, type, host, port, String(b.username || "").trim() || null, passwordEnc,
+    b.availableStatus === 0 || b.availableStatus === "0" ? 0 : 1, b.forceProxy ? 1 : 0, now];
+  if (existing) {
+    await env.DB.prepare("UPDATE proxy_records SET name=?,type=?,host=?,port=?,username=?,password_enc=?,available_status=?,force_proxy=?,updated_at=? WHERE id=?")
+      .bind(...values, id).run();
+  } else {
+    await env.DB.prepare("INSERT INTO proxy_records(id,name,type,host,port,username,password_enc,available_status,force_proxy,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(id, ...values.slice(0, 8), now, now).run();
+  }
+  if (Array.isArray(b.accountIds)) {
+    await env.DB.prepare("DELETE FROM proxy_bindings WHERE proxy_id=?").bind(id).run();
+    for (const accountId of b.accountIds) {
+      await env.DB.prepare("INSERT INTO proxy_bindings(account_id,proxy_id) VALUES(?,?) ON CONFLICT(account_id) DO UPDATE SET proxy_id=excluded.proxy_id")
+        .bind(String(accountId), id).run();
+    }
+  }
+  return { id };
+}
 export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<Response | null> {
   const u = new URL(req.url);
   try {
+    /* ---- 代理配置（参照 oci-start /vpnProxy） ---- */
+    if (u.pathname === "/api/proxies" && req.method === "GET") return fjson({ items: await proxyRows(env) });
+    if (u.pathname === "/api/proxies/test-all" && req.method === "POST") {
+      const rows = await proxyRows(env);
+      const results = [];
+      for (const r of rows) {
+        const row = await env.DB.prepare("SELECT * FROM proxy_records WHERE id=?").bind(r.id).first<ProxyRow>();
+        const probe = await probeProxy(await proxyUrlOf(env, row!));
+        await env.DB.prepare("UPDATE proxy_records SET available_status=?,updated_at=? WHERE id=?").bind(probe.connected ? 1 : 0, nowSec(), r.id).run();
+        results.push({ id: r.id, connected: probe.connected, elapsedMs: probe.elapsedMs, error: probe.error || null });
+      }
+      return fjson({ total: results.length, successCount: results.filter((x) => x.connected).length, results });
+    }
+    if (u.pathname === "/api/proxies" && req.method === "POST") {
+      const b = await req.json() as any;
+      const saved = await saveProxy(env, null, b);
+      if ("error" in saved) return fjson(saved, 400);
+      await audit(env, "PROXY_CREATE", saved.id, { name: b.name, type: b.type, host: b.host });
+      return fjson({ ok: true, id: saved.id }, 201);
+    }
+    const pm = u.pathname.match(/^\/api\/proxies\/([a-f0-9]+)(?:\/(test|password|force))?$/);
+    if (pm) {
+      const pid = pm[1]!, sub = pm[2] || "";
+      const row = await env.DB.prepare("SELECT * FROM proxy_records WHERE id=?").bind(pid).first<ProxyRow>();
+      if (!row) return fjson({ error: "代理不存在" }, 404);
+      if (!sub && req.method === "PATCH") {
+        const b = await req.json() as any;
+        const saved = await saveProxy(env, row, b);
+        if ("error" in saved) return fjson(saved, 400);
+        await audit(env, "PROXY_UPDATE", pid, { name: b.name, type: b.type, host: b.host });
+        return fjson({ ok: true });
+      }
+      if (!sub && req.method === "DELETE") {
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM proxy_bindings WHERE proxy_id=?").bind(pid),
+          env.DB.prepare("DELETE FROM proxy_records WHERE id=?").bind(pid)
+        ]);
+        await audit(env, "PROXY_DELETE", pid, { host: row.host });
+        return fjson({ ok: true });
+      }
+      if (sub === "test" && req.method === "POST") {
+        const probe = await probeProxy(await proxyUrlOf(env, row));
+        await env.DB.prepare("UPDATE proxy_records SET available_status=?,updated_at=? WHERE id=?").bind(probe.connected ? 1 : 0, nowSec(), pid).run();
+        return fjson({ connected: probe.connected, elapsedMs: probe.elapsedMs, error: probe.error || null, availableStatus: probe.connected ? 1 : 0 });
+      }
+      if (sub === "password" && req.method === "GET") return fjson({ password: await proxyPassword(env, row) });
+      if (sub === "force" && req.method === "POST") {
+        const b = await req.json() as any;
+        await env.DB.prepare("UPDATE proxy_records SET force_proxy=?,updated_at=? WHERE id=?").bind(b.forceProxy ? 1 : 0, nowSec(), pid).run();
+        return fjson({ ok: true, forceProxy: b.forceProxy ? 1 : 0 });
+      }
+    }
     if (u.pathname === "/api/accounts" && req.method === "GET") { await migrateLegacyAccount(env); return fjson({ items: await accountRows(env) }); }
     if (u.pathname === "/api/accounts" && req.method === "POST") {
       const b = await req.json() as any;
@@ -1016,10 +1162,9 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       catch (e) { return fjson({ error: e instanceof Error ? e.message : "RSA 私钥解析失败，请检查 PEM 格式及密钥完整性。" }, 400); }
       const id = hexid();
       const encrypted = await seal(env, privateKey);
-      const proxyStored = b.proxyUrl ? await sealProxyUrl(env, String(b.proxyUrl)) : null;
       const now = nowSec();
-      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,proxy_url,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID || b.tenancyOCID, encrypted.ciphertext, encrypted.iv, proxyStored, now, now).run();
+      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id, name, b.tenancyOCID, b.userOCID, b.fingerprint, region, b.compartmentOCID || b.tenancyOCID, encrypted.ciphertext, encrypted.iv, now, now).run();
       await audit(env, "OCI_ACCOUNT_CREATE", id, { name, region });
       return fjson({ ok: true, id }, 201);
     }
@@ -1041,11 +1186,6 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         const b = await req.json() as any;
         await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),tenancy_ocid=COALESCE(?,tenancy_ocid),user_ocid=COALESCE(?,user_ocid),fingerprint=COALESCE(?,fingerprint),updated_at=? WHERE id=?")
           .bind(b.name || null, b.region || null, b.compartmentOCID || null, b.tenancyOCID || null, b.userOCID || null, b.fingerprint || null, nowSec(), id).run();
-        if (b.proxyUrl !== undefined && String(b.proxyUrl).trim() !== "") {
-          const proxyStored = String(b.proxyUrl).trim() === "-" ? null : await sealProxyUrl(env, String(b.proxyUrl));
-          await env.DB.prepare("UPDATE oci_accounts SET proxy_url=?,updated_at=? WHERE id=?")
-            .bind(proxyStored, nowSec(), id).run();
-        }
         if (b.privateKey) {
           const x = await seal(env, String(b.privateKey));
           await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?")

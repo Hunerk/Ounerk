@@ -168,3 +168,30 @@ export async function proxyFetch(proxyUrl: string, host: string, path: string, m
     try { await sock.close(); } catch { /* 已关闭 */ }
   }
 }
+
+/** 连通性探测（参照 oci-start testConnection）：经代理 CONNECT 到 www.oracle.com:443，只做握手不发请求。 */
+export async function probeProxy(proxyUrl: string): Promise<{ connected: boolean; elapsedMs: number; error?: string }> {
+  const started = Date.now();
+  const u = parseProxyUrl(proxyUrl);
+  const isSocks = u.protocol.startsWith("socks5");
+  const proxyPort = Number(u.port) || (isSocks ? 1080 : u.protocol === "https:" ? 443 : 80);
+  const sock = connect(
+    { hostname: u.hostname, port: proxyPort },
+    { secureTransport: u.protocol === "https:" ? "on" : "off", allowHalfOpen: false }
+  );
+  const timer = setTimeout(() => { void sock.close().catch(() => {}); }, 15000);
+  try {
+    await sock.opened;
+    const reader = sock.readable.getReader();
+    const writer = sock.writable.getWriter();
+    const br = new BufferedReader(reader);
+    if (isSocks) await socks5Connect(br, writer, u, "www.oracle.com", 443);
+    else await httpConnect(br, writer, u, "www.oracle.com", 443);
+    return { connected: true, elapsedMs: Date.now() - started };
+  } catch (e) {
+    return { connected: false, elapsedMs: Date.now() - started, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    clearTimeout(timer);
+    try { await sock.close(); } catch { /* 已关闭 */ }
+  }
+}

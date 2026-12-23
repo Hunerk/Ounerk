@@ -8,7 +8,7 @@ const NAV = [
   ["概览", [["dashboard", "🏠", "仪表盘", P1.dashboard], ["accounts", "🔑", "OCI 账号", P1.accounts]]],
   ["计算", [["instances", "🖥️", "实例", P1.instances], ["tasks", "⏱️", "开机 / 换 IP 任务", P1.tasks]]],
   ["资源", [["network", "🌐", "网络", P2.network], ["storage", "💾", "存储卷", P2.storage], ["ips", "📌", "预留 IP", P2.reservedIps], ["objects", "📦", "对象存储", P2.objects]]],
-  ["运维", [["ssh", "⌨️", "SSH / SFTP", P3.ssh], ["console", "📺", "VNC / 串行控制台", P3.consolePage], ["dns", "☁️", "Cloudflare DNS", P3.dns]]],
+  ["运维", [["ssh", "⌨️", "SSH / SFTP", P3.ssh], ["console", "📺", "VNC / 串行控制台", P3.consolePage], ["dns", "☁️", "Cloudflare DNS", P3.dns], ["proxies", "🔀", "代理配置", P3.proxies]]],
   ["统计", [["traffic", "📈", "流量统计", P4.traffic], ["cost", "💰", "费用分析", P4.cost], ["quotas", "📊", "配额", P2.quotas], ["tenant", "👥", "租户 / IAM", P2.tenant]]],
   ["系统", [["monitor", "🔔", "监控", P3.monitor], ["logs", "📜", "日志", P3.logs], ["settings", "⚙️", "系统设置", P3.settings]]]
 ];
@@ -60,6 +60,7 @@ const IC = {
   objects: '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/>',
   ssh: '<path d="M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4"/>',
   console: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  proxies: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="12" r="3"/><path d="M8.5 7.5 15.5 11M8.5 16.5 15.5 13"/>',
   dns: '<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/>',
   traffic: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
   cost: '<circle cx="12" cy="12" r="9"/><path d="M14.8 9a3 3 0 0 0-2.8-1.5c-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.6 0 1.3-1.3 2.2-3 2.2a3.2 3.2 0 0 1-3-1.6M12 6v1.5M12 16.5V18"/>',

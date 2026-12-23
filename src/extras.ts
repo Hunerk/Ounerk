@@ -135,8 +135,9 @@ export async function handleExtras(req: Request, env: FeatureEnv, u: URL): Promi
       const row = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first<any>();
       if (!row) return fjson({ error: "OCI 配置不存在" }, 404);
       const nid = hexid(), now = nowSec();
-      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,proxy_url,plan_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(nid, String(b.name || row.name + "-" + region).slice(0, 80), row.tenancy_ocid, row.user_ocid, row.fingerprint, region, row.compartment_ocid, row.private_key_ciphertext, row.private_key_iv, row.proxy_url, row.plan_type, "unknown", now, now).run();
+      await env.DB.prepare("INSERT INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,plan_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(nid, String(b.name || row.name + "-" + region).slice(0, 80), row.tenancy_ocid, row.user_ocid, row.fingerprint, region, row.compartment_ocid, row.private_key_ciphertext, row.private_key_iv, row.plan_type, "unknown", now, now).run();
+      await env.DB.prepare("INSERT INTO proxy_bindings(account_id,proxy_id) SELECT ?,proxy_id FROM proxy_bindings WHERE account_id=? ON CONFLICT(account_id) DO NOTHING").bind(nid, id).run().catch(() => {});
       await audit(env, "OCI_ACCOUNT_CLONE", nid, { from: id, region });
       return fjson({ ok: true, id: nid }, 201);
     }

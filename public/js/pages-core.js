@@ -202,7 +202,6 @@ function accountForm(edit) {
     { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true, placeholder: "ocid1.user.oc1..aaaa" },
     { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true, placeholder: "aa:bb:cc:…" },
     { name: "compartmentOCID", label: "Compartment OCID（可选）", value: edit?.compartment_ocid, full: true, placeholder: "ocid1.compartment.oc1..aaaa", hint: "留空 = Tenancy 根区间" },
-    { name: "proxyUrl", label: "出站代理（可选，每账号独立）", full: true, placeholder: edit?.has_proxy ? "已设置代理（留空不修改，填 - 清除）" : "socks5://user:pass@host:1080 或 http://host:8080", hint: "该账号所有 OCI API 请求经此代理发出（多账号防关联）；留空直连" },
     { name: "privateKey", label: edit ? "私钥 PEM（留空则不修改）" : "API 私钥 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- 或 -----BEGIN PRIVATE KEY-----", full: true }
   ];
   const parseImport = (raw, inputs) => {
@@ -293,7 +292,7 @@ export async function accounts(box) {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
     mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份")),
       table([
-        { title: "名称", render: (r) => h("span", null, h("b", null, r.name), r.has_proxy ? h("div", { class: "small muted" }, "代理出站") : null) }, { title: "活跃/区域", render: (r) => {
+        { title: "名称", render: (r) => h("span", null, h("b", null, r.name), r.has_proxy ? h("div", { class: "small muted" }, "已绑代理") : null) }, { title: "活跃/区域", render: (r) => {
           const d = daysSince(r.plan_time_start);
           const firstLine = d !== null ? "已开通 " + d + " 天" : "";
           const secondLine = regionLabel(r.home_region) || regionLabel(r.region);
