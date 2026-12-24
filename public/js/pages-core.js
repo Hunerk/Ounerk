@@ -371,8 +371,8 @@ export async function accounts(box) {
             h("span", { class: "muted" }, " · " + (t.status === "running" ? "运行中" : "已暂停"))))) : h("span", { class: "small muted" }, "无");
         } },
         { title: "操作", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
-          h("button", { class: "btn sm", onclick: act(() => proxyDialog(r)) }, "代理"),
           h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "编辑"),
+          h("button", { class: "btn sm", onclick: act(() => proxyDialog(r)) }, "代理"),
           h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "克隆"),
           h("button", { class: "btn sm", onclick: act(() => compartments(r)) }, "区间"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("删除账号「" + r.name + "」？相关任务将无法继续执行。")) { await api("/api/accounts/" + r.id, "DELETE"); toast("账号已删除", "ok"); await load(); await reloadAccounts(); } }) }, "删除")) },
