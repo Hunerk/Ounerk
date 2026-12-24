@@ -21235,7 +21235,7 @@ var LAUNCH_DOWN_AFTER = 10;
 var EMPTY_LAUNCH_PACING = { p: 0, streak: 0, floor: 0, clean: 0, hist: "" };
 function nextLaunchPacingState(st, throttled, userInterval) {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
-  const minFloor = Math.max(user, 88);
+  const minFloor = Math.max(user, 90);
   const floor0 = Math.max(minFloor, st.floor && st.floor > user ? st.floor : st.p > user ? st.p : user);
   const hist = ((st.hist || "") + (throttled ? "1" : "0")).slice(-5);
   if (throttled) {
