@@ -32,5 +32,6 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   // 代理配置（参照 oci-start vpn_proxy_record + 租户绑定）：独立菜单管理，绑定账号或全局共享。
   await db.prepare("CREATE TABLE IF NOT EXISTS proxy_records (id TEXT PRIMARY KEY, name TEXT, type TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, username TEXT, password_enc TEXT, available_status INTEGER NOT NULL DEFAULT 1, force_proxy INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS proxy_bindings (account_id TEXT PRIMARY KEY, proxy_id TEXT NOT NULL)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS client_profiles (account_id TEXT PRIMARY KEY, profile_idx INTEGER NOT NULL)").run();
   initialized = true;
 }

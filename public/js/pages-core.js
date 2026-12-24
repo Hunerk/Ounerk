@@ -159,10 +159,12 @@ export async function dashboard(box) {
     const money = (v) => (cst?.currency ? cst.currency + " " : "") + Number(v || 0).toFixed(2);
     if (!cst) { mount(costBox, h("div", { class: "card" },
       h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")),
+      h("div", { class: "progress", style: "visibility:hidden" }, h("i", { style: "width:0" })),
       h("div", { class: "small muted", style: "margin-top:6px" }, "尚未查询，点「查询」获取本月费用。"),
       h("div", { style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →")))); return; }
     mount(costBox, h("div", { class: "card" },
       h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("span", { class: "badge " + (cst.total > 0 ? "warn" : "ok") }, cst.count ? money(cst.total) : "无记录")),
+      h("div", { class: "progress", style: "visibility:hidden" }, h("i", { style: "width:0" })),
       h("div", { class: "small muted", style: "margin-top:6px" }, cst.count ? ("最高项：" + (cst.topLabel || "-") + " " + money(cst.topAmount) + " · 共 " + cst.count + " 项") : "本月暂无费用记录（Free Tier 常见）。"),
       h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →"),
         h("span", { class: "small muted" }, "上次查询 " + fmtTime(cst.at) + " ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")))));
@@ -210,7 +212,7 @@ const daysSince = (iso) => { const t = Date.parse(iso || ""); return isNaN(t) ? 
 const planTried = new Set();
 const planErr = new Map();
 
-function accountForm(edit) {
+function accountForm(edit, proxies = []) {
   let lastAutoName = "";
   const autoName = (inputs, preferred) => {
     const cur = inputs.name.value.trim();
@@ -227,6 +229,16 @@ function accountForm(edit) {
     { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true, placeholder: "ocid1.user.oc1..aaaa" },
     { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true, placeholder: "aa:bb:cc:…" },
     { name: "compartmentOCID", label: "Compartment OCID（可选）", value: edit?.compartment_ocid, full: true, placeholder: "ocid1.compartment.oc1..aaaa", hint: "留空 = Tenancy 根区间" },
+    { name: "proxyId", label: "出站代理（同 oci-start 绑定账号）", type: "select", full: true, value: edit?.proxy_id || "",
+      options: [["", "不绑定（走全局共享代理池，无则直连）"], ...proxies.map((x) => [x.id, (x.name || x.host) + " · " + x.type.toLowerCase() + "://" + x.host + ":" + x.port + (x.forceProxy ? " · 强制" : "")])],
+      hint: "该账号所有 OCI API 请求经所选代理发出；也可在「运维 → 代理配置」统一管理" },
+    { name: "proxyNote", label: "或直接新建代理并绑定到此账号（填了主机则新建，优先于上面选择）：", type: "note", full: true },
+    { name: "newProxyType", label: "新代理类型", type: "select", options: [["HTTP", "HTTP"], ["HTTPS", "HTTPS"], ["SOCKS5", "SOCKS5"]], value: "SOCKS5" },
+    { name: "newProxyHost", label: "新代理主机", placeholder: "IP 或主机名（留空不新建）" },
+    { name: "newProxyPort", label: "新代理端口", type: "number", min: 1, max: 65535, placeholder: "如 1080" },
+    { name: "newProxyUsername", label: "新代理用户名（可选）" },
+    { name: "newProxyPassword", label: "新代理密码（可选）", type: "password", trim: false },
+    { name: "newProxyForce", label: "强制代理（失败拒绝请求，绝不直连）", type: "checkbox", full: true },
     { name: "privateKey", label: edit ? "私钥 PEM（留空则不修改）" : "API 私钥 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- 或 -----BEGIN PRIVATE KEY-----", full: true }
   ];
   const parseImport = (raw, inputs) => {
@@ -317,13 +329,13 @@ export async function accounts(box) {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
     mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份")),
       table([
-        { title: "名称", render: (r) => h("span", null, h("b", null, r.name), r.has_proxy ? h("div", { class: "small muted" }, "已绑代理") : null) }, { title: "活跃/区域", render: (r) => {
+        { title: "名称", render: (r) => h("span", null, h("b", null, r.name), r.proxy_id ? h("div", { class: "small muted" }, "代理：" + (r.proxy_name || "已绑定")) : null) }, { title: "活跃/区域", render: (r) => {
           const d = daysSince(r.plan_time_start);
           const firstLine = d !== null ? "已开通 " + d + " 天" : "";
           const secondLine = regionLabel(r.home_region) || regionLabel(r.region);
           const err = planErr.get(r.id);
           return h("div", { class: "small muted", style: "white-space:normal;min-width:0;text-align:left" },
-            firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "套餐识别失败：" + short(err, 60) : "正在自动识别…") : null),
+            firstLine ? h("div", { style: "white-space:nowrap" }, firstLine) : (!r.plan_checked_at ? (err ? "套餐识别失败：" + short(err, 60) : "套餐未识别") : null),
             secondLine ? h("div", { style: "white-space:nowrap;text-align:left" }, secondLine) : null);
         } },
         { title: "账号类型", render: (r) => {
@@ -361,6 +373,7 @@ export async function accounts(box) {
         } },
         { title: "操作", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
+          h("button", { class: "btn sm", onclick: act(async () => { try { await api("/api/accounts/" + r.id + "/detect-plan", "POST"); toast("套餐识别完成", "ok"); } catch (e) { planErr.set(r.id, e?.message || String(e)); toast("套餐识别失败：" + (e?.message || String(e)), "err"); } await load(); }) }, "识别套餐"),
           h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "编辑"),
           h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "克隆"),
           h("button", { class: "btn sm", onclick: act(() => compartments(r)) }, "区间"),
@@ -368,16 +381,18 @@ export async function accounts(box) {
         { title: "快速开机", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "快速开机") },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
-    const pending = items.filter((r) => (!r.plan_checked_at || !r.subscription_plan_number || !r.email_address || !r.registration_address || !String(r.registration_address).startsWith("{")) && !planTried.has(r.id)).slice(0, 4);
-    if (pending.length) {
-      pending.forEach((r) => planTried.add(r.id));
-      Promise.all(pending.map((r) => api("/api/accounts/" + r.id + "/detect-plan", "POST").then((x) => x, (e) => { planErr.set(r.id, e?.message || String(e)); return null; })))
-        .then(() => load());
-    }
   };
+
+  const withProxy = (v) => {
+    if (v.newProxyHost) v.newProxy = { name: (v.name || "账号") + " 代理", type: v.newProxyType, host: v.newProxyHost, port: v.newProxyPort,
+      username: v.newProxyUsername, password: v.newProxyPassword, passwordMode: "replace", availableStatus: 1, forceProxy: v.newProxyForce ? 1 : 0 };
+    delete v.newProxyType; delete v.newProxyHost; delete v.newProxyPort; delete v.newProxyUsername; delete v.newProxyPassword; delete v.newProxyForce;
+    return v;
+  };
+  const loadProxies = async () => { try { return (await api("/api/proxies")).items || []; } catch { return []; } };
   const add = async () => {
-    const v = await accountForm(); if (!v) return;
-    delete v.importText;
+    const v = await accountForm(null, await loadProxies()); if (!v) return;
+    delete v.importText; withProxy(v);
     let created;
     try { created = await api("/api/accounts", "POST", v); }
     catch (e) { toast("账号添加失败：" + (e?.message || String(e)), "err"); return; }
@@ -389,7 +404,7 @@ export async function accounts(box) {
     }
     await load(); await reloadAccounts();
   };
-  const edit = async (r) => { const v = await accountForm(r); if (!v) return; delete v.importText; if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("账号已更新", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
+  const edit = async (r) => { const v = await accountForm(r, await loadProxies()); if (!v) return; delete v.importText; withProxy(v); if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("账号已更新", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
   const clone = async (r) => {
     let regions = [];
     try { regions = ((await api("/api/accounts/" + r.id + "/regions")).items || []).map((x) => x.regionName).filter(Boolean); } catch { /* 忽略，允许手输 */ }
