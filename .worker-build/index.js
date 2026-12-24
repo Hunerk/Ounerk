@@ -24965,7 +24965,7 @@ const daysSince = (iso) => { const t = Date.parse(iso || ""); return isNaN(t) ? 
 const planTried = new Set();
 const planErr = new Map();
 
-function accountForm(edit, proxies = []) {
+function accountForm(edit) {
   let lastAutoName = "";
   const autoName = (inputs, preferred) => {
     const cur = inputs.name.value.trim();
@@ -24982,16 +24982,6 @@ function accountForm(edit, proxies = []) {
     { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true, placeholder: "ocid1.user.oc1..aaaa" },
     { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true, placeholder: "aa:bb:cc:\u2026" },
     { name: "compartmentOCID", label: "Compartment OCID\uFF08\u53EF\u9009\uFF09", value: edit?.compartment_ocid, full: true, placeholder: "ocid1.compartment.oc1..aaaa", hint: "\u7559\u7A7A = Tenancy \u6839\u533A\u95F4" },
-    { name: "proxyId", label: "\u51FA\u7AD9\u4EE3\u7406\uFF08\u540C oci-start \u7ED1\u5B9A\u8D26\u53F7\uFF09", type: "select", full: true, value: edit?.proxy_id || "",
-      options: [["", "\u4E0D\u7ED1\u5B9A\uFF08\u8D70\u5168\u5C40\u5171\u4EAB\u4EE3\u7406\u6C60\uFF0C\u65E0\u5219\u76F4\u8FDE\uFF09"], ...proxies.map((x) => [x.id, (x.name || x.host) + " \xB7 " + x.type.toLowerCase() + "://" + x.host + ":" + x.port + (x.forceProxy ? " \xB7 \u5F3A\u5236" : "")])],
-      hint: "\u8BE5\u8D26\u53F7\u6240\u6709 OCI API \u8BF7\u6C42\u7ECF\u6240\u9009\u4EE3\u7406\u53D1\u51FA\uFF1B\u4E5F\u53EF\u5728\u300C\u8FD0\u7EF4 \u2192 \u4EE3\u7406\u914D\u7F6E\u300D\u7EDF\u4E00\u7BA1\u7406" },
-    { name: "proxyNote", label: "\u6216\u76F4\u63A5\u65B0\u5EFA\u4EE3\u7406\u5E76\u7ED1\u5B9A\u5230\u6B64\u8D26\u53F7\uFF08\u586B\u4E86\u4E3B\u673A\u5219\u65B0\u5EFA\uFF0C\u4F18\u5148\u4E8E\u4E0A\u9762\u9009\u62E9\uFF09\uFF1A", type: "note", full: true },
-    { name: "newProxyType", label: "\u65B0\u4EE3\u7406\u7C7B\u578B", type: "select", options: [["HTTP", "HTTP"], ["HTTPS", "HTTPS"], ["SOCKS5", "SOCKS5"]], value: "SOCKS5" },
-    { name: "newProxyHost", label: "\u65B0\u4EE3\u7406\u4E3B\u673A", placeholder: "IP \u6216\u4E3B\u673A\u540D\uFF08\u7559\u7A7A\u4E0D\u65B0\u5EFA\uFF09" },
-    { name: "newProxyPort", label: "\u65B0\u4EE3\u7406\u7AEF\u53E3", type: "number", min: 1, max: 65535, placeholder: "\u5982 1080" },
-    { name: "newProxyUsername", label: "\u65B0\u4EE3\u7406\u7528\u6237\u540D\uFF08\u53EF\u9009\uFF09" },
-    { name: "newProxyPassword", label: "\u65B0\u4EE3\u7406\u5BC6\u7801\uFF08\u53EF\u9009\uFF09", type: "password", trim: false },
-    { name: "newProxyForce", label: "\u5F3A\u5236\u4EE3\u7406\uFF08\u5931\u8D25\u62D2\u7EDD\u8BF7\u6C42\uFF0C\u7EDD\u4E0D\u76F4\u8FDE\uFF09", type: "checkbox", full: true },
     { name: "privateKey", label: edit ? "\u79C1\u94A5 PEM\uFF08\u7559\u7A7A\u5219\u4E0D\u4FEE\u6539\uFF09" : "API \u79C1\u94A5 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- \u6216 -----BEGIN PRIVATE KEY-----", full: true }
   ];
   const parseImport = (raw, inputs) => {
@@ -25114,7 +25104,12 @@ export async function accounts(box) {
               row("\u8BA2\u9605\u7F16\u53F7", r.subscription_plan_number || r.subscription_id || r.subscription_number),
               row("\u7535\u5B50\u90AE\u7BB1", r.email_address || r.email),
               row("\u6CE8\u518C\u5730\u5740", address())),
-            actions: [{ label: "\u5173\u95ED", run: (c) => c() }]
+            actions: [{ label: "\u8BC6\u522B\u5957\u9910", cls: "pri", run: async (c, setLabel) => {
+              setLabel("\u8BC6\u522B\u4E2D\u2026");
+              try { await api("/api/accounts/" + r.id + "/detect-plan", "POST"); toast("\u5957\u9910\u8BC6\u522B\u5B8C\u6210", "ok"); }
+              catch (e) { planErr.set(r.id, e?.message || String(e)); toast("\u5957\u9910\u8BC6\u522B\u5931\u8D25\uFF1A" + (e?.message || String(e)), "err"); }
+              c(); await load();
+            } }, { label: "\u5173\u95ED", run: (c) => c() }]
           }) }, typeLabel + "\xB7" + planLabel);
         } },
         { title: "\u72B6\u6001", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
@@ -25126,7 +25121,7 @@ export async function accounts(box) {
         } },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
-          h("button", { class: "btn sm", onclick: act(async () => { try { await api("/api/accounts/" + r.id + "/detect-plan", "POST"); toast("\u5957\u9910\u8BC6\u522B\u5B8C\u6210", "ok"); } catch (e) { planErr.set(r.id, e?.message || String(e)); toast("\u5957\u9910\u8BC6\u522B\u5931\u8D25\uFF1A" + (e?.message || String(e)), "err"); } await load(); }) }, "\u8BC6\u522B\u5957\u9910"),
+          h("button", { class: "btn sm", onclick: act(() => proxyDialog(r)) }, "\u4EE3\u7406"),
           h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "\u7F16\u8F91"),
           h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "\u514B\u9686"),
           h("button", { class: "btn sm", onclick: act(() => compartments(r)) }, "\u533A\u95F4"),
@@ -25136,16 +25131,59 @@ export async function accounts(box) {
       ], items, { empty: "\u8FD8\u6CA1\u6709 OCI \u8D26\u53F7\u3002\u70B9\u51FB\u300C\u6DFB\u52A0\u300D\uFF0C\u586B\u5199\u79DF\u6237 OCID\u3001\u7528\u6237 OCID\u3001\u6307\u7EB9\u3001Region \u4E0E\u79C1\u94A5\u3002" }));
   };
 
-  const withProxy = (v) => {
-    if (v.newProxyHost) v.newProxy = { name: (v.name || "\u8D26\u53F7") + " \u4EE3\u7406", type: v.newProxyType, host: v.newProxyHost, port: v.newProxyPort,
-      username: v.newProxyUsername, password: v.newProxyPassword, passwordMode: "replace", availableStatus: 1, forceProxy: v.newProxyForce ? 1 : 0 };
-    delete v.newProxyType; delete v.newProxyHost; delete v.newProxyPort; delete v.newProxyUsername; delete v.newProxyPassword; delete v.newProxyForce;
-    return v;
+
+  // \u6BCF\u8D26\u53F7\u4EE3\u7406\u6846\uFF08\u53C2\u7167 oci-start \u4EE3\u7406\u7F16\u8F91\u6846\uFF09\uFF1A\u65B0\u5EFA\u5E76\u7ED1\u5B9A / \u7ED1\u5B9A\u5DF2\u6709 / \u89E3\u9664\u7ED1\u5B9A\uFF0C\u5F53\u524D\u7ED1\u5B9A\u53EF\u76F4\u63A5\u7F16\u8F91\u3002
+  const proxyDialog = async (r) => {
+    const proxies = (await api("/api/proxies")).items || [];
+    const bound = proxies.find((x) => x.id === r.proxy_id) || null;
+    const fields = [
+      { name: "mode", label: "\u4EE3\u7406\u8BBE\u7F6E", type: "select", full: true, value: bound ? "edit" : "new",
+        options: [...(bound ? [["edit", "\u7F16\u8F91\u5F53\u524D\u7ED1\u5B9A\u4EE3\u7406\uFF08" + (bound.name || bound.host) + "\uFF09"]] : []),
+          ["new", "\u65B0\u5EFA\u4EE3\u7406\u5E76\u7ED1\u5B9A\u6B64\u8D26\u53F7"], ["existing", "\u7ED1\u5B9A\u5DF2\u6709\u4EE3\u7406"], ...(bound ? [["unbind", "\u89E3\u9664\u7ED1\u5B9A\uFF08\u8D70\u5168\u5C40\u5171\u4EAB\u6C60/\u76F4\u8FDE\uFF09"]] : [])] },
+      { name: "existingId", label: "\u5DF2\u6709\u4EE3\u7406", type: "select", full: true, value: bound?.id || "",
+        options: proxies.map((x) => [x.id, (x.name || x.host) + " \xB7 " + x.type.toLowerCase() + "://" + x.host + ":" + x.port + (x.forceProxy ? " \xB7 \u5F3A\u5236" : "")]) },
+      { name: "name", label: "\u81EA\u5B9A\u4E49\u540D\u79F0\uFF08\u53EF\u9009\uFF09", value: bound?.name || "", placeholder: "\u5982 \u5723\u4F55\u585E\u51FA\u53E3" },
+      { name: "type", label: "\u4EE3\u7406\u7C7B\u578B", type: "select", options: [["HTTP", "HTTP"], ["HTTPS", "HTTPS"], ["SOCKS5", "SOCKS5"]], value: bound?.type || "SOCKS5" },
+      { name: "host", label: "\u4E3B\u673A\u5730\u5740", value: bound?.host || "", placeholder: "IP \u6216\u4E3B\u673A\u540D", hint: "\u4E0D\u5305\u542B\u534F\u8BAE\u3001\u7AEF\u53E3\u6216\u8DEF\u5F84" },
+      { name: "port", label: "\u7AEF\u53E3", type: "number", value: bound?.port ?? "", min: 1, max: 65535, placeholder: "\u5982 1080" },
+      { name: "username", label: "\u7528\u6237\u540D\uFF08\u53EF\u9009\uFF09", value: bound?.username || "" },
+      ...(bound ? [{ name: "passwordMode", label: "\u5BC6\u7801\u5904\u7406", type: "select", options: [["keep", "\u4FDD\u7559\u5DF2\u4FDD\u5B58\u5BC6\u7801"], ["replace", "\u586B\u5199\u65B0\u5BC6\u7801"], ["clear", "\u6E05\u9664\u5BC6\u7801"]], value: "keep" }] : []),
+      { name: "password", label: bound ? "\u65B0\u5BC6\u7801\uFF08\u5BC6\u7801\u5904\u7406\u9009\u300C\u586B\u5199\u65B0\u5BC6\u7801\u300D\u65F6\u586B\uFF09" : "\u5BC6\u7801\uFF08\u53EF\u9009\uFF09", type: "password", trim: false },
+      { name: "availableStatus", label: "\u53EF\u7528\u72B6\u6001", type: "select", options: [["1", "\u53EF\u7528"], ["0", "\u4E0D\u53EF\u7528"]], value: String(bound?.availableStatus ?? 1), hint: "\u624B\u52A8\u8BBE\u7F6E\u4F1A\u5F71\u54CD\u4EE3\u7406\u9009\u7528\uFF1B\u8FDE\u63A5\u68C0\u6D4B\u4E5F\u4F1A\u66F4\u65B0\u6B64\u72B6\u6001" },
+      { name: "forceProxy", label: "\u5F3A\u5236\u4EE3\u7406\uFF08\u5931\u8D25\u62D2\u7EDD\u8BF7\u6C42\uFF0C\u7EDD\u4E0D\u76F4\u8FDE\uFF09", type: "checkbox", value: !!bound?.forceProxy, full: true, hint: "\u4E0D\u52FE\u9009\u5219\u5141\u8BB8\u76F4\u8FDE\u56DE\u9000" }
+    ];
+    await formDialog("\u4EE3\u7406\u8BBE\u7F6E \xB7 " + r.name, fields, { size: "wide", submit: "\u4FDD\u5B58", extra: (inputs) => {
+      const groups = { existing: ["existingId"], edit: ["name", "type", "host", "port", "username", "passwordMode", "password", "availableStatus", "forceProxy"],
+        new: ["name", "type", "host", "port", "username", "password", "availableStatus", "forceProxy"], unbind: [] };
+      const apply = () => {
+        const show = new Set(groups[inputs.mode.value] || []);
+        for (const [name, el] of Object.entries(inputs)) {
+          if (name === "mode") continue;
+          const label = el.closest?.("label");
+          if (label) label.style.display = show.has(name) ? "" : "none";
+        }
+      };
+      inputs.mode.addEventListener("change", apply); apply();
+      return null;
+    }, onSubmit: async (v) => {
+      if (v.mode === "unbind") { await api("/api/accounts/" + r.id, "PATCH", { proxyId: "" }); }
+      else if (v.mode === "existing") {
+        if (!v.existingId) throw new Error("\u8BF7\u9009\u62E9\u5DF2\u6709\u4EE3\u7406");
+        await api("/api/accounts/" + r.id, "PATCH", { proxyId: v.existingId });
+      } else {
+        if (!v.host || !v.port) throw new Error("\u8BF7\u586B\u5199\u4EE3\u7406\u4E3B\u673A\u548C\u7AEF\u53E3");
+        const body = { name: v.name, type: v.type, host: v.host, port: v.port, username: v.username,
+          passwordMode: bound && v.mode === "edit" ? v.passwordMode : "replace", password: v.password,
+          availableStatus: Number(v.availableStatus), forceProxy: v.forceProxy ? 1 : 0, accountIds: [r.id] };
+        if (bound && v.mode === "edit") await api("/api/proxies/" + bound.id, "PATCH", body);
+        else await api("/api/proxies", "POST", body);
+      }
+      toast("\u4EE3\u7406\u5DF2\u4FDD\u5B58", "ok"); await load();
+    } });
   };
-  const loadProxies = async () => { try { return (await api("/api/proxies")).items || []; } catch { return []; } };
   const add = async () => {
-    const v = await accountForm(null, await loadProxies()); if (!v) return;
-    delete v.importText; withProxy(v);
+    const v = await accountForm(); if (!v) return;
+    delete v.importText;
     let created;
     try { created = await api("/api/accounts", "POST", v); }
     catch (e) { toast("\u8D26\u53F7\u6DFB\u52A0\u5931\u8D25\uFF1A" + (e?.message || String(e)), "err"); return; }
@@ -25157,7 +25195,7 @@ export async function accounts(box) {
     }
     await load(); await reloadAccounts();
   };
-  const edit = async (r) => { const v = await accountForm(r, await loadProxies()); if (!v) return; delete v.importText; withProxy(v); if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("\u8D26\u53F7\u5DF2\u66F4\u65B0", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
+  const edit = async (r) => { const v = await accountForm(r); if (!v) return; delete v.importText; if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("\u8D26\u53F7\u5DF2\u66F4\u65B0", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
   const clone = async (r) => {
     let regions = [];
     try { regions = ((await api("/api/accounts/" + r.id + "/regions")).items || []).map((x) => x.regionName).filter(Boolean); } catch { /* \u5FFD\u7565\uFF0C\u5141\u8BB8\u624B\u8F93 */ }
