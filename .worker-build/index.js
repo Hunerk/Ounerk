@@ -25124,8 +25124,8 @@ export async function accounts(box) {
             h("span", { class: "muted" }, " \xB7 " + (t.status === "running" ? "\u8FD0\u884C\u4E2D" : "\u5DF2\u6682\u505C"))))) : h("span", { class: "small muted" }, "\u65E0");
         } },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
-          h("button", { class: "btn sm", onclick: act(() => proxyDialog(r)) }, "\u4EE3\u7406"),
           h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "\u7F16\u8F91"),
+          h("button", { class: "btn sm", onclick: act(() => proxyDialog(r)) }, "\u4EE3\u7406"),
           h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "\u514B\u9686"),
           h("button", { class: "btn sm", onclick: act(() => compartments(r)) }, "\u533A\u95F4"),
           h("button", { class: "btn sm dan", onclick: act(async () => { if (await confirmBox("\u5220\u9664\u8D26\u53F7\u300C" + r.name + "\u300D\uFF1F\u76F8\u5173\u4EFB\u52A1\u5C06\u65E0\u6CD5\u7EE7\u7EED\u6267\u884C\u3002")) { await api("/api/accounts/" + r.id, "DELETE"); toast("\u8D26\u53F7\u5DF2\u5220\u9664", "ok"); await load(); await reloadAccounts(); } }) }, "\u5220\u9664")) },
