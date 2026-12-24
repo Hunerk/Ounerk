@@ -95,8 +95,8 @@ export async function dashboard(box) {
   const cur = accounts.find((x) => x.id === store.accountId) || accounts[0];
   const stat = (n, label, href, sub, kind = "") => h("a", { href, class: "card stat-card " + kind, style: "text-decoration:none;color:inherit" },
     h("div", { class: "stat" }, n), h("div", { class: "muted" }, label), sub ? h("div", { class: "small muted stat-sub" }, sub) : null);
-  const trafficBox = h("div", null, h("div", { class: "card muted" }, "本月流量加载中…"));
-  const costBox = h("div", null, h("div", { class: "card muted" }, "本月费用加载中…"));
+  const trafficBox = h("div", { class: "dash-half" }, h("div", { class: "card muted" }, "本月流量加载中…"));
+  const costBox = h("div", { class: "dash-half" }, h("div", { class: "card muted" }, "本月费用加载中…"));
   const planLabel = (r) => ({ free: "Free Tier", trial: "Trial", paid: "Pay As You Go / Paid", unknown: "需手动设置" }[r.plan_type || "unknown"] || "需手动设置");
   mount(box, h("h1", null, "仪表盘", cur ? h("span", { class: "small muted", style: "font-weight:400" }, "当前账号：" + cur.name + "（" + (regionLabel(cur.home_region || cur.region) || cur.region) + "）") : null),
     h("div", { class: "grid" },
