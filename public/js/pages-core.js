@@ -359,7 +359,11 @@ export async function accounts(box) {
             } }, { label: "关闭", run: (c) => c() }]
           }) }, typeLabel + "·" + planLabel);
         } },
-        { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
+        { title: "状态", render: (r) => h("span", null,
+          h("button", { class: "badge " + (r.status === "valid" ? "ok" : r.status === "invalid" ? "err" : ""), style: "cursor:pointer;border:0;font:inherit", title: "点击测试",
+            onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) },
+            r.status === "valid" ? "有效" : r.status === "invalid" ? "失效" : (r.status || "未测试")),
+          r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "开机任务", render: (r) => {
           const active = taskItems.filter((t) => t.account_id === r.id && t.task_type === "launch" && ["running", "paused"].includes(t.status));
           return active.length ? h("div", null, active.map((t) => h("div", { class: "small", title: t.name },
@@ -367,7 +371,6 @@ export async function accounts(box) {
             h("span", { class: "muted" }, " · " + (t.status === "running" ? "运行中" : "已暂停"))))) : h("span", { class: "small muted" }, "无");
         } },
         { title: "操作", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
-          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
           h("button", { class: "btn sm", onclick: act(() => proxyDialog(r)) }, "代理"),
           h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "编辑"),
           h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "克隆"),
