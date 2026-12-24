@@ -25112,7 +25112,11 @@ export async function accounts(box) {
             } }, { label: "\u5173\u95ED", run: (c) => c() }]
           }) }, typeLabel + "\xB7" + planLabel);
         } },
-        { title: "\u72B6\u6001", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
+        { title: "\u72B6\u6001", render: (r) => h("span", null,
+          h("button", { class: "badge " + (r.status === "valid" ? "ok" : r.status === "invalid" ? "err" : ""), style: "cursor:pointer;border:0;font:inherit", title: "\u70B9\u51FB\u6D4B\u8BD5",
+            onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) },
+            r.status === "valid" ? "\u6709\u6548" : r.status === "invalid" ? "\u5931\u6548" : (r.status || "\u672A\u6D4B\u8BD5")),
+          r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "\u5F00\u673A\u4EFB\u52A1", render: (r) => {
           const active = taskItems.filter((t) => t.account_id === r.id && t.task_type === "launch" && ["running", "paused"].includes(t.status));
           return active.length ? h("div", null, active.map((t) => h("div", { class: "small", title: t.name },
@@ -25120,7 +25124,6 @@ export async function accounts(box) {
             h("span", { class: "muted" }, " \xB7 " + (t.status === "running" ? "\u8FD0\u884C\u4E2D" : "\u5DF2\u6682\u505C"))))) : h("span", { class: "small muted" }, "\u65E0");
         } },
         { title: "\u64CD\u4F5C", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
-          h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API \u8BA4\u8BC1\u6210\u529F" }) }, "\u6D4B\u8BD5"),
           h("button", { class: "btn sm", onclick: act(() => proxyDialog(r)) }, "\u4EE3\u7406"),
           h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "\u7F16\u8F91"),
           h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "\u514B\u9686"),
