@@ -212,7 +212,7 @@ const daysSince = (iso) => { const t = Date.parse(iso || ""); return isNaN(t) ? 
 const planTried = new Set();
 const planErr = new Map();
 
-function accountForm(edit, proxies = []) {
+function accountForm(edit) {
   let lastAutoName = "";
   const autoName = (inputs, preferred) => {
     const cur = inputs.name.value.trim();
@@ -229,16 +229,6 @@ function accountForm(edit, proxies = []) {
     { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true, placeholder: "ocid1.user.oc1..aaaa" },
     { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true, placeholder: "aa:bb:cc:…" },
     { name: "compartmentOCID", label: "Compartment OCID（可选）", value: edit?.compartment_ocid, full: true, placeholder: "ocid1.compartment.oc1..aaaa", hint: "留空 = Tenancy 根区间" },
-    { name: "proxyId", label: "出站代理（同 oci-start 绑定账号）", type: "select", full: true, value: edit?.proxy_id || "",
-      options: [["", "不绑定（走全局共享代理池，无则直连）"], ...proxies.map((x) => [x.id, (x.name || x.host) + " · " + x.type.toLowerCase() + "://" + x.host + ":" + x.port + (x.forceProxy ? " · 强制" : "")])],
-      hint: "该账号所有 OCI API 请求经所选代理发出；也可在「运维 → 代理配置」统一管理" },
-    { name: "proxyNote", label: "或直接新建代理并绑定到此账号（填了主机则新建，优先于上面选择）：", type: "note", full: true },
-    { name: "newProxyType", label: "新代理类型", type: "select", options: [["HTTP", "HTTP"], ["HTTPS", "HTTPS"], ["SOCKS5", "SOCKS5"]], value: "SOCKS5" },
-    { name: "newProxyHost", label: "新代理主机", placeholder: "IP 或主机名（留空不新建）" },
-    { name: "newProxyPort", label: "新代理端口", type: "number", min: 1, max: 65535, placeholder: "如 1080" },
-    { name: "newProxyUsername", label: "新代理用户名（可选）" },
-    { name: "newProxyPassword", label: "新代理密码（可选）", type: "password", trim: false },
-    { name: "newProxyForce", label: "强制代理（失败拒绝请求，绝不直连）", type: "checkbox", full: true },
     { name: "privateKey", label: edit ? "私钥 PEM（留空则不修改）" : "API 私钥 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- 或 -----BEGIN PRIVATE KEY-----", full: true }
   ];
   const parseImport = (raw, inputs) => {
@@ -361,7 +351,12 @@ export async function accounts(box) {
               row("订阅编号", r.subscription_plan_number || r.subscription_id || r.subscription_number),
               row("电子邮箱", r.email_address || r.email),
               row("注册地址", address())),
-            actions: [{ label: "关闭", run: (c) => c() }]
+            actions: [{ label: "识别套餐", cls: "pri", run: async (c, setLabel) => {
+              setLabel("识别中…");
+              try { await api("/api/accounts/" + r.id + "/detect-plan", "POST"); toast("套餐识别完成", "ok"); }
+              catch (e) { planErr.set(r.id, e?.message || String(e)); toast("套餐识别失败：" + (e?.message || String(e)), "err"); }
+              c(); await load();
+            } }, { label: "关闭", run: (c) => c() }]
           }) }, typeLabel + "·" + planLabel);
         } },
         { title: "状态", render: (r) => h("span", null, ociStatusBadge(r.status), r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
@@ -373,7 +368,7 @@ export async function accounts(box) {
         } },
         { title: "操作", render: (r) => h("div", { class: "row", style: "flex-wrap:nowrap;white-space:nowrap;gap:4px;min-width:max-content" },
           h("button", { class: "btn sm", onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) }, "测试"),
-          h("button", { class: "btn sm", onclick: act(async () => { try { await api("/api/accounts/" + r.id + "/detect-plan", "POST"); toast("套餐识别完成", "ok"); } catch (e) { planErr.set(r.id, e?.message || String(e)); toast("套餐识别失败：" + (e?.message || String(e)), "err"); } await load(); }) }, "识别套餐"),
+          h("button", { class: "btn sm", onclick: act(() => proxyDialog(r)) }, "代理"),
           h("button", { class: "btn sm", onclick: act(() => edit(r)) }, "编辑"),
           h("button", { class: "btn sm", onclick: act(() => clone(r)) }, "克隆"),
           h("button", { class: "btn sm", onclick: act(() => compartments(r)) }, "区间"),
@@ -383,16 +378,59 @@ export async function accounts(box) {
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
   };
 
-  const withProxy = (v) => {
-    if (v.newProxyHost) v.newProxy = { name: (v.name || "账号") + " 代理", type: v.newProxyType, host: v.newProxyHost, port: v.newProxyPort,
-      username: v.newProxyUsername, password: v.newProxyPassword, passwordMode: "replace", availableStatus: 1, forceProxy: v.newProxyForce ? 1 : 0 };
-    delete v.newProxyType; delete v.newProxyHost; delete v.newProxyPort; delete v.newProxyUsername; delete v.newProxyPassword; delete v.newProxyForce;
-    return v;
+
+  // 每账号代理框（参照 oci-start 代理编辑框）：新建并绑定 / 绑定已有 / 解除绑定，当前绑定可直接编辑。
+  const proxyDialog = async (r) => {
+    const proxies = (await api("/api/proxies")).items || [];
+    const bound = proxies.find((x) => x.id === r.proxy_id) || null;
+    const fields = [
+      { name: "mode", label: "代理设置", type: "select", full: true, value: bound ? "edit" : "new",
+        options: [...(bound ? [["edit", "编辑当前绑定代理（" + (bound.name || bound.host) + "）"]] : []),
+          ["new", "新建代理并绑定此账号"], ["existing", "绑定已有代理"], ...(bound ? [["unbind", "解除绑定（走全局共享池/直连）"]] : [])] },
+      { name: "existingId", label: "已有代理", type: "select", full: true, value: bound?.id || "",
+        options: proxies.map((x) => [x.id, (x.name || x.host) + " · " + x.type.toLowerCase() + "://" + x.host + ":" + x.port + (x.forceProxy ? " · 强制" : "")]) },
+      { name: "name", label: "自定义名称（可选）", value: bound?.name || "", placeholder: "如 圣何塞出口" },
+      { name: "type", label: "代理类型", type: "select", options: [["HTTP", "HTTP"], ["HTTPS", "HTTPS"], ["SOCKS5", "SOCKS5"]], value: bound?.type || "SOCKS5" },
+      { name: "host", label: "主机地址", value: bound?.host || "", placeholder: "IP 或主机名", hint: "不包含协议、端口或路径" },
+      { name: "port", label: "端口", type: "number", value: bound?.port ?? "", min: 1, max: 65535, placeholder: "如 1080" },
+      { name: "username", label: "用户名（可选）", value: bound?.username || "" },
+      ...(bound ? [{ name: "passwordMode", label: "密码处理", type: "select", options: [["keep", "保留已保存密码"], ["replace", "填写新密码"], ["clear", "清除密码"]], value: "keep" }] : []),
+      { name: "password", label: bound ? "新密码（密码处理选「填写新密码」时填）" : "密码（可选）", type: "password", trim: false },
+      { name: "availableStatus", label: "可用状态", type: "select", options: [["1", "可用"], ["0", "不可用"]], value: String(bound?.availableStatus ?? 1), hint: "手动设置会影响代理选用；连接检测也会更新此状态" },
+      { name: "forceProxy", label: "强制代理（失败拒绝请求，绝不直连）", type: "checkbox", value: !!bound?.forceProxy, full: true, hint: "不勾选则允许直连回退" }
+    ];
+    await formDialog("代理设置 · " + r.name, fields, { size: "wide", submit: "保存", extra: (inputs) => {
+      const groups = { existing: ["existingId"], edit: ["name", "type", "host", "port", "username", "passwordMode", "password", "availableStatus", "forceProxy"],
+        new: ["name", "type", "host", "port", "username", "password", "availableStatus", "forceProxy"], unbind: [] };
+      const apply = () => {
+        const show = new Set(groups[inputs.mode.value] || []);
+        for (const [name, el] of Object.entries(inputs)) {
+          if (name === "mode") continue;
+          const label = el.closest?.("label");
+          if (label) label.style.display = show.has(name) ? "" : "none";
+        }
+      };
+      inputs.mode.addEventListener("change", apply); apply();
+      return null;
+    }, onSubmit: async (v) => {
+      if (v.mode === "unbind") { await api("/api/accounts/" + r.id, "PATCH", { proxyId: "" }); }
+      else if (v.mode === "existing") {
+        if (!v.existingId) throw new Error("请选择已有代理");
+        await api("/api/accounts/" + r.id, "PATCH", { proxyId: v.existingId });
+      } else {
+        if (!v.host || !v.port) throw new Error("请填写代理主机和端口");
+        const body = { name: v.name, type: v.type, host: v.host, port: v.port, username: v.username,
+          passwordMode: bound && v.mode === "edit" ? v.passwordMode : "replace", password: v.password,
+          availableStatus: Number(v.availableStatus), forceProxy: v.forceProxy ? 1 : 0, accountIds: [r.id] };
+        if (bound && v.mode === "edit") await api("/api/proxies/" + bound.id, "PATCH", body);
+        else await api("/api/proxies", "POST", body);
+      }
+      toast("代理已保存", "ok"); await load();
+    } });
   };
-  const loadProxies = async () => { try { return (await api("/api/proxies")).items || []; } catch { return []; } };
   const add = async () => {
-    const v = await accountForm(null, await loadProxies()); if (!v) return;
-    delete v.importText; withProxy(v);
+    const v = await accountForm(); if (!v) return;
+    delete v.importText;
     let created;
     try { created = await api("/api/accounts", "POST", v); }
     catch (e) { toast("账号添加失败：" + (e?.message || String(e)), "err"); return; }
@@ -404,7 +442,7 @@ export async function accounts(box) {
     }
     await load(); await reloadAccounts();
   };
-  const edit = async (r) => { const v = await accountForm(r, await loadProxies()); if (!v) return; delete v.importText; withProxy(v); if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("账号已更新", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
+  const edit = async (r) => { const v = await accountForm(r); if (!v) return; delete v.importText; if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("账号已更新", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
   const clone = async (r) => {
     let regions = [];
     try { regions = ((await api("/api/accounts/" + r.id + "/regions")).items || []).map((x) => x.regionName).filter(Boolean); } catch { /* 忽略，允许手输 */ }
