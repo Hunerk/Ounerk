@@ -459,8 +459,8 @@ export const EMPTY_LAUNCH_PACING: LaunchPacingState = { p: 0, streak: 0, floor: 
 /** 记住撞 429 的安全下限：下探不再越过 floor，避免每 6 轮探回危险区反复撞 429（实测 85–90 秒间隔 429 占 66%，≥95 秒为 0）。floor 上限 91 秒、每 55 轮无 429 才降 1 秒，缓慢适应 OCI 限流变化。 */
 export function nextLaunchPacingState(st: LaunchPacingState, throttled: boolean, userInterval: number): LaunchPacingState {
   const user = Math.max(LAUNCH_MIN_INTERVAL_SEC, userInterval || 0);
-  // 安全下限最低停靠 88 秒：下探到 88 就停，不再往 429 陡增区降（用户 2026-12-23 定）。
-  const minFloor = Math.max(user, 88);
+  // 安全下限最低停靠 90 秒：下探到 90 就停（用户 2026-12-24 定；88 停靠一天实测 911 轮 27 次 429，实际间隔 ≤90 秒全撞、≥91 秒 0 次）。
+  const minFloor = Math.max(user, 90);
   const floor0 = Math.max(minFloor, st.floor && st.floor > user ? st.floor : (st.p > user ? st.p : user));
   const hist = ((st.hist || "") + (throttled ? "1" : "0")).slice(-5);
   if (throttled) {
