@@ -20650,7 +20650,14 @@ async function proxyFetch(proxyUrl, host, path, method, headers, body) {
     writer = tls.writable.getWriter();
     br = new BufferedReader(reader);
     const lines = [method + " " + path + " HTTP/1.1", "host: " + host, "connection: close", "accept-encoding: identity"];
-    for (const [k, v] of Object.entries(headers)) lines.push(k + ": " + v);
+    const ua = headers["user-agent"] || "";
+    const rank = /* @__PURE__ */ __name((k) => {
+      let h = 0;
+      const seed = ua + "|" + k;
+      for (let i = 0; i < seed.length; i++) h = h * 31 + seed.charCodeAt(i) >>> 0;
+      return h;
+    }, "rank");
+    for (const [k, v] of Object.entries(headers).sort((a, b) => rank(a[0]) - rank(b[0]))) lines.push(k + ": " + v);
     if (body !== void 0) lines.push("content-length: " + body.length);
     await writer.write(te.encode(lines.join("\r\n") + "\r\n\r\n"));
     if (body?.length) await writer.write(body);
@@ -20846,6 +20853,27 @@ function pkcs8(input) {
   return raw;
 }
 __name(pkcs8, "pkcs8");
+var CLIENT_PROFILES = [
+  "Oracle-PythonSDK/2.148.0 (python 3.12.4; Linux x86_64)",
+  "Oracle-JavaSDK/3.56.1 (Java/17.0.12; Linux amd64)",
+  "Oracle-GoSDK/65.83.0 (go1.23.4; linux/amd64)",
+  "Oracle-TypeScriptSDK/2.97.1 (Node.js/20.18.0; linux x64)",
+  "Oracle-DotNetSDK/85.0.0 (.NET 8.0.11; Linux x64)",
+  "oci-cli/3.48.0 (Python 3.12.4; Linux x86_64)",
+  "Oracle-PythonSDK/2.135.0 (python 3.11.9; Windows 11 AMD64)",
+  "Oracle-JavaSDK/3.44.0 (Java/21.0.4; Mac OS X aarch64)"
+];
+function clientHeaders(c) {
+  let hash2 = 0;
+  const seed = c.tenancyOCID + "/" + c.userOCID;
+  for (let i = 0; i < seed.length; i++) hash2 = hash2 * 31 + seed.charCodeAt(i) >>> 0;
+  return {
+    "user-agent": CLIENT_PROFILES[hash2 % CLIENT_PROFILES.length],
+    accept: "application/json",
+    "opc-request-id": crypto.randomUUID()
+  };
+}
+__name(clientHeaders, "clientHeaders");
 async function signedRequest(c, method, path, body, service = "iaas", hostOverride) {
   const host = hostOverride || service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" || service === "limits" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = (/* @__PURE__ */ new Date()).toUTCString();
@@ -20868,6 +20896,7 @@ async function signedRequest(c, method, path, body, service = "iaas", hostOverri
   const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, te2.encode(lines.join("\n")))));
   const signed = body !== void 0 ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint + '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  Object.assign(headers, clientHeaders(c));
   if (c.proxyUrl) {
     try {
       const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== void 0 ? te2.encode(body) : void 0);
@@ -20905,6 +20934,7 @@ async function signedBinaryRequest(c, method, path, body, service = "objectstora
   const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, te2.encode(lines.join("\n")))));
   const signed = body !== void 0 ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint + '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  Object.assign(headers, clientHeaders(c));
   if (c.proxyUrl) {
     try {
       const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body);
@@ -24815,34 +24845,59 @@ export async function dashboard(box) {
     return;
   }
   const base = "/api/accounts/" + cur.id;
-  (async () => {
+  // \u6D41\u91CF/\u8D39\u7528\u6253\u5F00\u4EEA\u8868\u76D8\u4E0D\u81EA\u52A8\u67E5\uFF08\u5C11\u53D1 API \u8BF7\u6C42\uFF09\uFF1A\u663E\u793A\u4E0A\u6B21\u67E5\u8BE2\u7ED3\u679C\uFF0C\u70B9\u300C\u67E5\u8BE2\u300D\u624D\u53D1\u8BF7\u6C42\u5E76\u66F4\u65B0\u7F13\u5B58\u3002
+  const cacheKey = "ounerk-dash-" + cur.id;
+  let dashCache = {};
+  try { dashCache = JSON.parse(localStorage.getItem(cacheKey) || "{}"); } catch { dashCache = {}; }
+  const renderTraffic = () => {
+    const t = dashCache.traffic;
+    if (!t) { mount(trafficBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "\u672C\u6708\u51FA\u7AD9\u6D41\u91CF\uFF08" + cur.name + "\uFF09"), h("button", { class: "btn sm", onclick: act(queryDash) }, "\u67E5\u8BE2")),
+      h("div", { class: "small muted", style: "margin-top:6px" }, "\u5C1A\u672A\u67E5\u8BE2\uFF0C\u70B9\u300C\u67E5\u8BE2\u300D\u83B7\u53D6\u672C\u6708\u6D41\u91CF\u3002"),
+      h("div", { style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "\u6D41\u91CF\u7EDF\u8BA1 \u2192")))); return; }
+    const used = t.used || 0, FREE = 10e12, pct = Math.min(100, (used / FREE) * 100);
+    const tone = pct >= 90 ? "err" : pct >= 70 ? "warn" : "ok";
+    mount(trafficBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "\u672C\u6708\u51FA\u7AD9\u6D41\u91CF\uFF08" + cur.name + "\uFF09"), h("span", { class: "badge " + tone }, pct.toFixed(1) + "%")),
+      h("div", { class: "progress " + tone }, h("i", { style: "width:" + pct.toFixed(2) + "%" })),
+      h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "\u5DF2\u7528 " + fmtBytes(used) + " / \u514D\u8D39\u989D\u5EA6 10 TB"), h("span", null, "\u9884\u8BA1\u6708\u5E95 " + fmtBytes(t.proj || 0))),
+      h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "\u6D41\u91CF\u7EDF\u8BA1 \u2192"),
+        h("span", { class: "small muted" }, "\u4E0A\u6B21\u67E5\u8BE2 " + fmtTime(t.at) + " ", h("button", { class: "btn sm", onclick: act(queryDash) }, "\u67E5\u8BE2")))));
+  };
+  const renderCost = () => {
+    const cst = dashCache.cost;
+    const money = (v) => (cst?.currency ? cst.currency + " " : "") + Number(v || 0).toFixed(2);
+    if (!cst) { mount(costBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "\u672C\u6708\u8D39\u7528\uFF08" + cur.name + "\uFF09"), h("button", { class: "btn sm", onclick: act(queryDash) }, "\u67E5\u8BE2")),
+      h("div", { class: "small muted", style: "margin-top:6px" }, "\u5C1A\u672A\u67E5\u8BE2\uFF0C\u70B9\u300C\u67E5\u8BE2\u300D\u83B7\u53D6\u672C\u6708\u8D39\u7528\u3002"),
+      h("div", { style: "margin-top:8px" }, h("a", { href: "#/cost" }, "\u8D39\u7528\u5206\u6790 \u2192")))); return; }
+    mount(costBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "\u672C\u6708\u8D39\u7528\uFF08" + cur.name + "\uFF09"), h("span", { class: "badge " + (cst.total > 0 ? "warn" : "ok") }, cst.count ? money(cst.total) : "\u65E0\u8BB0\u5F55")),
+      h("div", { class: "small muted", style: "margin-top:6px" }, cst.count ? ("\u6700\u9AD8\u9879\uFF1A" + (cst.topLabel || "-") + " " + money(cst.topAmount) + " \xB7 \u5171 " + cst.count + " \u9879") : "\u672C\u6708\u6682\u65E0\u8D39\u7528\u8BB0\u5F55\uFF08Free Tier \u5E38\u89C1\uFF09\u3002"),
+      h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/cost" }, "\u8D39\u7528\u5206\u6790 \u2192"),
+        h("span", { class: "small muted" }, "\u4E0A\u6B21\u67E5\u8BE2 " + fmtTime(cst.at) + " ", h("button", { class: "btn sm", onclick: act(queryDash) }, "\u67E5\u8BE2")))));
+  };
+  const queryDash = async () => {
+    const now = new Date();
     try {
-      const now = new Date(); const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
       const d = await api(base + "/traffic", "POST", { interval: "1d", start: start.toISOString(), end: now.toISOString() });
-      const used = d.totals?.outboundBytes || 0, FREE = 10e12, pct = Math.min(100, (used / FREE) * 100);
+      const used = d.totals?.outboundBytes || 0;
       const daysIn = new Date(now.getUTCFullYear(), now.getUTCMonth() + 1, 0).getDate(), elapsed = Math.max(1, now.getUTCDate() - 1 + now.getUTCHours() / 24);
-      const proj = (used / elapsed) * daysIn, tone = pct >= 90 ? "err" : pct >= 70 ? "warn" : "ok";
-      mount(trafficBox, h("div", { class: "card" },
-        h("div", { class: "row sp" }, h("b", null, "\u672C\u6708\u51FA\u7AD9\u6D41\u91CF\uFF08" + cur.name + "\uFF09"), h("span", { class: "badge " + tone }, pct.toFixed(1) + "%")),
-        h("div", { class: "progress " + tone }, h("i", { style: "width:" + pct.toFixed(2) + "%" })),
-        h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "\u5DF2\u7528 " + fmtBytes(used) + " / \u514D\u8D39\u989D\u5EA6 10 TB"), h("span", null, "\u9884\u8BA1\u6708\u5E95 " + fmtBytes(proj))),
-        h("div", { style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "\u6D41\u91CF\u7EDF\u8BA1 \u2192"))));
-    } catch (e) { mount(trafficBox, h("div", { class: "card muted" }, "\u672C\u6708\u6D41\u91CF\u83B7\u53D6\u5931\u8D25\uFF1A" + e.message)); }
-  })();
-  (async () => {
+      dashCache.traffic = { used, proj: (used / elapsed) * daysIn, at: Math.floor(Date.now() / 1000) };
+    } catch (e) { toast("\u672C\u6708\u6D41\u91CF\u83B7\u53D6\u5931\u8D25\uFF1A" + e.message, "err"); }
     try {
-      const today = new Date(); const ymd = (d) => d.toISOString().slice(0, 10);
-      const d = await api(base + "/cost", "POST", { report: "service", granularity: "TOTAL", queryType: "COST", startDate: ymd(new Date(today.getFullYear(), today.getMonth(), 1)), endDate: ymd(today) });
+      const ymd = (d) => d.toISOString().slice(0, 10);
+      const d = await api(base + "/cost", "POST", { report: "service", granularity: "TOTAL", queryType: "COST", startDate: ymd(new Date(now.getFullYear(), now.getMonth(), 1)), endDate: ymd(now) });
       const rows = d.rows || [];
-      const total = rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
       const top = [...rows].sort((x, y) => (Number(y.amount) || 0) - (Number(x.amount) || 0))[0];
-      const money = (v) => (d.currency ? d.currency + " " : "") + Number(v || 0).toFixed(2);
-      mount(costBox, h("div", { class: "card" },
-        h("div", { class: "row sp" }, h("b", null, "\u672C\u6708\u8D39\u7528\uFF08" + cur.name + "\uFF09"), h("span", { class: "badge " + (total > 0 ? "warn" : "ok") }, rows.length ? money(total) : "\u65E0\u8BB0\u5F55")),
-        h("div", { class: "small muted", style: "margin-top:6px" }, rows.length ? ("\u6700\u9AD8\u9879\uFF1A" + (top?.label || "-") + " " + money(top?.amount) + " \xB7 \u5171 " + rows.length + " \u9879") : "\u672C\u6708\u6682\u65E0\u8D39\u7528\u8BB0\u5F55\uFF08Free Tier \u5E38\u89C1\uFF09\u3002"),
-        h("div", { style: "margin-top:8px" }, h("a", { href: "#/cost" }, "\u8D39\u7528\u5206\u6790 \u2192"))));
-    } catch (e) { mount(costBox, h("div", { class: "card muted" }, "\u672C\u6708\u8D39\u7528\u83B7\u53D6\u5931\u8D25\uFF1A" + e.message)); }
-  })();
+      dashCache.cost = { total: rows.reduce((n, r) => n + (Number(r.amount) || 0), 0), count: rows.length,
+        topLabel: top?.label || "", topAmount: Number(top?.amount) || 0, currency: d.currency || "", at: Math.floor(Date.now() / 1000) };
+    } catch (e) { toast("\u672C\u6708\u8D39\u7528\u83B7\u53D6\u5931\u8D25\uFF1A" + e.message, "err"); }
+    try { localStorage.setItem(cacheKey, JSON.stringify(dashCache)); } catch { /* \u9690\u79C1\u6A21\u5F0F\u5FFD\u7565 */ }
+    renderTraffic(); renderCost();
+  };
+  renderTraffic(); renderCost();
 }
 
 /* ============================================================== OCI \u8D26\u53F7 */
