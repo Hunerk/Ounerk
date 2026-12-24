@@ -100,6 +100,32 @@ function pkcs8(input: string) {
   }
   return raw;
 }
+
+/**
+ * 每账号固定一个「客户端画像」：不同账号用不同 OCI SDK 的 User-Agent，
+ * 避免多账号请求头完全一致、一看就是同一工具批量发的。同一账号保持不变（真人也固定用一个客户端）。
+ * opc-request-id 每请求随机 UUID，官方 SDK/CLI 本来就带。
+ */
+const CLIENT_PROFILES = [
+  "Oracle-PythonSDK/2.148.0 (python 3.12.4; Linux x86_64)",
+  "Oracle-JavaSDK/3.56.1 (Java/17.0.12; Linux amd64)",
+  "Oracle-GoSDK/65.83.0 (go1.23.4; linux/amd64)",
+  "Oracle-TypeScriptSDK/2.97.1 (Node.js/20.18.0; linux x64)",
+  "Oracle-DotNetSDK/85.0.0 (.NET 8.0.11; Linux x64)",
+  "oci-cli/3.48.0 (Python 3.12.4; Linux x86_64)",
+  "Oracle-PythonSDK/2.135.0 (python 3.11.9; Windows 11 AMD64)",
+  "Oracle-JavaSDK/3.44.0 (Java/21.0.4; Mac OS X aarch64)"
+];
+function clientHeaders(c: AccountConfig): Record<string, string> {
+  let hash = 0;
+  const seed = c.tenancyOCID + "/" + c.userOCID;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return {
+    "user-agent": CLIENT_PROFILES[hash % CLIENT_PROFILES.length]!,
+    accept: "application/json",
+    "opc-request-id": crypto.randomUUID()
+  };
+}
 export async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas", hostOverride?: string) {
   const host = hostOverride || service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" || service === "limits" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
@@ -118,6 +144,7 @@ export async function signedRequest(c: AccountConfig, method: string, path: stri
   const signed = body !== undefined ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint +
     '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  Object.assign(headers, clientHeaders(c));
   if (c.proxyUrl) {
     try {
       const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== undefined ? te.encode(body) : undefined);
@@ -150,6 +177,7 @@ export async function signedBinaryRequest(c: AccountConfig, method: string, path
   const signed = body !== undefined ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint +
     '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
+  Object.assign(headers, clientHeaders(c));
   if (c.proxyUrl) {
     try {
       const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body);

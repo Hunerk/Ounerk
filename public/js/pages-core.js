@@ -135,34 +135,59 @@ export async function dashboard(box) {
     return;
   }
   const base = "/api/accounts/" + cur.id;
-  (async () => {
+  // 流量/费用打开仪表盘不自动查（少发 API 请求）：显示上次查询结果，点「查询」才发请求并更新缓存。
+  const cacheKey = "ounerk-dash-" + cur.id;
+  let dashCache = {};
+  try { dashCache = JSON.parse(localStorage.getItem(cacheKey) || "{}"); } catch { dashCache = {}; }
+  const renderTraffic = () => {
+    const t = dashCache.traffic;
+    if (!t) { mount(trafficBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")),
+      h("div", { class: "small muted", style: "margin-top:6px" }, "尚未查询，点「查询」获取本月流量。"),
+      h("div", { style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "流量统计 →")))); return; }
+    const used = t.used || 0, FREE = 10e12, pct = Math.min(100, (used / FREE) * 100);
+    const tone = pct >= 90 ? "err" : pct >= 70 ? "warn" : "ok";
+    mount(trafficBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("span", { class: "badge " + tone }, pct.toFixed(1) + "%")),
+      h("div", { class: "progress " + tone }, h("i", { style: "width:" + pct.toFixed(2) + "%" })),
+      h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "已用 " + fmtBytes(used) + " / 免费额度 10 TB"), h("span", null, "预计月底 " + fmtBytes(t.proj || 0))),
+      h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "流量统计 →"),
+        h("span", { class: "small muted" }, "上次查询 " + fmtTime(t.at) + " ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")))));
+  };
+  const renderCost = () => {
+    const cst = dashCache.cost;
+    const money = (v) => (cst?.currency ? cst.currency + " " : "") + Number(v || 0).toFixed(2);
+    if (!cst) { mount(costBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")),
+      h("div", { class: "small muted", style: "margin-top:6px" }, "尚未查询，点「查询」获取本月费用。"),
+      h("div", { style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →")))); return; }
+    mount(costBox, h("div", { class: "card" },
+      h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("span", { class: "badge " + (cst.total > 0 ? "warn" : "ok") }, cst.count ? money(cst.total) : "无记录")),
+      h("div", { class: "small muted", style: "margin-top:6px" }, cst.count ? ("最高项：" + (cst.topLabel || "-") + " " + money(cst.topAmount) + " · 共 " + cst.count + " 项") : "本月暂无费用记录（Free Tier 常见）。"),
+      h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →"),
+        h("span", { class: "small muted" }, "上次查询 " + fmtTime(cst.at) + " ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")))));
+  };
+  const queryDash = async () => {
+    const now = new Date();
     try {
-      const now = new Date(); const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
       const d = await api(base + "/traffic", "POST", { interval: "1d", start: start.toISOString(), end: now.toISOString() });
-      const used = d.totals?.outboundBytes || 0, FREE = 10e12, pct = Math.min(100, (used / FREE) * 100);
+      const used = d.totals?.outboundBytes || 0;
       const daysIn = new Date(now.getUTCFullYear(), now.getUTCMonth() + 1, 0).getDate(), elapsed = Math.max(1, now.getUTCDate() - 1 + now.getUTCHours() / 24);
-      const proj = (used / elapsed) * daysIn, tone = pct >= 90 ? "err" : pct >= 70 ? "warn" : "ok";
-      mount(trafficBox, h("div", { class: "card" },
-        h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("span", { class: "badge " + tone }, pct.toFixed(1) + "%")),
-        h("div", { class: "progress " + tone }, h("i", { style: "width:" + pct.toFixed(2) + "%" })),
-        h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "已用 " + fmtBytes(used) + " / 免费额度 10 TB"), h("span", null, "预计月底 " + fmtBytes(proj))),
-        h("div", { style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "流量统计 →"))));
-    } catch (e) { mount(trafficBox, h("div", { class: "card muted" }, "本月流量获取失败：" + e.message)); }
-  })();
-  (async () => {
+      dashCache.traffic = { used, proj: (used / elapsed) * daysIn, at: Math.floor(Date.now() / 1000) };
+    } catch (e) { toast("本月流量获取失败：" + e.message, "err"); }
     try {
-      const today = new Date(); const ymd = (d) => d.toISOString().slice(0, 10);
-      const d = await api(base + "/cost", "POST", { report: "service", granularity: "TOTAL", queryType: "COST", startDate: ymd(new Date(today.getFullYear(), today.getMonth(), 1)), endDate: ymd(today) });
+      const ymd = (d) => d.toISOString().slice(0, 10);
+      const d = await api(base + "/cost", "POST", { report: "service", granularity: "TOTAL", queryType: "COST", startDate: ymd(new Date(now.getFullYear(), now.getMonth(), 1)), endDate: ymd(now) });
       const rows = d.rows || [];
-      const total = rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
       const top = [...rows].sort((x, y) => (Number(y.amount) || 0) - (Number(x.amount) || 0))[0];
-      const money = (v) => (d.currency ? d.currency + " " : "") + Number(v || 0).toFixed(2);
-      mount(costBox, h("div", { class: "card" },
-        h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("span", { class: "badge " + (total > 0 ? "warn" : "ok") }, rows.length ? money(total) : "无记录")),
-        h("div", { class: "small muted", style: "margin-top:6px" }, rows.length ? ("最高项：" + (top?.label || "-") + " " + money(top?.amount) + " · 共 " + rows.length + " 项") : "本月暂无费用记录（Free Tier 常见）。"),
-        h("div", { style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →"))));
-    } catch (e) { mount(costBox, h("div", { class: "card muted" }, "本月费用获取失败：" + e.message)); }
-  })();
+      dashCache.cost = { total: rows.reduce((n, r) => n + (Number(r.amount) || 0), 0), count: rows.length,
+        topLabel: top?.label || "", topAmount: Number(top?.amount) || 0, currency: d.currency || "", at: Math.floor(Date.now() / 1000) };
+    } catch (e) { toast("本月费用获取失败：" + e.message, "err"); }
+    try { localStorage.setItem(cacheKey, JSON.stringify(dashCache)); } catch { /* 隐私模式忽略 */ }
+    renderTraffic(); renderCost();
+  };
+  renderTraffic(); renderCost();
 }
 
 /* ============================================================== OCI 账号 */

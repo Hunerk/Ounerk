@@ -126,7 +126,10 @@ export async function proxyFetch(proxyUrl: string, host: string, path: string, m
     br = new BufferedReader(reader);
 
     const lines = [method + " " + path + " HTTP/1.1", "host: " + host, "connection: close", "accept-encoding: identity"];
-    for (const [k, v] of Object.entries(headers)) lines.push(k + ": " + v);
+    // 请求头顺序按客户端画像（User-Agent）固定打乱，不同账号顺序不同，同一账号保持一致。
+    const ua = headers["user-agent"] || "";
+    const rank = (k: string) => { let h = 0; const seed = ua + "|" + k; for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0; return h; };
+    for (const [k, v] of Object.entries(headers).sort((a, b) => rank(a[0]) - rank(b[0]))) lines.push(k + ": " + v);
     if (body !== undefined) lines.push("content-length: " + body.length);
     await writer.write(te.encode(lines.join("\r\n") + "\r\n\r\n"));
     if (body?.length) await writer.write(body);
