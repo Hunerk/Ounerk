@@ -360,8 +360,15 @@ export async function accounts(box) {
           }) }, typeLabel + "·" + planLabel);
         } },
         { title: "状态", render: (r) => h("span", null,
-          h("button", { class: "badge " + (r.status === "valid" ? "ok" : r.status === "invalid" ? "err" : ""), style: "cursor:pointer;border:0;font:inherit", title: "点击测试",
-            onclick: act(async () => { await api("/api/accounts/" + r.id + "/test", "POST"); await load(); await reloadAccounts(); }, { ok: "OCI API 认证成功" }) },
+          h("button", { class: "badge " + (r.status === "valid" ? "ok" : r.status === "invalid" ? "err" : ""), style: "cursor:pointer;border:0;font:inherit;min-width:52px;text-align:center", title: "点击测试",
+            onclick: async (ev) => {
+              const b = ev.currentTarget;
+              if (b.disabled) return;
+              b.disabled = true; b.className = "badge testing"; b.textContent = "测试中…"; b.title = "正在测试";
+              try { await api("/api/accounts/" + r.id + "/test", "POST"); toast("OCI API 认证成功", "ok"); }
+              catch (e) { fail(e); }
+              finally { await load(); await reloadAccounts(); }
+            } },
             r.status === "valid" ? "有效" : r.status === "invalid" ? "失效" : (r.status || "未测试")),
           r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
         { title: "开机任务", render: (r) => {
