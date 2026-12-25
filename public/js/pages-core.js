@@ -141,13 +141,15 @@ export async function dashboard(box) {
   try { dashCache = JSON.parse(localStorage.getItem(cacheKey) || "{}"); } catch { dashCache = {}; }
   const renderTraffic = () => {
     const t = dashCache.traffic;
-    if (!t) { mount(trafficBox, h("div", { class: "card" },
-      h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")),
-      h("div", { class: "small muted", style: "margin-top:6px" }, "尚未查询，点「查询」获取本月流量。"),
-      h("div", { style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "流量统计 →")))); return; }
+    if (!t) { mount(trafficBox, h("div", { class: "card dash-card" },
+      h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("span", { class: "badge", style: "visibility:hidden" }, "0.0%")),
+      h("div", { class: "progress", style: "visibility:hidden" }, h("i", { style: "width:0" })),
+      h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "尚未查询，点「查询」获取本月流量。"), h("span", null, "")),
+      h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "流量统计 →"),
+        h("span", { class: "small muted" }, "尚未查询 ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询"))))); return; }
     const used = t.used || 0, FREE = 10e12, pct = Math.min(100, (used / FREE) * 100);
     const tone = pct >= 90 ? "err" : pct >= 70 ? "warn" : "ok";
-    mount(trafficBox, h("div", { class: "card" },
+    mount(trafficBox, h("div", { class: "card dash-card" },
       h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("span", { class: "badge " + tone }, pct.toFixed(1) + "%")),
       h("div", { class: "progress " + tone }, h("i", { style: "width:" + pct.toFixed(2) + "%" })),
       h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "已用 " + fmtBytes(used) + " / 免费额度 10 TB"), h("span", null, "预计月底 " + fmtBytes(t.proj || 0))),
@@ -157,15 +159,16 @@ export async function dashboard(box) {
   const renderCost = () => {
     const cst = dashCache.cost;
     const money = (v) => (cst?.currency ? cst.currency + " " : "") + Number(v || 0).toFixed(2);
-    if (!cst) { mount(costBox, h("div", { class: "card" },
-      h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")),
+    if (!cst) { mount(costBox, h("div", { class: "card dash-card" },
+      h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("span", { class: "badge", style: "visibility:hidden" }, "0.0%")),
       h("div", { class: "progress", style: "visibility:hidden" }, h("i", { style: "width:0" })),
-      h("div", { class: "small muted", style: "margin-top:6px" }, "尚未查询，点「查询」获取本月费用。"),
-      h("div", { style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →")))); return; }
-    mount(costBox, h("div", { class: "card" },
+      h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, "尚未查询，点「查询」获取本月费用。"), h("span", null, "")),
+      h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →"),
+        h("span", { class: "small muted" }, "尚未查询 ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询"))))); return; }
+    mount(costBox, h("div", { class: "card dash-card" },
       h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("span", { class: "badge " + (cst.total > 0 ? "warn" : "ok") }, cst.count ? money(cst.total) : "无记录")),
       h("div", { class: "progress", style: "visibility:hidden" }, h("i", { style: "width:0" })),
-      h("div", { class: "small muted", style: "margin-top:6px" }, cst.count ? ("最高项：" + (cst.topLabel || "-") + " " + money(cst.topAmount) + " · 共 " + cst.count + " 项") : "本月暂无费用记录（Free Tier 常见）。"),
+      h("div", { class: "row sp small muted", style: "margin-top:6px" }, h("span", null, cst.count ? ("最高项：" + (cst.topLabel || "-") + " " + money(cst.topAmount) + " · 共 " + cst.count + " 项") : "本月暂无费用记录（Free Tier 常见）。"), h("span", null, "")),
       h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →"),
         h("span", { class: "small muted" }, "上次查询 " + fmtTime(cst.at) + " ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")))));
   };
@@ -359,7 +362,7 @@ export async function accounts(box) {
             } }, { label: "关闭", run: (c) => c() }]
           }) }, typeLabel + "·" + planLabel);
         } },
-        { title: "状态", render: (r) => h("span", null,
+        { title: "状态/测试", render: (r) => h("span", null,
           h("button", { class: "badge " + (r.status === "valid" ? "ok" : r.status === "invalid" ? "err" : ""), style: "cursor:pointer;border:0;font:inherit;min-width:52px;text-align:center", title: "点击测试",
             onclick: async (ev) => {
               const b = ev.currentTarget;

@@ -257,11 +257,16 @@ async function assignClientProfile(env: FeatureEnv, accountId: string): Promise<
   try {
     const cur = await env.DB.prepare("SELECT profile_idx FROM client_profiles WHERE account_id=?").bind(accountId).first<any>();
     if (cur) return Number(cur.profile_idx);
-    const used = new Set(((await env.DB.prepare("SELECT profile_idx FROM client_profiles").all<any>()).results || []).map((r: any) => Number(r.profile_idx)));
-    let idx = 0;
-    while (idx < CLIENT_PROFILES.length && used.has(idx)) idx++;
-    if (idx >= CLIENT_PROFILES.length) { let h = 0; for (let i = 0; i < accountId.length; i++) h = (h * 31 + accountId.charCodeAt(i)) >>> 0; idx = h % CLIENT_PROFILES.length; }
-    await env.DB.prepare("INSERT INTO client_profiles(account_id,profile_idx) VALUES(?,?) ON CONFLICT(account_id) DO NOTHING").bind(accountId, idx).run();
+    // 只统计现存账号占用的序号；单条 INSERT...SELECT 原子选最小未用序号，防并发撞号；满 8 个按哈希复用。
+    await env.DB.prepare("DELETE FROM client_profiles WHERE account_id NOT IN (SELECT id FROM oci_accounts)").run();
+    let h = 0; for (let i = 0; i < accountId.length; i++) h = (h * 31 + accountId.charCodeAt(i)) >>> 0;
+    const idx = h % CLIENT_PROFILES.length;
+    const nums = CLIENT_PROFILES.map((_, i) => `SELECT ${i} AS n`).join(" UNION ALL ");
+    await env.DB.prepare(
+      `INSERT INTO client_profiles(account_id,profile_idx)
+       SELECT ?, COALESCE((SELECT MIN(n) FROM (${nums}) WHERE n NOT IN (SELECT cp.profile_idx FROM client_profiles cp JOIN oci_accounts a ON a.id=cp.account_id)), ?)
+       WHERE NOT EXISTS (SELECT 1 FROM client_profiles WHERE account_id=?)`
+    ).bind(accountId, idx, accountId).run();
     const again = await env.DB.prepare("SELECT profile_idx FROM client_profiles WHERE account_id=?").bind(accountId).first<any>();
     return again ? Number(again.profile_idx) : idx;
   } catch { return 0; }
@@ -1242,6 +1247,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
       if (!action && req.method === "DELETE") {
         await env.DB.prepare("DELETE FROM oci_accounts WHERE id=?").bind(id).run();
+        await env.DB.prepare("DELETE FROM client_profiles WHERE account_id=?").bind(id).run();
         await audit(env, "OCI_ACCOUNT_DELETE", id, {});
         return fjson({ ok: true });
       }
