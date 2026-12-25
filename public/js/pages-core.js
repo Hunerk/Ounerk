@@ -326,7 +326,7 @@ function accountForm(edit) {
 export async function accounts(box) {
   const load = async () => {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
-    mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份")),
+    mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份"), h("button", { class: "btn", onclick: act(exportBackup) }, "导出账号")),
       table([
         { title: "名称/排序", render: (r) => h("span", null, h("span", { class: "drag-handle", title: "拖动排序" }, "⠿ "), h("b", null, r.name), r.proxy_id ? h("div", { class: "small muted" }, "代理：" + (r.proxy_name || "已绑定")) : null) }, { title: "活跃/区域", render: (r) => {
           const d = daysSince(r.plan_time_start);
@@ -489,6 +489,15 @@ export async function accounts(box) {
     const d = await api("/api/accounts/" + r.id + "/compartments");
     const list = [{ id: r.tenancy_ocid, name: "（根区间 / Tenancy）" }, ...(d.items || []).filter((c) => c.lifecycleState === "ACTIVE")];
     await formDialog("选择默认区间", [{ name: "compartmentOCID", label: "区间（Compartment）", type: "select", full: true, options: list.map((c) => [c.id, c.name + " — " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "保存", onSubmit: async (v) => { await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("已更新", "ok"); load(); } });
+  };
+  const exportBackup = async () => {
+    if (!await confirmBox("导出账号备份？文件包含全部账号与加密后的私钥。", { danger: false, label: "导出", hint: "恢复时需使用与当前部署相同的 KEY_ENCRYPTION_SECRET，否则私钥无法解密。请妥善保管导出文件。" })) return;
+    const d = await api("/api/backup/export");
+    const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
+    const a = h("a", { href: URL.createObjectURL(blob), download: "ounerk-backup-" + new Date().toISOString().slice(0, 10) + ".json" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast("备份已导出（账号 " + (d.accounts?.length || 0) + " 个）", "ok");
   };
   const importBackup = async () => {
     const i = h("input", { type: "file", accept: ".json" });
