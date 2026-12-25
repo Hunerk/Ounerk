@@ -102,6 +102,68 @@ function pkcs8(input: string) {
   return raw;
 }
 
+
+/** 解密 PKCS#8 加密私钥（PBES2 + PBKDF2 + AES-CBC），返回未加密 PEM；口令错误抛错。 */
+export async function decryptEncryptedPkcs8(pem: string, passphrase: string): Promise<string> {
+  const m = pem.match(/-----BEGIN ENCRYPTED PRIVATE KEY-----([\s\S]*?)-----END ENCRYPTED PRIVATE KEY-----/);
+  if (!m) throw new Error("不是 PKCS#8 加密私钥（ENCRYPTED PRIVATE KEY）。");
+  if (!passphrase) throw new Error("检测到加密私钥，请填写私钥口令。");
+  const derBytes = b64d(m[1]!.replace(/\s/g, ""));
+  // 极简 ASN.1 TLV 读取
+  const read = (buf: Uint8Array, off: number) => {
+    const tag = buf[off]!; let len = buf[off + 1]!, hdr = 2;
+    if (len & 0x80) { const n = len & 0x7f; len = 0; for (let i = 0; i < n; i++) len = (len << 8) | buf[off + 2 + i]!; hdr = 2 + n; }
+    return { tag, start: off + hdr, end: off + hdr + len, next: off + hdr + len };
+  };
+  const oidStr = (buf: Uint8Array, a: number, b: number) => {
+    const parts = [Math.floor(buf[a]! / 40), buf[a]! % 40]; let v = 0;
+    for (let i = a + 1; i < b; i++) { v = (v << 7) | (buf[i]! & 0x7f); if (!(buf[i]! & 0x80)) { parts.push(v); v = 0; } }
+    return parts.join(".");
+  };
+  const intVal = (buf: Uint8Array, a: number, b: number) => { let v = 0; for (let i = a; i < b; i++) v = v * 256 + buf[i]!; return v; };
+  try {
+    const top = read(derBytes, 0);
+    const alg = read(derBytes, top.start);
+    const data = read(derBytes, alg.next);
+    const pbes2 = read(derBytes, alg.start);
+    if (oidStr(derBytes, pbes2.start, pbes2.end) !== "1.2.840.113549.1.5.13") throw new Error("不支持的私钥加密算法（仅 PBES2）。");
+    const params = read(derBytes, pbes2.next);
+    const kdf = read(derBytes, params.start);
+    const kdfOid = read(derBytes, kdf.start);
+    if (oidStr(derBytes, kdfOid.start, kdfOid.end) !== "1.2.840.113549.1.5.12") throw new Error("不支持的私钥派生算法（仅 PBKDF2）。");
+    const kdfParams = read(derBytes, kdfOid.next);
+    const salt = read(derBytes, kdfParams.start);
+    const iter = read(derBytes, salt.next);
+    const iterations = intVal(derBytes, iter.start, iter.end);
+    let hash = "SHA-1"; let keyLen = 0;
+    let cur = iter.next;
+    while (cur < kdfParams.end) {
+      const el = read(derBytes, cur);
+      if (el.tag === 0x02) keyLen = intVal(derBytes, el.start, el.end);
+      if (el.tag === 0x30) { const o = read(derBytes, el.start); const id = oidStr(derBytes, o.start, o.end);
+        hash = ({ "1.3.14.3.2.26": "SHA-1", "2.16.840.1.101.3.4.2.1": "SHA-256", "2.16.840.1.101.3.4.2.2": "SHA-384", "2.16.840.1.101.3.4.2.3": "SHA-512", "1.2.840.113549.2.7": "SHA-1", "1.2.840.113549.2.9": "SHA-256", "1.2.840.113549.2.10": "SHA-384", "1.2.840.113549.2.11": "SHA-512" } as any)[id] || ""; if (!hash) throw new Error("不支持的 PBKDF2 哈希。"); }
+      cur = el.next;
+    }
+    const enc = read(derBytes, kdf.next);
+    const encOid = read(derBytes, enc.start);
+    const encId = oidStr(derBytes, encOid.start, encOid.end);
+    const bits = ({ "2.16.840.1.101.3.4.1.2": 128, "2.16.840.1.101.3.4.1.22": 192, "2.16.840.1.101.3.4.1.42": 256 } as any)[encId];
+    if (!bits) throw new Error("不支持的私钥加密方式（仅 AES-CBC）。");
+    const iv = read(derBytes, encOid.next);
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt: derBytes.slice(salt.start, salt.end) as BufferSource, iterations, hash },
+      base, { name: "AES-CBC", length: keyLen ? keyLen * 8 : bits }, false, ["decrypt"]);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv: derBytes.slice(iv.start, iv.end) as BufferSource }, key, derBytes.slice(data.start, data.end) as BufferSource));
+    let b64 = ""; for (const byte of plain) b64 += String.fromCharCode(byte);
+    const body = btoa(b64).replace(/(.{64})/g, "$1\n");
+    return "-----BEGIN PRIVATE KEY-----\n" + body + "\n-----END PRIVATE KEY-----";
+  } catch (e) {
+    if (e instanceof Error && /不支持|请填写|不是/.test(e.message)) throw e;
+    throw new Error("私钥口令不正确或加密私钥已损坏。");
+  }
+}
+
 /**
  * 每账号固定一个「客户端画像」：不同账号用不同 OCI SDK 的 User-Agent，
  * 避免多账号请求头完全一致、一看就是同一工具批量发的。同一账号保持不变（真人也固定用一个客户端）。
@@ -1227,7 +1289,11 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       const b = await req.json() as any;
       const name = String(b.name || "").trim();
       const region = String(b.region || "").trim();
-      const privateKey = String(b.privateKey || "").trim();
+      let privateKey = String(b.privateKey || "").trim();
+      if (/BEGIN ENCRYPTED PRIVATE KEY/.test(privateKey)) {
+        try { privateKey = await decryptEncryptedPkcs8(privateKey, String(b.passphrase || "")); }
+        catch (e) { return fjson({ error: e instanceof Error ? e.message : "加密私钥解密失败。" }, 400); }
+      }
       if (!name || !b.tenancyOCID || !b.userOCID || !b.fingerprint || !/^[a-z0-9-]+$/.test(region) || !privateKey.includes("-----BEGIN"))
         return fjson({ error: "账号名称、OCI OCID、Fingerprint、Region、Compartment 和 PEM 私钥必须完整填写" }, 400);
       try { await crypto.subtle.importKey("pkcs8", pkcs8(privateKey) as unknown as BufferSource, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]); }
@@ -1262,7 +1328,12 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),tenancy_ocid=COALESCE(?,tenancy_ocid),user_ocid=COALESCE(?,user_ocid),fingerprint=COALESCE(?,fingerprint),updated_at=? WHERE id=?")
           .bind(b.name || null, b.region || null, b.compartmentOCID || null, b.tenancyOCID || null, b.userOCID || null, b.fingerprint || null, nowSec(), id).run();
         if (b.privateKey) {
-          const x = await seal(env, String(b.privateKey));
+          let pk = String(b.privateKey);
+          if (/BEGIN ENCRYPTED PRIVATE KEY/.test(pk)) {
+            try { pk = await decryptEncryptedPkcs8(pk, String(b.passphrase || "")); }
+            catch (e) { return fjson({ error: e instanceof Error ? e.message : "加密私钥解密失败。" }, 400); }
+          }
+          const x = await seal(env, pk);
           await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?")
             .bind(x.ciphertext, x.iv, nowSec(), id).run();
         }

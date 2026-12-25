@@ -351,3 +351,12 @@ label.f .req{color:var(--err);font-style:normal}
 
 
 .drag-handle{cursor:grab;color:var(--muted);user-select:none}
+
+.dlg.account{width:min(760px,100%);border-radius:18px}
+.dlg.account .bd{padding:18px 22px}
+.dlg.account header{padding:16px 22px 6px}
+.dlg.account footer{padding:12px 22px 16px}
+label.f.import-box{background:color-mix(in srgb,var(--brand) 7%,transparent);border:1.5px dashed color-mix(in srgb,var(--brand) 45%,transparent);border-radius:12px;padding:12px 14px 8px}
+label.f.import-box>span{color:var(--brand);font-weight:600;font-size:13px}
+label.f.import-box textarea{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;min-height:92px;background:var(--panel)}
+.dlg.account textarea{min-height:96px}

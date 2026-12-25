@@ -144,7 +144,7 @@ export function formDialog(title, fields, { submit = "确定", size = "", extra,
       }
       else el = h("input", { type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "", autocomplete: f.autocomplete || "off", step: f.step, min: f.min, max: f.max, inputmode: f.inputmode, maxlength: f.maxlength });
       inputs[f.name] = el;
-      return h("label", { class: "f " + (f.full || f.type === "textarea" ? "full" : "") },
+      return h("label", { class: "f " + (f.full || f.type === "textarea" ? "full " : "") + (f.cls || "") },
         f.type === "checkbox" ? h("div", { class: "check-row" }, el, h("span", null, f.label)) : h("span", null, f.label, f.required ? h("i", { class: "req" }, " *") : null),
         f.type === "checkbox" ? null : el, f.hint ? h("span", { class: "small" }, f.hint) : null);
     });

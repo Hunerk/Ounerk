@@ -230,15 +230,17 @@ function accountForm(edit) {
     const next = preferred || (r ? "OCI-" + regionLabel(r) : "OCI账号");
     inputs.name.value = next; lastAutoName = next;
   };
+  const regionOptions = Object.entries(REGION_CITY).map(([id, city]) => [id, id + " · " + city]);
+  if (edit?.region && !REGION_CITY[edit.region]) regionOptions.unshift([edit.region, edit.region]);
   const f = [
-    { name: "importText", label: "智能导入 config / 控制台片段 / 私钥（直接粘贴）", type: "textarea", value: "", placeholder: "直接粘贴 OCI config、控制台配置片段、JSON 或包含 PEM 私钥的完整文本；也可选择 config + PEM 文件", full: true },
-    { name: "name", label: "账号名称", value: edit?.name, required: true, placeholder: "如 OCI-圣何塞" },
-    { name: "region", label: "Region", value: edit?.region, required: true, placeholder: "如 us-sanjose-1", hint: "账号所在区域；IAM 写操作会自动走租户主区域" },
+    { name: "importText", label: "✦ 智能导入 config 文件 / 控制台片段 / 含私钥的整段文本", type: "textarea", value: "", cls: "import-box", hint: "支持 key=value 或 XML 片段，含 PEM 会自动填入私钥", placeholder: "[DEFAULT]\nuser=ocid1.user.oc1..xxxx\nfingerprint=aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99\nkey_file=/Users/me/.oci/oci_api_key.pem\ntenancy=ocid1.tenancy.oc1..xxxx", full: true },
+    { name: "name", label: "配置名称", value: edit?.name, required: true, placeholder: "例如：新加坡主账号" },
+    { name: "region", label: "区域", type: "select", options: regionOptions, value: edit?.region || "ap-singapore-1", required: true, hint: "来自 OCI 官方 SDK 的全部区域；可输入关键字筛选" },
     { name: "tenancyOCID", label: "Tenancy OCID", value: edit?.tenancy_ocid, required: !edit, full: true, placeholder: "ocid1.tenancy.oc1..aaaa" },
     { name: "userOCID", label: "User OCID", value: edit?.user_ocid, required: !edit, full: true, placeholder: "ocid1.user.oc1..aaaa" },
-    { name: "fingerprint", label: "API Key Fingerprint", value: edit?.fingerprint, required: !edit, full: true, placeholder: "aa:bb:cc:…" },
-    { name: "compartmentOCID", label: "Compartment OCID（可选）", value: edit?.compartment_ocid, full: true, placeholder: "ocid1.compartment.oc1..aaaa", hint: "留空 = Tenancy 根区间" },
-    { name: "privateKey", label: edit ? "私钥 PEM（留空则不修改）" : "API 私钥 PEM", type: "textarea", required: !edit, placeholder: "-----BEGIN RSA PRIVATE KEY----- 或 -----BEGIN PRIVATE KEY-----", full: true }
+    { name: "fingerprint", label: "Fingerprint", value: edit?.fingerprint, required: !edit, placeholder: "aa:bb:cc:…" },
+    { name: "compartmentOCID", label: "Compartment OCID", value: edit?.compartment_ocid, placeholder: "可选", hint: "留空则使用根 compartment（= tenancy）" },
+    { name: "privateKey", label: edit ? "API 私钥（PEM，留空则不修改）" : "API 私钥（PEM）", type: "textarea", required: !edit, placeholder: "-----BEGIN PRIVATE KEY-----", hint: "可从上面的导入框自动识别，也可以粘贴 / 选择文件；私钥加密后存入 D1", full: true }
   ];
   const parseImport = (raw, inputs) => {
     const text = String(raw || "").replace(/^\uFEFF/, "").replace(/\r/g, "");
@@ -286,8 +288,9 @@ function accountForm(edit) {
     if (values.keyfile && !inputs.privateKey.value.trim()) throw new Error("识别到 key_file 路径，但浏览器无法读取服务器本地路径；请同时选择对应的 .pem 私钥文件。");
     return count;
   };
-  return formDialog(edit ? "编辑账号" : "添加 OCI 账号", f, {
-    size: "wide",
+  const extraVals = {};
+  return formDialog(edit ? "编辑 OCI 配置" : "新增 OCI 配置", f, {
+    size: "account", description: "把 OCI 官方 config 配置整段粘贴进来，会自动识别并填好下面所有字段",
     extra: (inputs) => {
       const source = inputs.importText;
       inputs.region.addEventListener("input", () => autoName(inputs));
@@ -316,11 +319,26 @@ function accountForm(edit) {
         try { const n = parseImport(source.value, inputs); lastImportCount = n; toast("已从所选文件识别并填入 " + n + " 项 OCI 配置", "ok"); }
         catch (e) { fail(e); }
       });
-      return h("div", { class: "full" },
-        h("div", { class: "row", style: "margin:8px 0" }, picker),
-        h("p", { class: "small muted" }, "粘贴或输入时自动识别并填入下方字段，无需点击解析。支持 OCI config、控制台片段、JSON、RSA PKCS#1 / PKCS#8 PEM；私钥仅在浏览器读取后加密保存。"));
+      picker.style.display = "none";
+      const fileBtn = h("button", { type: "button", class: "btn", onclick: () => picker.click() }, "⤒ 选择私钥 / config 文件");
+      const passEl = h("input", { type: "password", placeholder: "私钥口令（可留空）", autocomplete: "off", style: "flex:1;min-width:150px" });
+      const skipEl = h("input", { type: "checkbox" });
+      extraVals.read = () => ({ passphrase: passEl.value, skipTest: skipEl.checked });
+      // 区域筛选框：插到区域下拉上方，输入关键字过滤选项
+      const regionSel = inputs.region;
+      const filter = h("input", { type: "text", placeholder: "筛选区域：如 tokyo / 东京 / ap-", autocomplete: "off", style: "margin-bottom:6px" });
+      filter.addEventListener("input", () => {
+        const q = filter.value.trim().toLowerCase();
+        for (const o of regionSel.options) o.hidden = !!q && !o.textContent.toLowerCase().includes(q);
+        const first = [...regionSel.options].find((o) => !o.hidden);
+        if (first && regionSel.selectedOptions[0]?.hidden) { regionSel.value = first.value; autoName(inputs); }
+      });
+      regionSel.parentElement.insertBefore(filter, regionSel);
+      return h("div", { class: "row", style: "margin-top:4px;align-items:center;gap:10px;flex-wrap:wrap" },
+        fileBtn, picker, passEl,
+        h("label", { class: "row", style: "gap:5px;align-items:center;cursor:pointer" }, skipEl, h("span", null, "跳过连通性校验")));
     }
-  });
+  }).then((v) => v ? { ...v, ...(extraVals.read ? extraVals.read() : {}) } : v);
 }
 
 export async function accounts(box) {
@@ -469,6 +487,7 @@ export async function accounts(box) {
     let created;
     try { created = await api("/api/accounts", "POST", v); }
     catch (e) { toast("账号添加失败：" + (e?.message || String(e)), "err"); return; }
+    if (v.skipTest) { toast("账号已保存（已跳过连通性校验）", "ok"); await load(); await reloadAccounts(); return; }
     try {
       await api("/api/accounts/" + created.id + "/test", "POST");
       toast("账号已保存，OCI 认证校验成功", "ok");
@@ -477,7 +496,7 @@ export async function accounts(box) {
     }
     await load(); await reloadAccounts();
   };
-  const edit = async (r) => { const v = await accountForm(r); if (!v) return; delete v.importText; if (!v.privateKey) delete v.privateKey; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("账号已更新", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
+  const edit = async (r) => { const v = await accountForm(r); if (!v) return; delete v.importText; delete v.skipTest; if (!v.privateKey) delete v.privateKey; if (!v.passphrase) delete v.passphrase; try { await api("/api/accounts/" + r.id, "PATCH", v); toast("账号已更新", "ok"); await load(); await reloadAccounts(); } catch (e) { fail(e); } };
   const clone = async (r) => {
     let regions = [];
     try { regions = ((await api("/api/accounts/" + r.id + "/regions")).items || []).map((x) => x.regionName).filter(Boolean); } catch { /* 忽略，允许手输 */ }
