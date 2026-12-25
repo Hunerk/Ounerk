@@ -331,7 +331,7 @@ async function migrateLegacyAccount(env: FeatureEnv) {
     .bind(id, "默认 OCI 账号", c.tenancyOCID, c.userOCID, c.fingerprint, c.region, c.compartmentOCID, encrypted.ciphertext, encrypted.iv, "unknown", now, now).run();
 }
 async function accountRows(env: FeatureEnv) {
-  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,(SELECT pb.proxy_id FROM proxy_bindings pb WHERE pb.account_id=a.id) AS proxy_id,(SELECT pr.name FROM proxy_bindings pb JOIN proxy_records pr ON pr.id=pb.proxy_id WHERE pb.account_id=a.id) AS proxy_name,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.subscription_plan_number,m.email_address,m.registration_address,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY a.created_at ASC").all();
+  const r = await env.DB.prepare("SELECT a.id,a.name,a.tenancy_ocid,a.user_ocid,a.fingerprint,a.region,a.compartment_ocid,(SELECT pb.proxy_id FROM proxy_bindings pb WHERE pb.account_id=a.id) AS proxy_id,(SELECT pr.name FROM proxy_bindings pb JOIN proxy_records pr ON pr.id=pb.proxy_id WHERE pb.account_id=a.id) AS proxy_name,a.plan_type,a.status,a.last_error,a.last_checked_at,a.created_at,a.updated_at,m.account_type,m.plan_raw,m.time_start AS plan_time_start,m.upgrade_state,m.home_region,m.subscription_plan_number,m.email_address,m.registration_address,m.checked_at AS plan_checked_at FROM oci_accounts a LEFT JOIN oci_account_meta m ON m.account_id=a.id ORDER BY (a.sort_order IS NULL), a.sort_order ASC, a.created_at ASC").all();
   return r.results || [];
 }
 export async function listAll(c: AccountConfig, path: string, service = "iaas") {
@@ -1217,6 +1217,12 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
     }
     if (u.pathname === "/api/accounts" && req.method === "GET") { await migrateLegacyAccount(env); return fjson({ items: await accountRows(env) }); }
+    if (u.pathname === "/api/accounts/order" && req.method === "POST") {
+      const b = await req.json() as any;
+      const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+      for (let i = 0; i < ids.length; i++) await env.DB.prepare("UPDATE oci_accounts SET sort_order=? WHERE id=?").bind(i, ids[i]).run();
+      return fjson({ ok: true });
+    }
     if (u.pathname === "/api/accounts" && req.method === "POST") {
       const b = await req.json() as any;
       const name = String(b.name || "").trim();

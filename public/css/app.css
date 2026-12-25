@@ -351,3 +351,5 @@ label.f .req{color:var(--err);font-style:normal}
 
 .dash-half>.card>.row{flex-wrap:nowrap}
 .dash-half>.card b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.drag-handle{cursor:grab;color:var(--muted);user-select:none}

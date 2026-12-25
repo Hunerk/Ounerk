@@ -142,11 +142,10 @@ export async function dashboard(box) {
   const renderTraffic = () => {
     const t = dashCache.traffic;
     if (!t) { mount(trafficBox, h("div", { class: "card" },
-      h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("span", { class: "badge", style: "visibility:hidden" }, "0.0%")),
+      h("div", { class: "row sp" }, h("b", null, "本月出站流量（" + cur.name + "）"), h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")),
       h("div", { class: "progress", style: "visibility:hidden" }, h("i", { style: "width:0" })),
-      h("div", { class: "row sp small muted", style: "margin-top:6px;min-height:40px;align-items:flex-start" }, h("span", null, "尚未查询，点「查询」获取本月流量。"), h("span", null, "")),
-      h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/traffic" }, "流量统计 →"),
-        h("span", { class: "small muted" }, "尚未查询 ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询"))))); return; }
+      h("div", { class: "small muted", style: "margin-top:6px;min-height:40px" }, "尚未查询，点「查询」获取本月流量。"),
+      h("div", { style: "margin-top:8px;min-height:28px" }, h("a", { href: "#/traffic" }, "流量统计 →")))); return; }
     const used = t.used || 0, FREE = 10e12, pct = Math.min(100, (used / FREE) * 100);
     const tone = pct >= 90 ? "err" : pct >= 70 ? "warn" : "ok";
     mount(trafficBox, h("div", { class: "card" },
@@ -160,15 +159,14 @@ export async function dashboard(box) {
     const cst = dashCache.cost;
     const money = (v) => (cst?.currency ? cst.currency + " " : "") + Number(v || 0).toFixed(2);
     if (!cst) { mount(costBox, h("div", { class: "card" },
-      h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("span", { class: "badge", style: "visibility:hidden" }, "0.0%")),
+      h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")),
       h("div", { class: "progress", style: "visibility:hidden" }, h("i", { style: "width:0" })),
-      h("div", { class: "row sp small muted", style: "margin-top:6px;min-height:40px;align-items:flex-start" }, h("span", null, "尚未查询，点「查询」获取本月费用。"), h("span", null, "")),
-      h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →"),
-        h("span", { class: "small muted" }, "尚未查询 ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询"))))); return; }
+      h("div", { class: "small muted", style: "margin-top:6px;min-height:40px" }, "尚未查询，点「查询」获取本月费用。"),
+      h("div", { style: "margin-top:8px;min-height:28px" }, h("a", { href: "#/cost" }, "费用分析 →")))); return; }
     mount(costBox, h("div", { class: "card" },
       h("div", { class: "row sp" }, h("b", null, "本月费用（" + cur.name + "）"), h("span", { class: "badge " + (cst.total > 0 ? "warn" : "ok") }, cst.count ? money(cst.total) : "无记录")),
       h("div", { class: "progress", style: "visibility:hidden" }, h("i", { style: "width:0" })),
-      h("div", { class: "row sp small muted", style: "margin-top:6px;min-height:40px;align-items:flex-start" }, h("span", null, cst.count ? ("最高项：" + (cst.topLabel || "-") + " " + money(cst.topAmount) + " · 共 " + cst.count + " 项") : "本月暂无费用记录（Free Tier 常见）。"), h("span", null, "")),
+      h("div", { class: "small muted", style: "margin-top:6px;min-height:40px" }, cst.count ? ("最高项：" + (cst.topLabel || "-") + " " + money(cst.topAmount) + " · 共 " + cst.count + " 项") : "本月暂无费用记录（Free Tier 常见）。"),
       h("div", { class: "row sp", style: "margin-top:8px" }, h("a", { href: "#/cost" }, "费用分析 →"),
         h("span", { class: "small muted" }, "上次查询 " + fmtTime(cst.at) + " ", h("button", { class: "btn sm", onclick: act(queryDash) }, "查询")))));
   };
@@ -322,7 +320,7 @@ export async function accounts(box) {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
     mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份")),
       table([
-        { title: "名称", render: (r) => h("span", null, h("b", null, r.name), r.proxy_id ? h("div", { class: "small muted" }, "代理：" + (r.proxy_name || "已绑定")) : null) }, { title: "活跃/区域", render: (r) => {
+        { title: "名称", render: (r) => h("span", null, h("span", { class: "drag-handle", title: "拖动排序" }, "⠿ "), h("b", null, r.name), r.proxy_id ? h("div", { class: "small muted" }, "代理：" + (r.proxy_name || "已绑定")) : null) }, { title: "活跃/区域", render: (r) => {
           const d = daysSince(r.plan_time_start);
           const firstLine = d !== null ? "已开通 " + d + " 天" : "";
           const secondLine = regionLabel(r.home_region) || regionLabel(r.region);
@@ -389,6 +387,22 @@ export async function accounts(box) {
         { title: "快速开机", render: (r) => h("button", { class: "btn sm pri", onclick: () => directBootDialog(r, load) }, "快速开机") },
         { title: "Tenancy", render: (r) => copyable(r.tenancy_ocid, short(r.tenancy_ocid)) }
       ], items, { empty: "还没有 OCI 账号。点击「添加」，填写租户 OCID、用户 OCID、指纹、Region 与私钥。" }));
+    const rows = [...box.querySelectorAll("tbody tr")];
+    let dragIdx = null;
+    rows.forEach((tr, i) => {
+      tr.draggable = true;
+      tr.addEventListener("dragstart", () => { dragIdx = i; tr.style.opacity = ".45"; });
+      tr.addEventListener("dragend", () => { tr.style.opacity = ""; });
+      tr.addEventListener("dragover", (e) => e.preventDefault());
+      tr.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        if (dragIdx === null || dragIdx === i) return;
+        const ids = items.map((x) => x.id);
+        const [moved] = ids.splice(dragIdx, 1); ids.splice(i, 0, moved);
+        try { await api("/api/accounts/order", "POST", { ids }); toast("顺序已保存", "ok"); } catch (err) { fail(err); }
+        await load(); await reloadAccounts();
+      });
+    });
   };
 
 
