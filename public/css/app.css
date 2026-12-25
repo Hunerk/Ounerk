@@ -349,5 +349,8 @@ label.f .req{color:var(--err);font-style:normal}
 .term .xterm-viewport{scrollbar-width:none;overscroll-behavior:contain}.term .xterm-viewport::-webkit-scrollbar{display:none}
 
 .dash-card{display:flex;flex-direction:column;height:100%;box-sizing:border-box}
-.dash-card>.row{min-height:28px;align-items:center}
+.dash-card>.row{min-height:28px;align-items:center;flex-wrap:nowrap}
+.dash-card b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dash-card>.row:nth-child(3){min-height:46px;align-items:flex-start}
+.dash-card>.row:nth-child(3) span{white-space:normal}
 .dash-card>.progress{flex:none}
