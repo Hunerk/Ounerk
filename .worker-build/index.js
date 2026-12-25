@@ -25093,7 +25093,7 @@ function accountForm(edit) {
 export async function accounts(box) {
   const load = async () => {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
-    mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD")),
+    mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD"), h("button", { class: "btn", onclick: act(exportBackup) }, "\u5BFC\u51FA\u8D26\u53F7")),
       table([
         { title: "\u540D\u79F0/\u6392\u5E8F", render: (r) => h("span", null, h("span", { class: "drag-handle", title: "\u62D6\u52A8\u6392\u5E8F" }, "\u283F "), h("b", null, r.name), r.proxy_id ? h("div", { class: "small muted" }, "\u4EE3\u7406\uFF1A" + (r.proxy_name || "\u5DF2\u7ED1\u5B9A")) : null) }, { title: "\u6D3B\u8DC3/\u533A\u57DF", render: (r) => {
           const d = daysSince(r.plan_time_start);
@@ -25256,6 +25256,15 @@ export async function accounts(box) {
     const d = await api("/api/accounts/" + r.id + "/compartments");
     const list = [{ id: r.tenancy_ocid, name: "\uFF08\u6839\u533A\u95F4 / Tenancy\uFF09" }, ...(d.items || []).filter((c) => c.lifecycleState === "ACTIVE")];
     await formDialog("\u9009\u62E9\u9ED8\u8BA4\u533A\u95F4", [{ name: "compartmentOCID", label: "\u533A\u95F4\uFF08Compartment\uFF09", type: "select", full: true, options: list.map((c) => [c.id, c.name + " \u2014 " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "\u4FDD\u5B58", onSubmit: async (v) => { await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("\u5DF2\u66F4\u65B0", "ok"); load(); } });
+  };
+  const exportBackup = async () => {
+    if (!await confirmBox("\u5BFC\u51FA\u8D26\u53F7\u5907\u4EFD\uFF1F\u6587\u4EF6\u5305\u542B\u5168\u90E8\u8D26\u53F7\u4E0E\u52A0\u5BC6\u540E\u7684\u79C1\u94A5\u3002", { danger: false, label: "\u5BFC\u51FA", hint: "\u6062\u590D\u65F6\u9700\u4F7F\u7528\u4E0E\u5F53\u524D\u90E8\u7F72\u76F8\u540C\u7684 KEY_ENCRYPTION_SECRET\uFF0C\u5426\u5219\u79C1\u94A5\u65E0\u6CD5\u89E3\u5BC6\u3002\u8BF7\u59A5\u5584\u4FDD\u7BA1\u5BFC\u51FA\u6587\u4EF6\u3002" })) return;
+    const d = await api("/api/backup/export");
+    const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
+    const a = h("a", { href: URL.createObjectURL(blob), download: "ounerk-backup-" + new Date().toISOString().slice(0, 10) + ".json" });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast("\u5907\u4EFD\u5DF2\u5BFC\u51FA\uFF08\u8D26\u53F7 " + (d.accounts?.length || 0) + " \u4E2A\uFF09", "ok");
   };
   const importBackup = async () => {
     const i = h("input", { type: "file", accept: ".json" });
