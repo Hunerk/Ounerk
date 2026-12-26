@@ -23084,20 +23084,18 @@ async function handleOciFeatures(req, env) {
       return fjson({ items: r.results || [] });
     }
     if (u.pathname === "/api/backup/export" && req.method === "GET") {
-      const [accounts, system, rules, monitors, tasks, logs, auditRows, proxies, proxyBindings, clientProfiles, accountMeta] = await Promise.all([
+      const [accounts, system, rules, monitors, tasks, proxies, proxyBindings, clientProfiles, accountMeta] = await Promise.all([
         env.DB.prepare("SELECT * FROM oci_accounts").all(),
         env.DB.prepare("SELECT * FROM system_secrets").all(),
         env.DB.prepare("SELECT * FROM monitoring_rules").all(),
         env.DB.prepare("SELECT * FROM domain_monitors").all(),
         env.DB.prepare("SELECT * FROM tasks").all(),
-        env.DB.prepare("SELECT * FROM task_logs ORDER BY id DESC LIMIT 1000").all(),
-        env.DB.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 2000").all(),
         env.DB.prepare("SELECT * FROM proxy_records").all(),
         env.DB.prepare("SELECT * FROM proxy_bindings").all(),
         env.DB.prepare("SELECT * FROM client_profiles").all(),
         env.DB.prepare("SELECT * FROM oci_account_meta").all()
       ]);
-      return fjson({ format: "ounerk-backup-v1", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], taskLogs: logs.results || [], auditLogs: auditRows.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [] });
+      return fjson({ format: "ounerk-backup-v1", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [] });
     }
     if (u.pathname === "/api/backup/import" && req.method === "POST") {
       const b = await req.json();
