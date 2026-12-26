@@ -22188,7 +22188,7 @@ async function handleOciFeatures(req, env) {
       }
       if (!action && req.method === "PATCH") {
         const b = await req.json();
-        await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),tenancy_ocid=COALESCE(?,tenancy_ocid),user_ocid=COALESCE(?,user_ocid),fingerprint=COALESCE(?,fingerprint),updated_at=? WHERE id=?").bind(b.name || null, b.region || null, b.compartmentOCID || null, b.tenancyOCID || null, b.userOCID || null, b.fingerprint || null, nowSec(), id).run();
+        let sealedKey = null;
         if (b.privateKey) {
           let pk = String(b.privateKey);
           if (/BEGIN ENCRYPTED PRIVATE KEY/.test(pk)) {
@@ -22198,8 +22198,16 @@ async function handleOciFeatures(req, env) {
               return fjson({ error: e instanceof Error ? e.message : "\u52A0\u5BC6\u79C1\u94A5\u89E3\u5BC6\u5931\u8D25\u3002" }, 400);
             }
           }
-          const x = await seal(env, pk);
-          await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?").bind(x.ciphertext, x.iv, nowSec(), id).run();
+          try {
+            await crypto.subtle.importKey("pkcs8", pkcs8(pk), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+          } catch (e) {
+            return fjson({ error: e instanceof Error ? e.message : "RSA \u79C1\u94A5\u89E3\u6790\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5 PEM \u683C\u5F0F\u53CA\u5BC6\u94A5\u5B8C\u6574\u6027\u3002" }, 400);
+          }
+          sealedKey = await seal(env, pk);
+        }
+        await env.DB.prepare("UPDATE oci_accounts SET name=COALESCE(?,name),region=COALESCE(?,region),compartment_ocid=COALESCE(?,compartment_ocid),tenancy_ocid=COALESCE(?,tenancy_ocid),user_ocid=COALESCE(?,user_ocid),fingerprint=COALESCE(?,fingerprint),updated_at=? WHERE id=?").bind(b.name || null, b.region || null, b.compartmentOCID || null, b.tenancyOCID || null, b.userOCID || null, b.fingerprint || null, nowSec(), id).run();
+        if (sealedKey) {
+          await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?").bind(sealedKey.ciphertext, sealedKey.iv, nowSec(), id).run();
         }
         const proxyErr = await applyAccountProxy(env, id, b);
         if (proxyErr) return fjson(proxyErr, 400);
@@ -23076,23 +23084,27 @@ async function handleOciFeatures(req, env) {
       return fjson({ items: r.results || [] });
     }
     if (u.pathname === "/api/backup/export" && req.method === "GET") {
-      const [accounts, system, rules, monitors, tasks, logs, auditRows] = await Promise.all([
+      const [accounts, system, rules, monitors, tasks, logs, auditRows, proxies, proxyBindings, clientProfiles, accountMeta] = await Promise.all([
         env.DB.prepare("SELECT * FROM oci_accounts").all(),
         env.DB.prepare("SELECT * FROM system_secrets").all(),
         env.DB.prepare("SELECT * FROM monitoring_rules").all(),
         env.DB.prepare("SELECT * FROM domain_monitors").all(),
         env.DB.prepare("SELECT * FROM tasks").all(),
         env.DB.prepare("SELECT * FROM task_logs ORDER BY id DESC LIMIT 1000").all(),
-        env.DB.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 2000").all()
+        env.DB.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 2000").all(),
+        env.DB.prepare("SELECT * FROM proxy_records").all(),
+        env.DB.prepare("SELECT * FROM proxy_bindings").all(),
+        env.DB.prepare("SELECT * FROM client_profiles").all(),
+        env.DB.prepare("SELECT * FROM oci_account_meta").all()
       ]);
-      return fjson({ format: "ounerk-backup-v1", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], taskLogs: logs.results || [], auditLogs: auditRows.results || [] });
+      return fjson({ format: "ounerk-backup-v1", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], taskLogs: logs.results || [], auditLogs: auditRows.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [] });
     }
     if (u.pathname === "/api/backup/import" && req.method === "POST") {
       const b = await req.json();
       if (b.format !== "ounerk-backup-v1" || !Array.isArray(b.accounts) || !Array.isArray(b.systemSecrets)) return fjson({ error: "\u5907\u4EFD\u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E" }, 400);
       for (const x of b.accounts) {
         if (!x.id || !x.private_key_ciphertext || !x.private_key_iv) continue;
-        await env.DB.prepare("INSERT OR REPLACE INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(x.id, x.name, x.tenancy_ocid, x.user_ocid, x.fingerprint, x.region, x.compartment_ocid, x.private_key_ciphertext, x.private_key_iv, x.status || "unknown", x.created_at || nowSec(), nowSec()).run();
+        await env.DB.prepare("INSERT OR REPLACE INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,passphrase_ciphertext,passphrase_iv,proxy_url,plan_type,regions_json,tenant_meta_json,status,last_error,last_checked_at,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(x.id, x.name, x.tenancy_ocid, x.user_ocid, x.fingerprint, x.region, x.compartment_ocid, x.private_key_ciphertext, x.private_key_iv, x.passphrase_ciphertext || null, x.passphrase_iv || null, x.proxy_url || null, x.plan_type || null, x.regions_json || null, x.tenant_meta_json || null, x.status || "unknown", x.last_error || null, x.last_checked_at || null, x.sort_order ?? null, x.created_at || nowSec(), nowSec()).run();
       }
       for (const x of b.systemSecrets) if (x.key && x.ciphertext && x.iv)
         await env.DB.prepare("INSERT OR REPLACE INTO system_secrets(key,ciphertext,iv,updated_at) VALUES(?,?,?,?)").bind(x.key, x.ciphertext, x.iv, nowSec()).run();
@@ -23106,6 +23118,14 @@ async function handleOciFeatures(req, env) {
         await env.DB.prepare("INSERT OR IGNORE INTO task_logs(id,task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?,?)").bind(x.id, x.task_id, x.account_id, x.level, x.message, x.detail, x.created_at || nowSec()).run();
       for (const x of b.auditLogs || []) if (x.action)
         await env.DB.prepare("INSERT OR IGNORE INTO audit_logs(id,action,resource_id,detail,created_at) VALUES(?,?,?,?,?)").bind(x.id, x.action, x.resource_id, x.detail, x.created_at || nowSec()).run();
+      for (const x of b.proxies || []) if (x.id && x.host)
+        await env.DB.prepare("INSERT OR REPLACE INTO proxy_records(id,name,type,host,port,username,password_enc,available_status,force_proxy,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(x.id, x.name || null, x.type || "SOCKS5", x.host, x.port, x.username || null, x.password_enc || null, x.available_status ?? 1, x.force_proxy ?? 0, x.created_at || nowSec(), nowSec()).run();
+      for (const x of b.proxyBindings || []) if (x.account_id && x.proxy_id)
+        await env.DB.prepare("INSERT OR REPLACE INTO proxy_bindings(account_id,proxy_id) VALUES(?,?)").bind(x.account_id, x.proxy_id).run();
+      for (const x of b.clientProfiles || []) if (x.account_id && x.profile_idx != null)
+        await env.DB.prepare("INSERT OR REPLACE INTO client_profiles(account_id,profile_idx) VALUES(?,?)").bind(x.account_id, x.profile_idx).run();
+      for (const x of b.accountMeta || []) if (x.account_id)
+        await env.DB.prepare("INSERT OR REPLACE INTO oci_account_meta(account_id,account_type,plan_raw,time_start,upgrade_state,home_region,subscription_plan_number,email_address,registration_address,checked_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(x.account_id, x.account_type || null, x.plan_raw || null, x.time_start || null, x.upgrade_state || null, x.home_region || null, x.subscription_plan_number || null, x.email_address || null, x.registration_address || null, x.checked_at || nowSec()).run();
       await audit(env, "BACKUP_IMPORT", null, { accounts: b.accounts.length, secrets: b.systemSecrets.length });
       return fjson({ ok: true, importedAccounts: b.accounts.length });
     }
