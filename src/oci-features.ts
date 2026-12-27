@@ -2167,7 +2167,7 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       return fjson({ items: r.results || [] });
     }
     if (u.pathname === "/api/backup/export" && req.method === "GET") {
-      const [accounts, system, rules, monitors, tasks, proxies, proxyBindings, clientProfiles, accountMeta] = await Promise.all([
+      const [accounts, system, rules, monitors, tasks, proxies, proxyBindings, clientProfiles, accountMeta, sshConnections] = await Promise.all([
         env.DB.prepare("SELECT * FROM oci_accounts").all(),
         env.DB.prepare("SELECT * FROM system_secrets").all(),
         env.DB.prepare("SELECT * FROM monitoring_rules").all(),
@@ -2176,9 +2176,10 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         env.DB.prepare("SELECT * FROM proxy_records").all(),
         env.DB.prepare("SELECT * FROM proxy_bindings").all(),
         env.DB.prepare("SELECT * FROM client_profiles").all(),
-        env.DB.prepare("SELECT * FROM oci_account_meta").all()
+        env.DB.prepare("SELECT * FROM oci_account_meta").all(),
+        env.DB.prepare("SELECT * FROM ssh_connections").all()
       ]);
-      return fjson({ format: "ounerk-backup-v1", exportedAt: new Date().toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [] });
+      return fjson({ format: "ounerk-backup-v1", exportedAt: new Date().toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [], sshConnections: sshConnections.results || [] });
     }
     if (u.pathname === "/api/backup/import" && req.method === "POST") {
       const b = await req.json() as any;
@@ -2215,6 +2216,9 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       for (const x of (b.accountMeta || [])) if (x.account_id)
         await env.DB.prepare("INSERT OR REPLACE INTO oci_account_meta(account_id,account_type,plan_raw,time_start,upgrade_state,home_region,subscription_plan_number,email_address,registration_address,checked_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
           .bind(x.account_id,x.account_type || null,x.plan_raw || null,x.time_start || null,x.upgrade_state || null,x.home_region || null,x.subscription_plan_number || null,x.email_address || null,x.registration_address || null,x.checked_at || nowSec()).run();
+      for (const x of (b.sshConnections || [])) if (x.id && x.host)
+        await env.DB.prepare("INSERT OR REPLACE INTO ssh_connections(id,name,host,port,username,auth_type,secret_ciphertext,secret_iv,passphrase_ciphertext,passphrase_iv,host_fingerprint,account_id,instance_id,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.name || x.host,x.host,x.port ?? 22,x.username || "",x.auth_type || "password",x.secret_ciphertext || null,x.secret_iv || null,x.passphrase_ciphertext || null,x.passphrase_iv || null,x.host_fingerprint || null,x.account_id || null,x.instance_id || null,x.sort_order ?? 0,x.created_at || nowSec(),nowSec()).run();
       await audit(env, "BACKUP_IMPORT", null, { accounts: b.accounts.length, secrets: b.systemSecrets.length });
       return fjson({ ok: true, importedAccounts: b.accounts.length });
     }
