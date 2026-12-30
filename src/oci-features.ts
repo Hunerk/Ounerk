@@ -2184,41 +2184,57 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
     if (u.pathname === "/api/backup/import" && req.method === "POST") {
       const b = await req.json() as any;
       if (b.format !== "ounerk-backup-v1" || !Array.isArray(b.accounts) || !Array.isArray(b.systemSecrets)) return fjson({ error: "备份文件格式不正确" }, 400);
+      const arr = (v: any) => Array.isArray(v) ? v : [];
+      const bad = (msg: string) => fjson({ error: "备份校验失败：" + msg + "，未导入任何内容" }, 400);
+      const acctIds = new Set<string>();
       for (const x of b.accounts) {
-        if (!x.id || !x.private_key_ciphertext || !x.private_key_iv) continue;
-        await env.DB.prepare("INSERT OR REPLACE INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,passphrase_ciphertext,passphrase_iv,proxy_url,plan_type,regions_json,tenant_meta_json,status,last_error,last_checked_at,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(x.id,x.name,x.tenancy_ocid,x.user_ocid,x.fingerprint,x.region,x.compartment_ocid,x.private_key_ciphertext,x.private_key_iv,x.passphrase_ciphertext || null,x.passphrase_iv || null,x.proxy_url || null,x.plan_type || null,x.regions_json || null,x.tenant_meta_json || null,x.status || "unknown",x.last_error || null,x.last_checked_at || null,x.sort_order ?? null,x.created_at || nowSec(),nowSec()).run();
+        if (!x.id || !x.name || !x.tenancy_ocid || !x.user_ocid || !x.fingerprint || !x.region || !x.private_key_ciphertext || !x.private_key_iv) return bad("账号缺少必填字段");
+        if (acctIds.has(x.id)) return bad("账号 id 重复");
+        acctIds.add(x.id);
       }
-      for (const x of b.systemSecrets) if (x.key && x.ciphertext && x.iv)
-        await env.DB.prepare("INSERT OR REPLACE INTO system_secrets(key,ciphertext,iv,updated_at) VALUES(?,?,?,?)").bind(x.key,x.ciphertext,x.iv,nowSec()).run();
-      for (const x of (b.monitoringRules || [])) if (x.id && x.account_id)
-        await env.DB.prepare("INSERT OR REPLACE INTO monitoring_rules(id,account_id,rule_type,enabled,threshold,action,settings_json,last_triggered_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-          .bind(x.id,x.account_id,x.rule_type,0,x.threshold,x.action,x.settings_json || "{}",x.last_triggered_at,x.created_at || nowSec(),nowSec()).run();
-      for (const x of (b.domainMonitors || [])) if (x.id && x.domain)
-        await env.DB.prepare("INSERT OR REPLACE INTO domain_monitors(id,domain,enabled,last_checked_at,domain_expiry,certificate_expiry,notified_days_json,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-          .bind(x.id,x.domain,0,x.last_checked_at,x.domain_expiry,x.certificate_expiry,x.notified_days_json || "[]",x.last_error,x.created_at || nowSec(),nowSec()).run();
-      for (const x of (b.tasks || [])) if (x.id && x.account_id && x.payload_json)
-        await env.DB.prepare("INSERT OR REPLACE INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,success_count,attempt_count,interval_sec,next_run_at,locked_until,last_message,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(x.id,x.account_id,x.task_type,x.status === 'running' ? 'paused' : x.status,x.name,x.payload_json,x.target_count,x.success_count,x.attempt_count,x.interval_sec,x.next_run_at,x.status === 'running' ? null : x.locked_until,x.last_message,x.last_error,x.created_at || nowSec(),nowSec()).run();
-      for (const x of (b.taskLogs || [])) if (x.task_id && x.level && x.message)
-        await env.DB.prepare("INSERT OR IGNORE INTO task_logs(id,task_id,account_id,level,message,detail,created_at) VALUES(?,?,?,?,?,?,?)")
-          .bind(x.id,x.task_id,x.account_id,x.level,x.message,x.detail,x.created_at || nowSec()).run();
-      for (const x of (b.auditLogs || [])) if (x.action)
-        await env.DB.prepare("INSERT OR IGNORE INTO audit_logs(id,action,resource_id,detail,created_at) VALUES(?,?,?,?,?)")
-          .bind(x.id,x.action,x.resource_id,x.detail,x.created_at || nowSec()).run();
-      for (const x of (b.proxies || [])) if (x.id && x.host)
-        await env.DB.prepare("INSERT OR REPLACE INTO proxy_records(id,name,type,host,port,username,password_enc,available_status,force_proxy,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(x.id,x.name || null,x.type || "SOCKS5",x.host,x.port,x.username || null,x.password_enc || null,x.available_status ?? 1,x.force_proxy ?? 0,x.created_at || nowSec(),nowSec()).run();
-      for (const x of (b.proxyBindings || [])) if (x.account_id && x.proxy_id)
-        await env.DB.prepare("INSERT OR REPLACE INTO proxy_bindings(account_id,proxy_id) VALUES(?,?)").bind(x.account_id,x.proxy_id).run();
-      for (const x of (b.clientProfiles || [])) if (x.account_id && x.profile_idx != null)
-        await env.DB.prepare("INSERT OR REPLACE INTO client_profiles(account_id,profile_idx) VALUES(?,?)").bind(x.account_id,x.profile_idx).run();
-      for (const x of (b.accountMeta || [])) if (x.account_id)
-        await env.DB.prepare("INSERT OR REPLACE INTO oci_account_meta(account_id,account_type,plan_raw,time_start,upgrade_state,home_region,subscription_plan_number,email_address,registration_address,checked_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-          .bind(x.account_id,x.account_type || null,x.plan_raw || null,x.time_start || null,x.upgrade_state || null,x.home_region || null,x.subscription_plan_number || null,x.email_address || null,x.registration_address || null,x.checked_at || nowSec()).run();
-      for (const x of (b.sshConnections || [])) if (x.id && x.host)
-        await env.DB.prepare("INSERT OR REPLACE INTO ssh_connections(id,name,host,port,username,auth_type,secret_ciphertext,secret_iv,passphrase_ciphertext,passphrase_iv,host_fingerprint,account_id,instance_id,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(x.id,x.name || x.host,x.host,x.port ?? 22,x.username || "",x.auth_type || "password",x.secret_ciphertext || null,x.secret_iv || null,x.passphrase_ciphertext || null,x.passphrase_iv || null,x.host_fingerprint || null,x.account_id || null,x.instance_id || null,x.sort_order ?? 0,x.created_at || nowSec(),nowSec()).run();
+      const existing = await env.DB.prepare("SELECT id FROM oci_accounts").all<any>();
+      for (const r of (existing.results || [])) acctIds.add(r.id);
+      const proxyIds = new Set<string>();
+      for (const x of arr(b.proxies)) { if (!x.id || !x.host || x.port == null) return bad("代理缺少必填字段"); proxyIds.add(x.id); }
+      const existingProxies = await env.DB.prepare("SELECT id FROM proxy_records").all<any>();
+      for (const r of (existingProxies.results || [])) proxyIds.add(r.id);
+      for (const x of b.systemSecrets) if (!x.key || !x.ciphertext || !x.iv) return bad("系统密钥缺少必填字段");
+      for (const x of arr(b.monitoringRules)) if (!x.id || !acctIds.has(x.account_id) || !x.rule_type) return bad("监控规则引用了不存在的账号");
+      for (const x of arr(b.domainMonitors)) if (!x.id || !x.domain) return bad("域名监控缺少必填字段");
+      for (const x of arr(b.tasks)) if (!x.id || !acctIds.has(x.account_id) || !x.task_type || !x.name || !x.payload_json) return bad("任务引用了不存在的账号或缺少必填字段");
+      for (const x of arr(b.proxyBindings)) if (!acctIds.has(x.account_id) || !proxyIds.has(x.proxy_id)) return bad("代理绑定引用了不存在的账号或代理");
+      for (const x of arr(b.clientProfiles)) if (!acctIds.has(x.account_id) || x.profile_idx == null) return bad("客户端画像引用了不存在的账号");
+      for (const x of arr(b.accountMeta)) if (!acctIds.has(x.account_id)) return bad("套餐信息引用了不存在的账号");
+      for (const x of arr(b.sshConnections)) if (!x.id || !x.host) return bad("SSH 连接缺少必填字段");
+      const stmts: any[] = [];
+      for (const x of b.accounts)
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO oci_accounts(id,name,tenancy_ocid,user_ocid,fingerprint,region,compartment_ocid,private_key_ciphertext,private_key_iv,passphrase_ciphertext,passphrase_iv,proxy_url,plan_type,regions_json,tenant_meta_json,status,last_error,last_checked_at,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.name,x.tenancy_ocid,x.user_ocid,x.fingerprint,x.region,x.compartment_ocid,x.private_key_ciphertext,x.private_key_iv,x.passphrase_ciphertext || null,x.passphrase_iv || null,x.proxy_url || null,x.plan_type || null,x.regions_json || null,x.tenant_meta_json || null,x.status || "unknown",x.last_error || null,x.last_checked_at || null,x.sort_order ?? null,x.created_at || nowSec(),nowSec()));
+      for (const x of b.systemSecrets)
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO system_secrets(key,ciphertext,iv,updated_at) VALUES(?,?,?,?)").bind(x.key,x.ciphertext,x.iv,nowSec()));
+      for (const x of arr(b.monitoringRules))
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO monitoring_rules(id,account_id,rule_type,enabled,threshold,action,settings_json,last_triggered_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.account_id,x.rule_type,0,x.threshold,x.action,x.settings_json || "{}",x.last_triggered_at,x.created_at || nowSec(),nowSec()));
+      for (const x of arr(b.domainMonitors))
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO domain_monitors(id,domain,enabled,last_checked_at,domain_expiry,certificate_expiry,notified_days_json,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.domain,0,x.last_checked_at,x.domain_expiry,x.certificate_expiry,x.notified_days_json || "[]",x.last_error,x.created_at || nowSec(),nowSec()));
+      for (const x of arr(b.tasks))
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO tasks(id,account_id,task_type,status,name,payload_json,target_count,success_count,attempt_count,interval_sec,next_run_at,locked_until,last_message,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.account_id,x.task_type,x.status === 'running' ? 'paused' : x.status,x.name,x.payload_json,x.target_count,x.success_count,x.attempt_count,x.interval_sec,x.next_run_at,x.status === 'running' ? null : x.locked_until,x.last_message,x.last_error,x.created_at || nowSec(),nowSec()));
+      for (const x of arr(b.proxies))
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO proxy_records(id,name,type,host,port,username,password_enc,available_status,force_proxy,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.name || null,x.type || "SOCKS5",x.host,x.port,x.username || null,x.password_enc || null,x.available_status ?? 1,x.force_proxy ?? 0,x.created_at || nowSec(),nowSec()));
+      for (const x of arr(b.proxyBindings))
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO proxy_bindings(account_id,proxy_id) VALUES(?,?)").bind(x.account_id,x.proxy_id));
+      for (const x of arr(b.clientProfiles))
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO client_profiles(account_id,profile_idx) VALUES(?,?)").bind(x.account_id,x.profile_idx));
+      for (const x of arr(b.accountMeta))
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO oci_account_meta(account_id,account_type,plan_raw,time_start,upgrade_state,home_region,subscription_plan_number,email_address,registration_address,checked_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.account_id,x.account_type || null,x.plan_raw || null,x.time_start || null,x.upgrade_state || null,x.home_region || null,x.subscription_plan_number || null,x.email_address || null,x.registration_address || null,x.checked_at || nowSec()));
+      for (const x of arr(b.sshConnections))
+        stmts.push(env.DB.prepare("INSERT OR REPLACE INTO ssh_connections(id,name,host,port,username,auth_type,secret_ciphertext,secret_iv,passphrase_ciphertext,passphrase_iv,host_fingerprint,account_id,instance_id,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(x.id,x.name || x.host,x.host,x.port ?? 22,x.username || "",x.auth_type || "password",x.secret_ciphertext || null,x.secret_iv || null,x.passphrase_ciphertext || null,x.passphrase_iv || null,x.host_fingerprint || null,acctIds.has(x.account_id) ? x.account_id : null,x.instance_id || null,x.sort_order ?? 0,x.created_at || nowSec(),nowSec()));
+      if (stmts.length) await env.DB.batch(stmts);
       await audit(env, "BACKUP_IMPORT", null, { accounts: b.accounts.length, secrets: b.systemSecrets.length });
       return fjson({ ok: true, importedAccounts: b.accounts.length });
     }
