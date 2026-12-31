@@ -21132,6 +21132,20 @@ async function assignClientProfile(env, accountId) {
   }
 }
 __name(assignClientProfile, "assignClientProfile");
+async function testAccount(env, id, c) {
+  const checkedAt = nowSec();
+  try {
+    const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
+    if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
+  } catch (e) {
+    const message = errText(e);
+    await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt, checkedAt, id).run();
+    return { ok: false, error: message };
+  }
+  await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(checkedAt, checkedAt, id).run();
+  return { ok: true };
+}
+__name(testAccount, "testAccount");
 async function readAccount(env, id) {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first();
   if (!r) return null;
@@ -22284,6 +22298,28 @@ async function handleOciFeatures(req, env) {
       await migrateLegacyAccount(env);
       return fjson({ items: await accountRows(env) });
     }
+    if (u.pathname === "/api/accounts/test-all" && req.method === "POST") {
+      await migrateLegacyAccount(env);
+      const rows = (await env.DB.prepare("SELECT id,name FROM oci_accounts ORDER BY (sort_order IS NULL), sort_order ASC, created_at ASC").all()).results || [];
+      const results = [];
+      for (const r of rows) {
+        try {
+          const c = await readAccount(env, r.id);
+          if (!c) {
+            results.push({ id: r.id, name: r.name, ok: false, error: "\u8D26\u53F7\u4E0D\u5B58\u5728" });
+            continue;
+          }
+          const t = await testAccount(env, r.id, c);
+          results.push({ id: r.id, name: r.name, ok: t.ok, error: t.error || null });
+        } catch (e) {
+          const message = errText(e), checkedAt = nowSec();
+          await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt, checkedAt, r.id).run();
+          results.push({ id: r.id, name: r.name, ok: false, error: message });
+        }
+      }
+      await audit(env, "OCI_ACCOUNT_TEST_ALL", null, { total: results.length, valid: results.filter((x) => x.ok).length });
+      return fjson({ total: results.length, validCount: results.filter((x) => x.ok).length, invalidCount: results.filter((x) => !x.ok).length, results });
+    }
     if (u.pathname === "/api/accounts/order" && req.method === "POST") {
       const b = await req.json();
       const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
@@ -22390,22 +22426,9 @@ async function handleOciFeatures(req, env) {
         return fjson({ ok: true, taskId, targetCount: count }, 202);
       }
       if (action === "test" && req.method === "POST") {
-        let x;
-        try {
-          x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
-        } catch (e) {
-          const checkedAt2 = nowSec(), message = errText(e);
-          await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt2, checkedAt2, id).run();
-          return fjson({ error: message }, 502);
-        }
-        if (!x.response.ok) {
-          const checkedAt2 = nowSec(), message = "OCI " + x.response.status + ": " + x.text.slice(0, 500);
-          await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message, checkedAt2, checkedAt2, id).run();
-          return fjson({ error: message }, 502);
-        }
-        const checkedAt = nowSec();
-        await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(checkedAt, checkedAt, id).run();
-        return fjson({ ok: true, message: "OCI API \u7B7E\u540D\u8BA4\u8BC1\u6210\u529F", checkedAt });
+        const t = await testAccount(env, id, c);
+        if (!t.ok) return fjson({ error: t.error }, 502);
+        return fjson({ ok: true, message: "OCI API \u7B7E\u540D\u8BA4\u8BC1\u6210\u529F", checkedAt: nowSec() });
       }
       if (action === "detect-plan" && req.method === "POST") {
         try {
@@ -25413,7 +25436,7 @@ function accountForm(edit) {
 export async function accounts(box) {
   const load = async () => {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
-    mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD"), h("button", { class: "btn", onclick: act(exportBackup) }, "\u5BFC\u51FA\u8D26\u53F7")),
+    mount(box, h("h1", null, "OCI \u8D26\u53F7", h("button", { class: "btn pri", onclick: add }, "\uFF0B \u6DFB\u52A0"), h("button", { class: "btn", onclick: act(importBackup) }, "\u5BFC\u5165\u5907\u4EFD"), h("button", { class: "btn", onclick: act(exportBackup) }, "\u5BFC\u51FA\u8D26\u53F7"), h("button", { class: "btn", onclick: act(testAll) }, "\u4E00\u952E\u6D4B\u6D3B")),
       table([
         { title: "\u540D\u79F0/\u6392\u5E8F", render: (r) => h("span", null, h("span", { class: "drag-handle", title: "\u62D6\u52A8\u6392\u5E8F" }, "\u283F "), h("b", null, r.name), r.proxy_id ? h("div", { class: "small muted" }, "\u4EE3\u7406\uFF1A" + (r.proxy_name || "\u5DF2\u7ED1\u5B9A")) : null) }, { title: "\u6D3B\u8DC3/\u533A\u57DF", render: (r) => {
           const d = daysSince(r.plan_time_start);
@@ -25577,6 +25600,16 @@ export async function accounts(box) {
     const d = await api("/api/accounts/" + r.id + "/compartments");
     const list = [{ id: r.tenancy_ocid, name: "\uFF08\u6839\u533A\u95F4 / Tenancy\uFF09" }, ...(d.items || []).filter((c) => c.lifecycleState === "ACTIVE")];
     await formDialog("\u9009\u62E9\u9ED8\u8BA4\u533A\u95F4", [{ name: "compartmentOCID", label: "\u533A\u95F4\uFF08Compartment\uFF09", type: "select", full: true, options: list.map((c) => [c.id, c.name + " \u2014 " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "\u4FDD\u5B58", onSubmit: async (v) => { await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("\u5DF2\u66F4\u65B0", "ok"); load(); } });
+  };
+  const testAll = async (ev) => {
+    const b = ev?.currentTarget;
+    if (b) { if (b.disabled) return; b.disabled = true; b.textContent = "\u6D4B\u6D3B\u4E2D\u2026"; }
+    try {
+      const d = await api("/api/accounts/test-all", "POST");
+      if (!d.total) toast("\u8FD8\u6CA1\u6709\u8D26\u53F7", "err");
+      else if (!d.invalidCount) toast("\u6D4B\u6D3B\u5B8C\u6210\uFF1A" + d.total + " \u4E2A\u8D26\u53F7\u5168\u90E8\u6709\u6548", "ok");
+      else toast("\u6D4B\u6D3B\u5B8C\u6210\uFF1A\u6709\u6548 " + d.validCount + " \u4E2A\uFF0C\u5931\u6548 " + d.invalidCount + " \u4E2A\uFF08" + d.results.filter((x) => !x.ok).map((x) => x.name).join("\u3001") + "\uFF09", "err");
+    } finally { await load(); await reloadAccounts(); }
   };
   const exportBackup = async () => {
     await formDialog("\u5BFC\u51FA\u8D26\u53F7\u5907\u4EFD", [
