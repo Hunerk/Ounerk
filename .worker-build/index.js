@@ -22079,6 +22079,153 @@ async function saveProxy(env, existing, b) {
   return { id };
 }
 __name(saveProxy, "saveProxy");
+function backupEncryptedFields(b) {
+  const out = [];
+  const add = /* @__PURE__ */ __name((label, ciphertext, iv) => {
+    if (ciphertext && iv) out.push({ label, ciphertext: String(ciphertext), iv: String(iv) });
+  }, "add");
+  const addJson = /* @__PURE__ */ __name((label, raw) => {
+    try {
+      const x = JSON.parse(String(raw));
+      add(label, x.ciphertext, x.iv);
+    } catch {
+    }
+  }, "addJson");
+  for (const x of b.accounts || []) {
+    add("\u8D26\u53F7\u300C" + (x.name || x.id) + "\u300D\u79C1\u94A5", x.private_key_ciphertext, x.private_key_iv);
+    add("\u8D26\u53F7\u300C" + (x.name || x.id) + "\u300D\u79C1\u94A5\u53E3\u4EE4", x.passphrase_ciphertext, x.passphrase_iv);
+    if (x.proxy_url) addJson("\u8D26\u53F7\u300C" + (x.name || x.id) + "\u300D\u65E7\u4EE3\u7406", x.proxy_url);
+  }
+  for (const x of b.systemSecrets || []) add("\u7CFB\u7EDF\u5BC6\u94A5 " + x.key, x.ciphertext, x.iv);
+  for (const x of b.proxies || []) if (x.password_enc) addJson("\u4EE3\u7406\u300C" + (x.name || x.host) + "\u300D\u5BC6\u7801", x.password_enc);
+  for (const x of b.sshConnections || []) {
+    add("SSH\u300C" + (x.name || x.host) + "\u300D\u5BC6\u7801/\u79C1\u94A5", x.secret_ciphertext, x.secret_iv);
+    add("SSH\u300C" + (x.name || x.host) + "\u300D\u79C1\u94A5\u53E3\u4EE4", x.passphrase_ciphertext, x.passphrase_iv);
+  }
+  for (const x of b.tasks || []) {
+    try {
+      const pl = JSON.parse(x.payload_json || "{}");
+      if (pl.rootPasswordEnc) add("\u4EFB\u52A1\u300C" + (x.name || x.id) + "\u300Droot \u5BC6\u7801", pl.rootPasswordEnc.ciphertext, pl.rootPasswordEnc.iv);
+    } catch {
+    }
+  }
+  return out;
+}
+__name(backupEncryptedFields, "backupEncryptedFields");
+async function backupDecryptCheck(env, b) {
+  for (const f of backupEncryptedFields(b)) {
+    try {
+      await unseal(env, f.ciphertext, f.iv);
+    } catch {
+      return f.label;
+    }
+  }
+  return null;
+}
+__name(backupDecryptCheck, "backupDecryptCheck");
+async function backupToPlain(env, b) {
+  const dec2 = /* @__PURE__ */ __name(async (c, iv) => c && iv ? await unseal(env, c, iv) : null, "dec");
+  const decJson = /* @__PURE__ */ __name(async (raw) => {
+    try {
+      const x = JSON.parse(String(raw));
+      return x.ciphertext ? await unseal(env, x.ciphertext, x.iv) : String(raw);
+    } catch {
+      return String(raw);
+    }
+  }, "decJson");
+  for (const x of b.accounts) {
+    x.private_key_plain = await dec2(x.private_key_ciphertext, x.private_key_iv);
+    x.passphrase_plain = await dec2(x.passphrase_ciphertext, x.passphrase_iv);
+    x.proxy_url_plain = x.proxy_url ? await decJson(x.proxy_url) : null;
+    delete x.private_key_ciphertext;
+    delete x.private_key_iv;
+    delete x.passphrase_ciphertext;
+    delete x.passphrase_iv;
+    delete x.proxy_url;
+  }
+  for (const x of b.systemSecrets) {
+    x.value_plain = await dec2(x.ciphertext, x.iv);
+    delete x.ciphertext;
+    delete x.iv;
+  }
+  for (const x of b.proxies) {
+    x.password_plain = x.password_enc ? await decJson(x.password_enc) : null;
+    delete x.password_enc;
+  }
+  for (const x of b.sshConnections) {
+    x.secret_plain = await dec2(x.secret_ciphertext, x.secret_iv);
+    x.passphrase_plain = await dec2(x.passphrase_ciphertext, x.passphrase_iv);
+    delete x.secret_ciphertext;
+    delete x.secret_iv;
+    delete x.passphrase_ciphertext;
+    delete x.passphrase_iv;
+  }
+  for (const x of b.tasks) {
+    try {
+      const pl = JSON.parse(x.payload_json || "{}");
+      if (pl.rootPasswordEnc) {
+        pl.rootPassword = await unseal(env, pl.rootPasswordEnc.ciphertext, pl.rootPasswordEnc.iv);
+        delete pl.rootPasswordEnc;
+        x.payload_json = JSON.stringify(pl);
+      }
+    } catch {
+    }
+  }
+  b.format = "ounerk-backup-plain-v1";
+  return b;
+}
+__name(backupToPlain, "backupToPlain");
+async function backupFromPlain(env, b) {
+  const enc6 = /* @__PURE__ */ __name(async (v) => v ? await seal(env, String(v)) : null, "enc");
+  for (const x of b.accounts) {
+    const k = await enc6(x.private_key_plain);
+    x.private_key_ciphertext = k?.ciphertext;
+    x.private_key_iv = k?.iv;
+    const pp = await enc6(x.passphrase_plain);
+    x.passphrase_ciphertext = pp?.ciphertext || null;
+    x.passphrase_iv = pp?.iv || null;
+    const pu = await enc6(x.proxy_url_plain);
+    x.proxy_url = pu ? JSON.stringify(pu) : null;
+    delete x.private_key_plain;
+    delete x.passphrase_plain;
+    delete x.proxy_url_plain;
+  }
+  for (const x of b.systemSecrets) {
+    const v = await enc6(x.value_plain);
+    x.ciphertext = v?.ciphertext;
+    x.iv = v?.iv;
+    delete x.value_plain;
+  }
+  for (const x of b.proxies) {
+    const v = await enc6(x.password_plain);
+    x.password_enc = v ? JSON.stringify(v) : null;
+    delete x.password_plain;
+  }
+  for (const x of b.sshConnections) {
+    const sec = await enc6(x.secret_plain);
+    x.secret_ciphertext = sec?.ciphertext || null;
+    x.secret_iv = sec?.iv || null;
+    const pp = await enc6(x.passphrase_plain);
+    x.passphrase_ciphertext = pp?.ciphertext || null;
+    x.passphrase_iv = pp?.iv || null;
+    delete x.secret_plain;
+    delete x.passphrase_plain;
+  }
+  for (const x of b.tasks) {
+    try {
+      const pl = JSON.parse(x.payload_json || "{}");
+      if (pl.rootPassword) {
+        pl.rootPasswordEnc = await seal(env, String(pl.rootPassword));
+        delete pl.rootPassword;
+        x.payload_json = JSON.stringify(pl);
+      }
+    } catch {
+    }
+  }
+  b.format = "ounerk-backup-v1";
+  return b;
+}
+__name(backupFromPlain, "backupFromPlain");
 async function handleOciFeatures(req, env) {
   const u = new URL(req.url);
   try {
@@ -23084,6 +23231,8 @@ async function handleOciFeatures(req, env) {
       return fjson({ items: r.results || [] });
     }
     if (u.pathname === "/api/backup/export" && req.method === "GET") {
+      await migrateLegacyAccount(env);
+      await migrateLegacyProxies(env);
       const [accounts, system, rules, monitors, tasks, proxies, proxyBindings, clientProfiles, accountMeta, sshConnections] = await Promise.all([
         env.DB.prepare("SELECT * FROM oci_accounts").all(),
         env.DB.prepare("SELECT * FROM system_secrets").all(),
@@ -23096,11 +23245,21 @@ async function handleOciFeatures(req, env) {
         env.DB.prepare("SELECT * FROM oci_account_meta").all(),
         env.DB.prepare("SELECT * FROM ssh_connections").all()
       ]);
-      return fjson({ format: "ounerk-backup-v1", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [], sshConnections: sshConnections.results || [] });
+      const backup = { format: "ounerk-backup-v1", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [], sshConnections: sshConnections.results || [] };
+      const failed = await backupDecryptCheck(env, backup);
+      if (failed) return fjson({ error: "\u5907\u4EFD\u68C0\u67E5\u5931\u8D25\uFF1A" + failed + "\u7528\u5F53\u524D KEY_ENCRYPTION_SECRET \u89E3\u4E0D\u5F00\uFF0C\u672A\u5BFC\u51FA\u3002\u8BF7\u5148\u4FEE\u590D\u8BE5\u9879\u6216\u6838\u5BF9\u5BC6\u94A5\u53D8\u91CF\u3002" }, 400);
+      if (u.searchParams.get("plain") === "1") await backupToPlain(env, backup);
+      return fjson(backup);
     }
     if (u.pathname === "/api/backup/import" && req.method === "POST") {
       const b = await req.json();
-      if (b.format !== "ounerk-backup-v1" || !Array.isArray(b.accounts) || !Array.isArray(b.systemSecrets)) return fjson({ error: "\u5907\u4EFD\u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E" }, 400);
+      if (b.format !== "ounerk-backup-v1" && b.format !== "ounerk-backup-plain-v1" || !Array.isArray(b.accounts) || !Array.isArray(b.systemSecrets)) return fjson({ error: "\u5907\u4EFD\u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E" }, 400);
+      for (const k of ["monitoringRules", "domainMonitors", "tasks", "proxies", "proxyBindings", "clientProfiles", "accountMeta", "sshConnections"]) if (!Array.isArray(b[k])) b[k] = [];
+      if (b.format === "ounerk-backup-plain-v1") await backupFromPlain(env, b);
+      else {
+        const failed = await backupDecryptCheck(env, b);
+        if (failed) return fjson({ error: "\u5BC6\u94A5\u4E0D\u5339\u914D\uFF1A" + failed + "\u7528\u5F53\u524D KEY_ENCRYPTION_SECRET \u89E3\u4E0D\u5F00\uFF0C\u672A\u5BFC\u5165\u4EFB\u4F55\u5185\u5BB9\u3002\u8BF7\u6838\u5BF9\u5BC6\u94A5\u53D8\u91CF\uFF0C\u6216\u6539\u7528\u660E\u6587\u5907\u4EFD\u6062\u590D\u3002" }, 400);
+      }
       const arr = /* @__PURE__ */ __name((v) => Array.isArray(v) ? v : [], "arr");
       const bad = /* @__PURE__ */ __name((msg) => fjson({ error: "\u5907\u4EFD\u6821\u9A8C\u5931\u8D25\uFF1A" + msg + "\uFF0C\u672A\u5BFC\u5165\u4EFB\u4F55\u5185\u5BB9" }, 400), "bad");
       const acctIds = /* @__PURE__ */ new Set();
@@ -25420,18 +25579,22 @@ export async function accounts(box) {
     await formDialog("\u9009\u62E9\u9ED8\u8BA4\u533A\u95F4", [{ name: "compartmentOCID", label: "\u533A\u95F4\uFF08Compartment\uFF09", type: "select", full: true, options: list.map((c) => [c.id, c.name + " \u2014 " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "\u4FDD\u5B58", onSubmit: async (v) => { await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("\u5DF2\u66F4\u65B0", "ok"); load(); } });
   };
   const exportBackup = async () => {
-    if (!await confirmBox("\u5BFC\u51FA\u8D26\u53F7\u5907\u4EFD\uFF1F\u6587\u4EF6\u5305\u542B\u5168\u90E8\u8D26\u53F7\u4E0E\u52A0\u5BC6\u540E\u7684\u79C1\u94A5\u3002", { danger: false, label: "\u5BFC\u51FA", hint: "\u6062\u590D\u65F6\u9700\u4F7F\u7528\u4E0E\u5F53\u524D\u90E8\u7F72\u76F8\u540C\u7684 KEY_ENCRYPTION_SECRET\uFF0C\u5426\u5219\u79C1\u94A5\u65E0\u6CD5\u89E3\u5BC6\u3002\u8BF7\u59A5\u5584\u4FDD\u7BA1\u5BFC\u51FA\u6587\u4EF6\u3002" })) return;
-    const d = await api("/api/backup/export");
-    const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
-    const a = h("a", { href: URL.createObjectURL(blob), download: "ounerk-backup-" + new Date().toISOString().slice(0, 10) + ".json" });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast("\u5907\u4EFD\u5DF2\u5BFC\u51FA\uFF08\u8D26\u53F7 " + (d.accounts?.length || 0) + " \u4E2A\uFF09", "ok");
+    await formDialog("\u5BFC\u51FA\u8D26\u53F7\u5907\u4EFD", [
+      { name: "mode", label: "\u5BFC\u51FA\u65B9\u5F0F", type: "select", full: true, value: "plain", options: [["plain", "\u660E\u6587\u5907\u4EFD\uFF08\u63A8\u8350\uFF1A\u6062\u590D\u5230\u4EFB\u4F55\u9762\u677F\uFF0C\u81EA\u52A8\u7528\u65B0\u5BC6\u94A5\u91CD\u65B0\u52A0\u5BC6\uFF09"], ["enc", "\u52A0\u5BC6\u5907\u4EFD\uFF08\u6062\u590D\u9700\u4E0E\u5F53\u524D\u76F8\u540C\u7684 KEY_ENCRYPTION_SECRET\uFF09"]] },
+    ], { submit: "\u5BFC\u51FA", note: "\u5BFC\u51FA\u524D\u4F1A\u9010\u9879\u8BD5\u89E3\u5BC6\u68C0\u67E5\uFF0C\u5168\u90E8\u901A\u8FC7\u624D\u751F\u6210\u6587\u4EF6\u3002\u660E\u6587\u5907\u4EFD\u542B\u660E\u6587\u79C1\u94A5\u4E0E\u5BC6\u7801\uFF0C\u52A1\u5FC5\u59A5\u5584\u4FDD\u7BA1\u3001\u4E0D\u8981\u5916\u4F20\u3002", onSubmit: async (v) => {
+      const plain = v.mode === "plain";
+      const d = await api("/api/backup/export" + (plain ? "?plain=1" : ""));
+      const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
+      const a = h("a", { href: URL.createObjectURL(blob), download: "ounerk-backup-" + (plain ? "plain-" : "") + new Date().toISOString().slice(0, 10) + ".json" });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast("\u5907\u4EFD\u5DF2\u5BFC\u51FA\uFF08\u8D26\u53F7 " + (d.accounts?.length || 0) + " \u4E2A\uFF09", "ok");
+    } });
   };
   const importBackup = async () => {
     const i = h("input", { type: "file", accept: ".json" });
     i.onchange = act(async () => { const d = JSON.parse(await i.files[0].text());
-      if (!await confirmBox("\u5BFC\u5165\u5907\u4EFD\uFF1F\u5907\u4EFD\u4E2D\u7684\u8D26\u53F7/\u4EFB\u52A1\u5C06\u5408\u5E76\u5199\u5165\u9762\u677F\u3002", { danger: false, label: "\u5BFC\u5165", hint: "\u6062\u590D\u9700\u4F7F\u7528\u4E0E\u539F\u90E8\u7F72\u76F8\u540C\u7684 KEY_ENCRYPTION_SECRET\uFF0C\u5426\u5219\u79C1\u94A5\u65E0\u6CD5\u89E3\u5BC6\u3002" })) return;
+      if (!await confirmBox("\u5BFC\u5165\u5907\u4EFD\uFF1F\u5907\u4EFD\u4E2D\u7684\u8D26\u53F7/\u4EFB\u52A1\u5C06\u5408\u5E76\u5199\u5165\u9762\u677F\u3002", { danger: false, label: "\u5BFC\u5165", hint: "\u660E\u6587\u5907\u4EFD\u4F1A\u81EA\u52A8\u7528\u5F53\u524D\u9762\u677F\u5BC6\u94A5\u91CD\u65B0\u52A0\u5BC6\uFF1B\u52A0\u5BC6\u5907\u4EFD\u9700\u76F8\u540C KEY_ENCRYPTION_SECRET\uFF0C\u5BFC\u5165\u524D\u4F1A\u8BD5\u89E3\u5BC6\u6821\u9A8C\uFF0C\u5BC6\u94A5\u4E0D\u5339\u914D\u6574\u4EFD\u62D2\u7EDD\u3001\u4E0D\u6539\u52A8\u9762\u677F\u3002\u4EFB\u52A1\u4E0E\u76D1\u63A7\u6062\u590D\u540E\u9ED8\u8BA4\u505C\u7528\uFF0C\u9700\u624B\u52A8\u542F\u7528\u3002" })) return;
       const r = await api("/api/backup/import", "POST", d); toast("\u6062\u590D\u5B8C\u6210\uFF1A" + Object.entries(r).map(([k, v]) => k + " " + v).join("\u3001"), "ok"); await load(); await reloadAccounts(); });
     i.click();
   };
