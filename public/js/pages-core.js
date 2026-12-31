@@ -344,7 +344,7 @@ function accountForm(edit) {
 export async function accounts(box) {
   const load = async () => {
     const [{ items }, { items: taskItems = [] }] = await Promise.all([api("/api/accounts"), api("/api/tasks")]);
-    mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份"), h("button", { class: "btn", onclick: act(exportBackup) }, "导出账号")),
+    mount(box, h("h1", null, "OCI 账号", h("button", { class: "btn pri", onclick: add }, "＋ 添加"), h("button", { class: "btn", onclick: act(importBackup) }, "导入备份"), h("button", { class: "btn", onclick: act(exportBackup) }, "导出账号"), h("button", { class: "btn", onclick: act(testAll) }, "一键测活")),
       table([
         { title: "名称/排序", render: (r) => h("span", null, h("span", { class: "drag-handle", title: "拖动排序" }, "⠿ "), h("b", null, r.name), r.proxy_id ? h("div", { class: "small muted" }, "代理：" + (r.proxy_name || "已绑定")) : null) }, { title: "活跃/区域", render: (r) => {
           const d = daysSince(r.plan_time_start);
@@ -508,6 +508,16 @@ export async function accounts(box) {
     const d = await api("/api/accounts/" + r.id + "/compartments");
     const list = [{ id: r.tenancy_ocid, name: "（根区间 / Tenancy）" }, ...(d.items || []).filter((c) => c.lifecycleState === "ACTIVE")];
     await formDialog("选择默认区间", [{ name: "compartmentOCID", label: "区间（Compartment）", type: "select", full: true, options: list.map((c) => [c.id, c.name + " — " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "保存", onSubmit: async (v) => { await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("已更新", "ok"); load(); } });
+  };
+  const testAll = async (ev) => {
+    const b = ev?.currentTarget;
+    if (b) { if (b.disabled) return; b.disabled = true; b.textContent = "测活中…"; }
+    try {
+      const d = await api("/api/accounts/test-all", "POST");
+      if (!d.total) toast("还没有账号", "err");
+      else if (!d.invalidCount) toast("测活完成：" + d.total + " 个账号全部有效", "ok");
+      else toast("测活完成：有效 " + d.validCount + " 个，失效 " + d.invalidCount + " 个（" + d.results.filter((x) => !x.ok).map((x) => x.name).join("、") + "）", "err");
+    } finally { await load(); await reloadAccounts(); }
   };
   const exportBackup = async () => {
     await formDialog("导出账号备份", [

@@ -333,6 +333,21 @@ async function assignClientProfile(env: FeatureEnv, accountId: string): Promise<
     return again ? Number(again.profile_idx) : idx;
   } catch { return 0; }
 }
+
+/** 单账号测活：签名 GET 列实例，成功标有效、失败标失效并记原因。单测与一键测活共用。 */
+async function testAccount(env: FeatureEnv, id: string, c: AccountConfig): Promise<{ ok: boolean; error?: string }> {
+  const checkedAt = nowSec();
+  try {
+    const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
+    if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
+  } catch (e) {
+    const message = errText(e);
+    await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt, checkedAt, id).run();
+    return { ok: false, error: message };
+  }
+  await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(checkedAt, checkedAt, id).run();
+  return { ok: true };
+}
 export async function readAccount(env: FeatureEnv, id: string): Promise<AccountConfig | null> {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first<any>();
   if (!r) return null;
@@ -1354,6 +1369,25 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       }
     }
     if (u.pathname === "/api/accounts" && req.method === "GET") { await migrateLegacyAccount(env); return fjson({ items: await accountRows(env) }); }
+    if (u.pathname === "/api/accounts/test-all" && req.method === "POST") {
+      await migrateLegacyAccount(env);
+      const rows = (await env.DB.prepare("SELECT id,name FROM oci_accounts ORDER BY (sort_order IS NULL), sort_order ASC, created_at ASC").all<any>()).results || [];
+      const results = [];
+      for (const r of rows) {
+        try {
+          const c = await readAccount(env, r.id);
+          if (!c) { results.push({ id: r.id, name: r.name, ok: false, error: "账号不存在" }); continue; }
+          const t = await testAccount(env, r.id, c);
+          results.push({ id: r.id, name: r.name, ok: t.ok, error: t.error || null });
+        } catch (e) {
+          const message = errText(e), checkedAt = nowSec();
+          await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt, checkedAt, r.id).run();
+          results.push({ id: r.id, name: r.name, ok: false, error: message });
+        }
+      }
+      await audit(env, "OCI_ACCOUNT_TEST_ALL", null, { total: results.length, valid: results.filter((x) => x.ok).length });
+      return fjson({ total: results.length, validCount: results.filter((x) => x.ok).length, invalidCount: results.filter((x) => !x.ok).length, results });
+    }
     if (u.pathname === "/api/accounts/order" && req.method === "POST") {
       const b = await req.json() as any;
       const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
@@ -1453,25 +1487,9 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         return fjson({ ok: true, taskId, targetCount: count }, 202);
       }
       if (action === "test" && req.method === "POST") {
-        // 测活只验证 OCI API 签名与当前区域的 Compute API 可用性。
-        // 套餐/账号资料识别是多次串行 OSP/Identity 请求，单独由 detect-plan 处理，
-        // 不应阻塞用户点击“测试”后的认证结果。
-        let x: Awaited<ReturnType<typeof signedRequest>>;
-        try {
-          x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
-        } catch (e) {
-          const checkedAt = nowSec(), message = errText(e);
-          await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt, checkedAt, id).run();
-          return fjson({ error: message }, 502);
-        }
-        if (!x.response.ok) {
-          const checkedAt = nowSec(), message = "OCI " + x.response.status + ": " + x.text.slice(0, 500);
-          await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message, checkedAt, checkedAt, id).run();
-          return fjson({ error: message }, 502);
-        }
-        const checkedAt = nowSec();
-        await env.DB.prepare("UPDATE oci_accounts SET status='valid',last_error=NULL,last_checked_at=?,updated_at=? WHERE id=?").bind(checkedAt, checkedAt, id).run();
-        return fjson({ ok: true, message: "OCI API 签名认证成功", checkedAt });
+        const t = await testAccount(env, id, c);
+        if (!t.ok) return fjson({ error: t.error }, 502);
+        return fjson({ ok: true, message: "OCI API 签名认证成功", checkedAt: nowSec() });
       }
       if (action === "detect-plan" && req.method === "POST") {
         try {
