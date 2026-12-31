@@ -510,18 +510,22 @@ export async function accounts(box) {
     await formDialog("选择默认区间", [{ name: "compartmentOCID", label: "区间（Compartment）", type: "select", full: true, options: list.map((c) => [c.id, c.name + " — " + short(c.id, 10)]), value: r.compartment_ocid }], { submit: "保存", onSubmit: async (v) => { await api("/api/accounts/" + r.id, "PATCH", { compartmentOCID: v.compartmentOCID }); toast("已更新", "ok"); load(); } });
   };
   const exportBackup = async () => {
-    if (!await confirmBox("导出账号备份？文件包含全部账号与加密后的私钥。", { danger: false, label: "导出", hint: "恢复时需使用与当前部署相同的 KEY_ENCRYPTION_SECRET，否则私钥无法解密。请妥善保管导出文件。" })) return;
-    const d = await api("/api/backup/export");
-    const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
-    const a = h("a", { href: URL.createObjectURL(blob), download: "ounerk-backup-" + new Date().toISOString().slice(0, 10) + ".json" });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast("备份已导出（账号 " + (d.accounts?.length || 0) + " 个）", "ok");
+    await formDialog("导出账号备份", [
+      { name: "mode", label: "导出方式", type: "select", full: true, value: "plain", options: [["plain", "明文备份（推荐：恢复到任何面板，自动用新密钥重新加密）"], ["enc", "加密备份（恢复需与当前相同的 KEY_ENCRYPTION_SECRET）"]] },
+    ], { submit: "导出", note: "导出前会逐项试解密检查，全部通过才生成文件。明文备份含明文私钥与密码，务必妥善保管、不要外传。", onSubmit: async (v) => {
+      const plain = v.mode === "plain";
+      const d = await api("/api/backup/export" + (plain ? "?plain=1" : ""));
+      const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
+      const a = h("a", { href: URL.createObjectURL(blob), download: "ounerk-backup-" + (plain ? "plain-" : "") + new Date().toISOString().slice(0, 10) + ".json" });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast("备份已导出（账号 " + (d.accounts?.length || 0) + " 个）", "ok");
+    } });
   };
   const importBackup = async () => {
     const i = h("input", { type: "file", accept: ".json" });
     i.onchange = act(async () => { const d = JSON.parse(await i.files[0].text());
-      if (!await confirmBox("导入备份？备份中的账号/任务将合并写入面板。", { danger: false, label: "导入", hint: "恢复需使用与原部署相同的 KEY_ENCRYPTION_SECRET，否则私钥无法解密。" })) return;
+      if (!await confirmBox("导入备份？备份中的账号/任务将合并写入面板。", { danger: false, label: "导入", hint: "明文备份会自动用当前面板密钥重新加密；加密备份需相同 KEY_ENCRYPTION_SECRET，导入前会试解密校验，密钥不匹配整份拒绝、不改动面板。任务与监控恢复后默认停用，需手动启用。" })) return;
       const r = await api("/api/backup/import", "POST", d); toast("恢复完成：" + Object.entries(r).map(([k, v]) => k + " " + v).join("、"), "ok"); await load(); await reloadAccounts(); });
     i.click();
   };

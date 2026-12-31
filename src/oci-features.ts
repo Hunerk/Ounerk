@@ -1223,6 +1223,81 @@ async function saveProxy(env: FeatureEnv, existing: ProxyRow | null, b: any): Pr
   }
   return { id };
 }
+
+/** 备份里全部加密字段清单：导出检查与导入校验共用，避免漏验。 */
+function backupEncryptedFields(b: any): { label: string; ciphertext: string; iv: string }[] {
+  const out: { label: string; ciphertext: string; iv: string }[] = [];
+  const add = (label: string, ciphertext: any, iv: any) => { if (ciphertext && iv) out.push({ label, ciphertext: String(ciphertext), iv: String(iv) }); };
+  const addJson = (label: string, raw: any) => { try { const x = JSON.parse(String(raw)); add(label, x.ciphertext, x.iv); } catch { /* 明文旧值不验 */ } };
+  for (const x of (b.accounts || [])) {
+    add("账号「" + (x.name || x.id) + "」私钥", x.private_key_ciphertext, x.private_key_iv);
+    add("账号「" + (x.name || x.id) + "」私钥口令", x.passphrase_ciphertext, x.passphrase_iv);
+    if (x.proxy_url) addJson("账号「" + (x.name || x.id) + "」旧代理", x.proxy_url);
+  }
+  for (const x of (b.systemSecrets || [])) add("系统密钥 " + x.key, x.ciphertext, x.iv);
+  for (const x of (b.proxies || [])) if (x.password_enc) addJson("代理「" + (x.name || x.host) + "」密码", x.password_enc);
+  for (const x of (b.sshConnections || [])) {
+    add("SSH「" + (x.name || x.host) + "」密码/私钥", x.secret_ciphertext, x.secret_iv);
+    add("SSH「" + (x.name || x.host) + "」私钥口令", x.passphrase_ciphertext, x.passphrase_iv);
+  }
+  for (const x of (b.tasks || [])) {
+    try { const pl = JSON.parse(x.payload_json || "{}"); if (pl.rootPasswordEnc) add("任务「" + (x.name || x.id) + "」root 密码", pl.rootPasswordEnc.ciphertext, pl.rootPasswordEnc.iv); } catch { /* payload 非 JSON 在导入校验处处理 */ }
+  }
+  return out;
+}
+/** 试解密备份全部加密字段，返回第一个失败的字段名，全部通过返回 null。 */
+async function backupDecryptCheck(env: FeatureEnv, b: any): Promise<string | null> {
+  for (const f of backupEncryptedFields(b)) {
+    try { await unseal(env, f.ciphertext, f.iv); } catch { return f.label; }
+  }
+  return null;
+}
+/** 明文备份：把全部加密字段解成明文字段，恢复时用目标面板密钥重新加密，不依赖原密钥。 */
+async function backupToPlain(env: FeatureEnv, b: any) {
+  const dec = async (c: any, iv: any) => (c && iv) ? await unseal(env, c, iv) : null;
+  const decJson = async (raw: any) => { try { const x = JSON.parse(String(raw)); return x.ciphertext ? await unseal(env, x.ciphertext, x.iv) : String(raw); } catch { return String(raw); } };
+  for (const x of b.accounts) {
+    x.private_key_plain = await dec(x.private_key_ciphertext, x.private_key_iv);
+    x.passphrase_plain = await dec(x.passphrase_ciphertext, x.passphrase_iv);
+    x.proxy_url_plain = x.proxy_url ? await decJson(x.proxy_url) : null;
+    delete x.private_key_ciphertext; delete x.private_key_iv; delete x.passphrase_ciphertext; delete x.passphrase_iv; delete x.proxy_url;
+  }
+  for (const x of b.systemSecrets) { x.value_plain = await dec(x.ciphertext, x.iv); delete x.ciphertext; delete x.iv; }
+  for (const x of b.proxies) { x.password_plain = x.password_enc ? await decJson(x.password_enc) : null; delete x.password_enc; }
+  for (const x of b.sshConnections) {
+    x.secret_plain = await dec(x.secret_ciphertext, x.secret_iv);
+    x.passphrase_plain = await dec(x.passphrase_ciphertext, x.passphrase_iv);
+    delete x.secret_ciphertext; delete x.secret_iv; delete x.passphrase_ciphertext; delete x.passphrase_iv;
+  }
+  for (const x of b.tasks) {
+    try { const pl = JSON.parse(x.payload_json || "{}"); if (pl.rootPasswordEnc) { pl.rootPassword = await unseal(env, pl.rootPasswordEnc.ciphertext, pl.rootPasswordEnc.iv); delete pl.rootPasswordEnc; x.payload_json = JSON.stringify(pl); } } catch { /* 原样保留 */ }
+  }
+  b.format = "ounerk-backup-plain-v1";
+  return b;
+}
+/** 明文备份导入：用当前面板密钥把明文字段重新加密成标准密文字段。 */
+async function backupFromPlain(env: FeatureEnv, b: any) {
+  const enc = async (v: any) => v ? await seal(env, String(v)) : null;
+  for (const x of b.accounts) {
+    const k = await enc(x.private_key_plain); x.private_key_ciphertext = k?.ciphertext; x.private_key_iv = k?.iv;
+    const pp = await enc(x.passphrase_plain); x.passphrase_ciphertext = pp?.ciphertext || null; x.passphrase_iv = pp?.iv || null;
+    const pu = await enc(x.proxy_url_plain); x.proxy_url = pu ? JSON.stringify(pu) : null;
+    delete x.private_key_plain; delete x.passphrase_plain; delete x.proxy_url_plain;
+  }
+  for (const x of b.systemSecrets) { const v = await enc(x.value_plain); x.ciphertext = v?.ciphertext; x.iv = v?.iv; delete x.value_plain; }
+  for (const x of b.proxies) { const v = await enc(x.password_plain); x.password_enc = v ? JSON.stringify(v) : null; delete x.password_plain; }
+  for (const x of b.sshConnections) {
+    const sec = await enc(x.secret_plain); x.secret_ciphertext = sec?.ciphertext || null; x.secret_iv = sec?.iv || null;
+    const pp = await enc(x.passphrase_plain); x.passphrase_ciphertext = pp?.ciphertext || null; x.passphrase_iv = pp?.iv || null;
+    delete x.secret_plain; delete x.passphrase_plain;
+  }
+  for (const x of b.tasks) {
+    try { const pl = JSON.parse(x.payload_json || "{}"); if (pl.rootPassword) { pl.rootPasswordEnc = await seal(env, String(pl.rootPassword)); delete pl.rootPassword; x.payload_json = JSON.stringify(pl); } } catch { /* 原样保留 */ }
+  }
+  b.format = "ounerk-backup-v1";
+  return b;
+}
+
 export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<Response | null> {
   const u = new URL(req.url);
   try {
@@ -2167,6 +2242,8 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
       return fjson({ items: r.results || [] });
     }
     if (u.pathname === "/api/backup/export" && req.method === "GET") {
+      await migrateLegacyAccount(env);
+      await migrateLegacyProxies(env);
       const [accounts, system, rules, monitors, tasks, proxies, proxyBindings, clientProfiles, accountMeta, sshConnections] = await Promise.all([
         env.DB.prepare("SELECT * FROM oci_accounts").all(),
         env.DB.prepare("SELECT * FROM system_secrets").all(),
@@ -2179,11 +2256,21 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
         env.DB.prepare("SELECT * FROM oci_account_meta").all(),
         env.DB.prepare("SELECT * FROM ssh_connections").all()
       ]);
-      return fjson({ format: "ounerk-backup-v1", exportedAt: new Date().toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [], sshConnections: sshConnections.results || [] });
+      const backup: any = { format: "ounerk-backup-v1", exportedAt: new Date().toISOString(), accounts: accounts.results || [], systemSecrets: system.results || [], monitoringRules: rules.results || [], domainMonitors: monitors.results || [], tasks: tasks.results || [], proxies: proxies.results || [], proxyBindings: proxyBindings.results || [], clientProfiles: clientProfiles.results || [], accountMeta: accountMeta.results || [], sshConnections: sshConnections.results || [] };
+      const failed = await backupDecryptCheck(env, backup);
+      if (failed) return fjson({ error: "备份检查失败：" + failed + "用当前 KEY_ENCRYPTION_SECRET 解不开，未导出。请先修复该项或核对密钥变量。" }, 400);
+      if (u.searchParams.get("plain") === "1") await backupToPlain(env, backup);
+      return fjson(backup);
     }
     if (u.pathname === "/api/backup/import" && req.method === "POST") {
       const b = await req.json() as any;
-      if (b.format !== "ounerk-backup-v1" || !Array.isArray(b.accounts) || !Array.isArray(b.systemSecrets)) return fjson({ error: "备份文件格式不正确" }, 400);
+      if ((b.format !== "ounerk-backup-v1" && b.format !== "ounerk-backup-plain-v1") || !Array.isArray(b.accounts) || !Array.isArray(b.systemSecrets)) return fjson({ error: "备份文件格式不正确" }, 400);
+      for (const k of ["monitoringRules", "domainMonitors", "tasks", "proxies", "proxyBindings", "clientProfiles", "accountMeta", "sshConnections"]) if (!Array.isArray(b[k])) b[k] = [];
+      if (b.format === "ounerk-backup-plain-v1") await backupFromPlain(env, b);
+      else {
+        const failed = await backupDecryptCheck(env, b);
+        if (failed) return fjson({ error: "密钥不匹配：" + failed + "用当前 KEY_ENCRYPTION_SECRET 解不开，未导入任何内容。请核对密钥变量，或改用明文备份恢复。" }, 400);
+      }
       const arr = (v: any) => Array.isArray(v) ? v : [];
       const bad = (msg: string) => fjson({ error: "备份校验失败：" + msg + "，未导入任何内容" }, 400);
       const acctIds = new Set<string>();
