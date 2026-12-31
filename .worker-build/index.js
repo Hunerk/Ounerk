@@ -25603,7 +25603,7 @@ export async function accounts(box) {
   };
   const testAll = async (ev) => {
     const b = ev?.currentTarget;
-    if (b) { if (b.disabled) return; b.disabled = true; b.textContent = "\u6D4B\u6D3B\u4E2D\u2026"; }
+    if (b) b.textContent = "\u6D4B\u6D3B\u4E2D\u2026";
     try {
       const d = await api("/api/accounts/test-all", "POST");
       if (!d.total) toast("\u8FD8\u6CA1\u6709\u8D26\u53F7", "err");
