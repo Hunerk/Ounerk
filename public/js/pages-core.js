@@ -511,7 +511,7 @@ export async function accounts(box) {
   };
   const testAll = async (ev) => {
     const b = ev?.currentTarget;
-    if (b) { if (b.disabled) return; b.disabled = true; b.textContent = "测活中…"; }
+    if (b) b.textContent = "测活中…";
     try {
       const d = await api("/api/accounts/test-all", "POST");
       if (!d.total) toast("还没有账号", "err");
