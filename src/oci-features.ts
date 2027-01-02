@@ -34,11 +34,31 @@ export const hexid = (n = 16) => {
   return Array.from(a, x => x.toString(16).padStart(2, "0")).join("");
 };
 export const nowSec = () => Math.floor(Date.now() / 1000);
-async function fkey(env: FeatureEnv, secret = env.KEY_ENCRYPTION_SECRET) {
-  const master = await crypto.subtle.importKey("raw", te.encode(secret), "HKDF", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey({
-    name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-feature-store")
-  }, master, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+const fkeyCache = new Map<string, Promise<CryptoKey>>();
+function fkey(env: FeatureEnv, secret = env.KEY_ENCRYPTION_SECRET) {
+  let k = fkeyCache.get(secret);
+  if (!k) {
+    k = (async () => {
+      const master = await crypto.subtle.importKey("raw", te.encode(secret), "HKDF", false, ["deriveKey"]);
+      return crypto.subtle.deriveKey({
+        name: "HKDF", hash: "SHA-256", salt: te.encode("Ounerk-v1"), info: te.encode("OCI-feature-store")
+      }, master, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    })();
+    if (fkeyCache.size > 4) fkeyCache.clear();
+    fkeyCache.set(secret, k);
+  }
+  return k;
+}
+const signKeyCache = new Map<string, Promise<CryptoKey>>();
+function signKey(privateKey: string) {
+  let k = signKeyCache.get(privateKey);
+  if (!k) {
+    k = crypto.subtle.importKey("pkcs8", pkcs8(privateKey) as unknown as BufferSource,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+    if (signKeyCache.size > 32) signKeyCache.clear();
+    signKeyCache.set(privateKey, k);
+  }
+  return k;
 }
 export async function seal(env: FeatureEnv, value: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -189,7 +209,8 @@ function clientHeaders(c: AccountConfig): Record<string, string> {
     "opc-request-id": crypto.randomUUID()
   };
 }
-export async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas", hostOverride?: string) {
+export async function signedRequest(c: AccountConfig, method: string, path: string, body?: string, service = "iaas", hostOverride?: string, timeoutMs?: number) {
+  const deadline = timeoutMs ? Date.now() + timeoutMs : 0;
   const host = hostOverride || service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" || service === "limits" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = new Date().toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
@@ -201,8 +222,7 @@ export async function signedRequest(c: AccountConfig, method: string, path: stri
     headers["x-content-sha256"] = digest;
     lines.push("content-type: application/json", "content-length: " + bytes.length, "x-content-sha256: " + digest);
   }
-  const key = await crypto.subtle.importKey("pkcs8", pkcs8(c.privateKey) as unknown as BufferSource,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const key = await signKey(c.privateKey);
   const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, te.encode(lines.join("\n")))));
   const signed = body !== undefined ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint +
@@ -210,7 +230,8 @@ export async function signedRequest(c: AccountConfig, method: string, path: stri
   Object.assign(headers, clientHeaders(c));
   if (c.proxyUrl) {
     try {
-      const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== undefined ? te.encode(body) : undefined);
+      const remain = deadline ? Math.max(1, deadline - Date.now()) : 60000;
+      const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== undefined ? te.encode(body) : undefined, remain);
       return { response: r, text: r.text };
     } catch (e) {
       if (c.proxyForce) throw new Error("强制代理模式下拒绝请求：" + errText(e));
@@ -218,7 +239,9 @@ export async function signedRequest(c: AccountConfig, method: string, path: stri
       // 非强制：代理不可达回退直连（oci-start 允许直连回退）
     }
   }
-  const response = await fetch("https://" + host + path, { method, headers, body });
+  const remainMs = deadline ? deadline - Date.now() : 0;
+  if (deadline && remainMs <= 0) throw new Error("请求超时");
+  const response = await fetch("https://" + host + path, { method, headers, body, ...(deadline ? { signal: AbortSignal.timeout(remainMs) } : {}) });
   const text = await response.text();
   return { response, text };
 }
@@ -338,10 +361,11 @@ async function assignClientProfile(env: FeatureEnv, accountId: string): Promise<
 async function testAccount(env: FeatureEnv, id: string, c: AccountConfig): Promise<{ ok: boolean; error?: string }> {
   const checkedAt = nowSec();
   try {
-    const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
+    const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1", undefined, "iaas", undefined, 10000);
     if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
   } catch (e) {
-    const message = errText(e);
+    const raw = errText(e);
+    const message = /timeout|timed out|aborted/i.test(raw) ? "测活超时（10 秒）" : raw;
     await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt, checkedAt, id).run();
     return { ok: false, error: message };
   }
@@ -351,19 +375,21 @@ async function testAccount(env: FeatureEnv, id: string, c: AccountConfig): Promi
 export async function readAccount(env: FeatureEnv, id: string): Promise<AccountConfig | null> {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first<any>();
   if (!r) return null;
-  return {
-    id: r.id, name: r.name, tenancyOCID: r.tenancy_ocid, userOCID: r.user_ocid,
-    fingerprint: r.fingerprint, region: r.region, compartmentOCID: r.compartment_ocid,
-    ...(await (async () => {
-      const sel = await selectProxy(env, r.id).catch(() => null);
-      const clientProfileIdx = await assignClientProfile(env, r.id);
-      return { clientProfileIdx, ...(sel ? { proxyUrl: sel.url, proxyForce: sel.force, onProxyFail: async () => { await env.DB.prepare("UPDATE proxy_records SET available_status=0,updated_at=? WHERE id=?").bind(nowSec(), sel.id).run(); } } : {}) };
-    })()),
-    privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
+  const [sel, clientProfileIdx, privateKey] = await Promise.all([
+    selectProxy(env, r.id).catch(() => null),
+    assignClientProfile(env, r.id),
+    unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
       const x = JSON.parse(encoded) as { ciphertext: string; iv: string };
       await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?")
         .bind(x.ciphertext, x.iv, nowSec(), r.id).run();
     })
+  ]);
+  return {
+    id: r.id, name: r.name, tenancyOCID: r.tenancy_ocid, userOCID: r.user_ocid,
+    fingerprint: r.fingerprint, region: r.region, compartmentOCID: r.compartment_ocid,
+    clientProfileIdx,
+    ...(sel ? { proxyUrl: sel.url, proxyForce: sel.force, onProxyFail: async () => { await env.DB.prepare("UPDATE proxy_records SET available_status=0,updated_at=? WHERE id=?").bind(nowSec(), sel.id).run(); } } : {}),
+    privateKey
   };
 }
 /**
@@ -1420,8 +1446,16 @@ export async function handleOciFeatures(req: Request, env: FeatureEnv): Promise<
     const am = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)(?:\/(.*))?$/);
     if (am) {
       const id = am[1]!, action = am[2] || "";
-      const c = await readAccount(env, id);
-      if (!c) return fjson({ error: "OCI 配置不存在" }, 404);
+      let c: AccountConfig | null = null, readErr = "";
+      try { c = await readAccount(env, id); } catch (e) { readErr = errText(e); }
+      if (!c && !readErr) return fjson({ error: "OCI 配置不存在" }, 404);
+      if (!c && action === "test" && req.method === "POST") {
+        const checkedAt = nowSec();
+        await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(readErr.slice(0, 500), checkedAt, checkedAt, id).run();
+        return fjson({ error: readErr }, 502);
+      }
+      if (!c && action && action !== "plan-type") return fjson({ error: readErr || "OCI 配置不存在" }, 502);
+      c = c as AccountConfig;
       if (!action && req.method === "GET") {
         const rows = await accountRows(env);
         return fjson({ item: rows.find((x: any) => x.id === id) });

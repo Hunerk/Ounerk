@@ -102,7 +102,7 @@ async function socks5Connect(br: BufferedReader, writer: WritableStreamDefaultWr
   await br.readExact(2); // bound port
 }
 
-export async function proxyFetch(proxyUrl: string, host: string, path: string, method: string, headers: Record<string, string>, body?: Uint8Array): Promise<ProxyResponse> {
+export async function proxyFetch(proxyUrl: string, host: string, path: string, method: string, headers: Record<string, string>, body?: Uint8Array, timeoutMs = 60000): Promise<ProxyResponse> {
   const u = parseProxyUrl(proxyUrl);
   const isSocks = u.protocol.startsWith("socks5");
   const proxyPort = Number(u.port) || (isSocks ? 1080 : u.protocol === "https:" ? 443 : 80);
@@ -110,7 +110,7 @@ export async function proxyFetch(proxyUrl: string, host: string, path: string, m
     { hostname: u.hostname, port: proxyPort },
     { secureTransport: u.protocol === "https:" ? "on" : "starttls", allowHalfOpen: false }
   );
-  const timer = setTimeout(() => { void sock.close().catch(() => {}); }, 60000);
+  const timer = setTimeout(() => { void sock.close().catch(() => {}); }, timeoutMs);
   try {
     await sock.opened;
     let reader = sock.readable.getReader();

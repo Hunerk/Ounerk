@@ -392,9 +392,9 @@ export async function accounts(box) {
               const b = ev.currentTarget;
               if (b.disabled) return;
               b.disabled = true; b.className = "badge testing"; b.textContent = "测试中…"; b.title = "正在测试";
-              try { await api("/api/accounts/" + r.id + "/test", "POST"); toast("OCI API 认证成功", "ok"); }
-              catch (e) { fail(e); }
-              finally { await load(); await reloadAccounts(); }
+              try { await api("/api/accounts/" + r.id + "/test", "POST"); b.className = "badge ok"; b.textContent = "有效"; toast("OCI API 认证成功", "ok"); }
+              catch (e) { b.className = "badge err"; b.textContent = "失效"; fail(e); }
+              finally { b.disabled = false; b.title = "点击测试"; }
             } },
             r.status === "valid" ? "有效" : r.status === "invalid" ? "失效" : (r.status || "未测试")),
           r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
@@ -511,13 +511,20 @@ export async function accounts(box) {
   };
   const testAll = async (ev) => {
     const b = ev?.currentTarget;
-    if (b) b.textContent = "测活中…";
-    try {
-      const d = await api("/api/accounts/test-all", "POST");
-      if (!d.total) toast("还没有账号", "err");
-      else if (!d.invalidCount) toast("测活完成：" + d.total + " 个账号全部有效", "ok");
-      else toast("测活完成：有效 " + d.validCount + " 个，失效 " + d.invalidCount + " 个（" + d.results.filter((x) => !x.ok).map((x) => x.name).join("、") + "）", "err");
-    } finally { await load(); await reloadAccounts(); }
+    const { items } = await api("/api/accounts");
+    if (!items.length) { toast("还没有账号", "err"); return; }
+    const badges = box.querySelectorAll("button.badge");
+    let valid = 0; const failed = [];
+    for (let i = 0; i < items.length; i++) {
+      if (b) b.textContent = "测活中 " + (i + 1) + "/" + items.length;
+      const badge = badges[i];
+      if (badge) { badge.className = "badge testing"; badge.textContent = "测试中…"; }
+      try { await api("/api/accounts/" + items[i].id + "/test", "POST"); valid++; if (badge) { badge.className = "badge ok"; badge.textContent = "有效"; } }
+      catch (e) { failed.push(items[i].name); if (badge) { badge.className = "badge err"; badge.textContent = "失效"; } }
+    }
+    if (!failed.length) toast("测活完成：" + items.length + " 个账号全部有效", "ok");
+    else toast("测活完成：有效 " + valid + " 个，失效 " + failed.length + " 个（" + failed.join("、") + "）", "err");
+    await load(); await reloadAccounts();
   };
   const exportBackup = async () => {
     await formDialog("导出账号备份", [
