@@ -20624,7 +20624,7 @@ async function socks5Connect(br, writer, u, host, port) {
   await br.readExact(2);
 }
 __name(socks5Connect, "socks5Connect");
-async function proxyFetch(proxyUrl, host, path, method, headers, body) {
+async function proxyFetch(proxyUrl, host, path, method, headers, body, timeoutMs = 6e4) {
   const u = parseProxyUrl(proxyUrl);
   const isSocks = u.protocol.startsWith("socks5");
   const proxyPort = Number(u.port) || (isSocks ? 1080 : u.protocol === "https:" ? 443 : 80);
@@ -20635,7 +20635,7 @@ async function proxyFetch(proxyUrl, host, path, method, headers, body) {
   const timer = setTimeout(() => {
     void sock.close().catch(() => {
     });
-  }, 6e4);
+  }, timeoutMs);
   try {
     await sock.opened;
     let reader = sock.readable.getReader();
@@ -20760,16 +20760,42 @@ var hexid = /* @__PURE__ */ __name((n = 16) => {
   return Array.from(a, (x) => x.toString(16).padStart(2, "0")).join("");
 }, "hexid");
 var nowSec = /* @__PURE__ */ __name(() => Math.floor(Date.now() / 1e3), "nowSec");
-async function fkey(env, secret = env.KEY_ENCRYPTION_SECRET) {
-  const master = await crypto.subtle.importKey("raw", te2.encode(secret), "HKDF", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey({
-    name: "HKDF",
-    hash: "SHA-256",
-    salt: te2.encode("Ounerk-v1"),
-    info: te2.encode("OCI-feature-store")
-  }, master, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+var fkeyCache = /* @__PURE__ */ new Map();
+function fkey(env, secret = env.KEY_ENCRYPTION_SECRET) {
+  let k = fkeyCache.get(secret);
+  if (!k) {
+    k = (async () => {
+      const master = await crypto.subtle.importKey("raw", te2.encode(secret), "HKDF", false, ["deriveKey"]);
+      return crypto.subtle.deriveKey({
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: te2.encode("Ounerk-v1"),
+        info: te2.encode("OCI-feature-store")
+      }, master, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    })();
+    if (fkeyCache.size > 4) fkeyCache.clear();
+    fkeyCache.set(secret, k);
+  }
+  return k;
 }
 __name(fkey, "fkey");
+var signKeyCache = /* @__PURE__ */ new Map();
+function signKey(privateKey) {
+  let k = signKeyCache.get(privateKey);
+  if (!k) {
+    k = crypto.subtle.importKey(
+      "pkcs8",
+      pkcs8(privateKey),
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    if (signKeyCache.size > 32) signKeyCache.clear();
+    signKeyCache.set(privateKey, k);
+  }
+  return k;
+}
+__name(signKey, "signKey");
 async function seal(env, value) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await fkey(env), te2.encode(value));
@@ -20960,7 +20986,8 @@ function clientHeaders(c) {
   };
 }
 __name(clientHeaders, "clientHeaders");
-async function signedRequest(c, method, path, body, service = "iaas", hostOverride) {
+async function signedRequest(c, method, path, body, service = "iaas", hostOverride, timeoutMs) {
+  const deadline = timeoutMs ? Date.now() + timeoutMs : 0;
   const host = hostOverride || service + "." + c.region + (service === "identity" || service === "usageapi" || service === "email" || service === "limits" ? ".oci.oraclecloud.com" : ".oraclecloud.com");
   const date = (/* @__PURE__ */ new Date()).toUTCString();
   const lines = ["(request-target): " + method.toLowerCase() + " " + path, "host: " + host, "date: " + date];
@@ -20972,20 +20999,15 @@ async function signedRequest(c, method, path, body, service = "iaas", hostOverri
     headers["x-content-sha256"] = digest;
     lines.push("content-type: application/json", "content-length: " + bytes.length, "x-content-sha256: " + digest);
   }
-  const key2 = await crypto.subtle.importKey(
-    "pkcs8",
-    pkcs8(c.privateKey),
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
+  const key2 = await signKey(c.privateKey);
   const signature = b64e(new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, te2.encode(lines.join("\n")))));
   const signed = body !== void 0 ? "(request-target) host date content-type content-length x-content-sha256" : "(request-target) host date";
   headers.authorization = 'Signature version="1",keyId="' + c.tenancyOCID + "/" + c.userOCID + "/" + c.fingerprint + '",algorithm="rsa-sha256",headers="' + signed + '",signature="' + signature + '"';
   Object.assign(headers, clientHeaders(c));
   if (c.proxyUrl) {
     try {
-      const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== void 0 ? te2.encode(body) : void 0);
+      const remain = deadline ? Math.max(1, deadline - Date.now()) : 6e4;
+      const r = await proxyFetch(c.proxyUrl, host, path, method, headers, body !== void 0 ? te2.encode(body) : void 0, remain);
       return { response: r, text: r.text };
     } catch (e) {
       if (c.proxyForce) throw new Error("\u5F3A\u5236\u4EE3\u7406\u6A21\u5F0F\u4E0B\u62D2\u7EDD\u8BF7\u6C42\uFF1A" + errText(e));
@@ -20993,7 +21015,9 @@ async function signedRequest(c, method, path, body, service = "iaas", hostOverri
       });
     }
   }
-  const response = await fetch("https://" + host + path, { method, headers, body });
+  const remainMs = deadline ? deadline - Date.now() : 0;
+  if (deadline && remainMs <= 0) throw new Error("\u8BF7\u6C42\u8D85\u65F6");
+  const response = await fetch("https://" + host + path, { method, headers, body, ...deadline ? { signal: AbortSignal.timeout(remainMs) } : {} });
   const text = await response.text();
   return { response, text };
 }
@@ -21135,10 +21159,11 @@ __name(assignClientProfile, "assignClientProfile");
 async function testAccount(env, id, c) {
   const checkedAt = nowSec();
   try {
-    const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1");
+    const x = await signedRequest(c, "GET", "/20160918/instances?compartmentId=" + encodeURIComponent(c.compartmentOCID) + "&limit=1", void 0, "iaas", void 0, 1e4);
     if (!x.response.ok) throw new Error("OCI " + x.response.status + ": " + x.text.slice(0, 500));
   } catch (e) {
-    const message = errText(e);
+    const raw = errText(e);
+    const message = /timeout|timed out|aborted/i.test(raw) ? "\u6D4B\u6D3B\u8D85\u65F6\uFF0810 \u79D2\uFF09" : raw;
     await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(message.slice(0, 500), checkedAt, checkedAt, id).run();
     return { ok: false, error: message };
   }
@@ -21149,6 +21174,14 @@ __name(testAccount, "testAccount");
 async function readAccount(env, id) {
   const r = await env.DB.prepare("SELECT * FROM oci_accounts WHERE id=?").bind(id).first();
   if (!r) return null;
+  const [sel, clientProfileIdx, privateKey] = await Promise.all([
+    selectProxy(env, r.id).catch(() => null),
+    assignClientProfile(env, r.id),
+    unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
+      const x = JSON.parse(encoded);
+      await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?").bind(x.ciphertext, x.iv, nowSec(), r.id).run();
+    })
+  ]);
   return {
     id: r.id,
     name: r.name,
@@ -21157,17 +21190,11 @@ async function readAccount(env, id) {
     fingerprint: r.fingerprint,
     region: r.region,
     compartmentOCID: r.compartment_ocid,
-    ...await (async () => {
-      const sel = await selectProxy(env, r.id).catch(() => null);
-      const clientProfileIdx = await assignClientProfile(env, r.id);
-      return { clientProfileIdx, ...sel ? { proxyUrl: sel.url, proxyForce: sel.force, onProxyFail: /* @__PURE__ */ __name(async () => {
-        await env.DB.prepare("UPDATE proxy_records SET available_status=0,updated_at=? WHERE id=?").bind(nowSec(), sel.id).run();
-      }, "onProxyFail") } : {} };
-    })(),
-    privateKey: await unseal(env, r.private_key_ciphertext, r.private_key_iv, async (encoded) => {
-      const x = JSON.parse(encoded);
-      await env.DB.prepare("UPDATE oci_accounts SET private_key_ciphertext=?,private_key_iv=?,updated_at=? WHERE id=?").bind(x.ciphertext, x.iv, nowSec(), r.id).run();
-    })
+    clientProfileIdx,
+    ...sel ? { proxyUrl: sel.url, proxyForce: sel.force, onProxyFail: /* @__PURE__ */ __name(async () => {
+      await env.DB.prepare("UPDATE proxy_records SET available_status=0,updated_at=? WHERE id=?").bind(nowSec(), sel.id).run();
+    }, "onProxyFail") } : {},
+    privateKey
   };
 }
 __name(readAccount, "readAccount");
@@ -22357,8 +22384,20 @@ async function handleOciFeatures(req, env) {
     const am = u.pathname.match(/^\/api\/accounts\/([a-f0-9]+)(?:\/(.*))?$/);
     if (am) {
       const id = am[1], action = am[2] || "";
-      const c = await readAccount(env, id);
-      if (!c) return fjson({ error: "OCI \u914D\u7F6E\u4E0D\u5B58\u5728" }, 404);
+      let c = null, readErr = "";
+      try {
+        c = await readAccount(env, id);
+      } catch (e) {
+        readErr = errText(e);
+      }
+      if (!c && !readErr) return fjson({ error: "OCI \u914D\u7F6E\u4E0D\u5B58\u5728" }, 404);
+      if (!c && action === "test" && req.method === "POST") {
+        const checkedAt = nowSec();
+        await env.DB.prepare("UPDATE oci_accounts SET status='invalid',last_error=?,last_checked_at=?,updated_at=? WHERE id=?").bind(readErr.slice(0, 500), checkedAt, checkedAt, id).run();
+        return fjson({ error: readErr }, 502);
+      }
+      if (!c && action && action !== "plan-type") return fjson({ error: readErr || "OCI \u914D\u7F6E\u4E0D\u5B58\u5728" }, 502);
+      c = c;
       if (!action && req.method === "GET") {
         const rows = await accountRows(env);
         return fjson({ item: rows.find((x) => x.id === id) });
@@ -25484,9 +25523,9 @@ export async function accounts(box) {
               const b = ev.currentTarget;
               if (b.disabled) return;
               b.disabled = true; b.className = "badge testing"; b.textContent = "\u6D4B\u8BD5\u4E2D\u2026"; b.title = "\u6B63\u5728\u6D4B\u8BD5";
-              try { await api("/api/accounts/" + r.id + "/test", "POST"); toast("OCI API \u8BA4\u8BC1\u6210\u529F", "ok"); }
-              catch (e) { fail(e); }
-              finally { await load(); await reloadAccounts(); }
+              try { await api("/api/accounts/" + r.id + "/test", "POST"); b.className = "badge ok"; b.textContent = "\u6709\u6548"; toast("OCI API \u8BA4\u8BC1\u6210\u529F", "ok"); }
+              catch (e) { b.className = "badge err"; b.textContent = "\u5931\u6548"; fail(e); }
+              finally { b.disabled = false; b.title = "\u70B9\u51FB\u6D4B\u8BD5"; }
             } },
             r.status === "valid" ? "\u6709\u6548" : r.status === "invalid" ? "\u5931\u6548" : (r.status || "\u672A\u6D4B\u8BD5")),
           r.last_error ? h("div", { class: "small muted", title: r.last_error }, short(r.last_error, 30)) : null) },
@@ -25603,13 +25642,20 @@ export async function accounts(box) {
   };
   const testAll = async (ev) => {
     const b = ev?.currentTarget;
-    if (b) b.textContent = "\u6D4B\u6D3B\u4E2D\u2026";
-    try {
-      const d = await api("/api/accounts/test-all", "POST");
-      if (!d.total) toast("\u8FD8\u6CA1\u6709\u8D26\u53F7", "err");
-      else if (!d.invalidCount) toast("\u6D4B\u6D3B\u5B8C\u6210\uFF1A" + d.total + " \u4E2A\u8D26\u53F7\u5168\u90E8\u6709\u6548", "ok");
-      else toast("\u6D4B\u6D3B\u5B8C\u6210\uFF1A\u6709\u6548 " + d.validCount + " \u4E2A\uFF0C\u5931\u6548 " + d.invalidCount + " \u4E2A\uFF08" + d.results.filter((x) => !x.ok).map((x) => x.name).join("\u3001") + "\uFF09", "err");
-    } finally { await load(); await reloadAccounts(); }
+    const { items } = await api("/api/accounts");
+    if (!items.length) { toast("\u8FD8\u6CA1\u6709\u8D26\u53F7", "err"); return; }
+    const badges = box.querySelectorAll("button.badge");
+    let valid = 0; const failed = [];
+    for (let i = 0; i < items.length; i++) {
+      if (b) b.textContent = "\u6D4B\u6D3B\u4E2D " + (i + 1) + "/" + items.length;
+      const badge = badges[i];
+      if (badge) { badge.className = "badge testing"; badge.textContent = "\u6D4B\u8BD5\u4E2D\u2026"; }
+      try { await api("/api/accounts/" + items[i].id + "/test", "POST"); valid++; if (badge) { badge.className = "badge ok"; badge.textContent = "\u6709\u6548"; } }
+      catch (e) { failed.push(items[i].name); if (badge) { badge.className = "badge err"; badge.textContent = "\u5931\u6548"; } }
+    }
+    if (!failed.length) toast("\u6D4B\u6D3B\u5B8C\u6210\uFF1A" + items.length + " \u4E2A\u8D26\u53F7\u5168\u90E8\u6709\u6548", "ok");
+    else toast("\u6D4B\u6D3B\u5B8C\u6210\uFF1A\u6709\u6548 " + valid + " \u4E2A\uFF0C\u5931\u6548 " + failed.length + " \u4E2A\uFF08" + failed.join("\u3001") + "\uFF09", "err");
+    await load(); await reloadAccounts();
   };
   const exportBackup = async () => {
     await formDialog("\u5BFC\u51FA\u8D26\u53F7\u5907\u4EFD", [
